@@ -1,49 +1,42 @@
-# Общие компоненты
+# Shared components
 
-Код — в `crates/tailsocks-app/src/design/parts/`, у каждого вида компонентов свой файл. Страницы импортируют всё из `design::parts`.
-Посмотреть всё сразу: `tailsocks-desktop --demo --page parts` (без `--demo` этой страницы нет).
+Components live in `crates/tailsocks-app/src/design/parts/`, one file per kind. Pages import from `design::parts`. Preview them with `tailsocks-desktop --demo --page parts`; the page requires `--demo`.
 
-## Правила
+## Rules
 
-1. **На странице — название, состояние, управление и не больше одной короткой строки.** Остальное — в `info`, на странице с
-   подробностями или в вопросе перед рискованным действием.
-2. **Короткая строка — это значение или состояние, а не пояснение.** Если она не помещается, её полный текст сам появляется за кнопкой «i».
-3. **Описания скрыты.** Их открывает нажатие на «i», а не наведение. Страница при этом не сдвигается.
-4. **Ошибки видны сразу, вместе с причиной.** Предупреждения о безопасности всегда видны одной строкой (`alert`), подробности — по
-   нажатию. Саму строку скрыть нельзя.
-5. **Недоступная настройка говорит почему:** `Row::blocked(Some("…"))`. Причина заменяет короткую строку, а «i» продолжает работать.
-6. **Состояние приходит только от фоновой программы**, а не от нажатия. Неизвестное — не «выключено» и не «пусто».
-7. **Цвет — не единственный признак:** рядом всегда есть текст, а форма знака тоже разная.
-8. Всё доступно с клавиатуры и названо для программ чтения с экрана. Всё помещается в 560×420 на русском и английском.
-9. Цвета и размеры — только из `Tokens`. Свои поля, отступы и рамки страницы не придумывают.
+- Show a name, state, control and at most one short value or status line. Put explanations in `info`, a details page or a confirmation dialog.
+- An overflowing short line automatically appears in full behind the “i” button. Descriptions open on click, not hover, and do not move the page.
+- Show errors and their reasons immediately. Security warnings always have a visible one-line `alert`, with details on click.
+- Use `Row::blocked(Some("…"))` to explain an unavailable setting: the reason replaces the short line and “i” remains usable.
+- State comes from the daemon, never from a click. Unknown is neither off nor empty.
+- Pair color with text and distinct icon shapes. Support keyboard and screen readers; fit Russian and English in 560×420.
+- Use `Tokens` for colors and dimensions; pages do not invent their own margins, spacing or borders.
 
-## Компоненты
+## Components
 
-| Компонент | Для чего |
+| Component | Purpose |
 |---|---|
-| `info` | Кнопка «i» с полным описанием. Закрывается по Esc, вторым нажатием и нажатием вне окошка. Длинный текст прокручивается, с клавиатуры — стрелками и Page Up/Down. Каждая строка текста — абзац |
-| `setting_group` | Короткий заголовок (можно пустой) и карточка со строками. Линии между строками рисует сама |
-| `Row` | Что написано в строке: `new(название)`, `icon`, `line` или `state(Tone, …)`, `info`, `blocked` |
-| `Group::switch` | Переключатель. Нажимается вся строка |
-| `Group::choice` | Один вариант из нескольких. Если их 2–3 и они короткие — сегменты, иначе список. Возвращает только новое значение |
-| `Group::button` | Значение (в короткой строке) и кнопка, которая его меняет |
-| `Group::link` | Переход на страницу. Нажимается вся строка |
-| `Group::fact` | Только название и значение |
-| `Group::custom` | Своё управление заданной ширины, например поле. Назовите его: `accessible_name` |
-| `categories` | Список категорий (`Category`): иконка, название, короткая строка. Возвращает открытую |
-| `sub_header` | Заголовок страницы категории с кнопкой «Назад». Возвращает `true`, если её нажали |
-| `tabs` | Вкладки страницы (`Tab`), можно с числом. В узком окне переносятся. Стрелки, Home и End переключают вкладки |
-| `power_button` | Большая круглая кнопка. `Power` даёт только `Home::power`, слова — `Home::state`. Без действия нажать её нельзя |
-| `empty_state` | Иконка, название, короткая строка и, если нужно, кнопка |
-| `alert`, `screens::alerts` | Предупреждения одной строкой, подробности по нажатию |
-| `notice` | Одно сообщение целиком, например ошибка после нажатия |
-| `Dialog`, `choices` | Окно с вопросом. Кнопки всегда видны, фокус — на той, что ничего не делает |
-| `radios`, `checkbox`, `combo`, `segments` | Выбор вне `setting_group` |
-| `marked` | Рисует содержимое и обводит рамкой строку или заголовок с точно таким текстом, например найденную поиском. Ничего не сдвигает, по запросу прокручивает к ней |
-| `title`, `hint`, `gap`, `waiting` | Заголовок, пояснение, отступ между блоками и ожидание (всегда со словами) |
+| `info` | Clickable description; closes on Esc, a second click or outside click. Long text scrolls, including with arrows and Page Up/Down; each text line is a paragraph. |
+| `setting_group` | Optional short heading and card of rows; draws separators. |
+| `Row` | Row content: `new(name)`, `icon`, `line` or `state(Tone, …)`, `info`, `blocked`. |
+| `Group::switch` | Switch; the entire row is clickable. |
+| `Group::choice` | One choice; use segments for 2–3 short options, otherwise a list. Returns only a new value. |
+| `Group::button` | Value in the short line and a button to change it. |
+| `Group::link` | Page navigation; the whole row is clickable. |
+| `Group::fact` | Name and value only. |
+| `Group::custom` | Custom control of specified width; supply `accessible_name`. |
+| `categories` | List of `Category` entries with icon, name and short line; returns the opened category. |
+| `sub_header` | Category heading with Back button; returns `true` when clicked. |
+| `tabs` | `Tab` entries, optionally with counts; wrap in narrow windows. Arrows, Home and End change tabs. |
+| `power_button` | Large round button; `Power` supplies only `Home::power`, text comes from `Home::state`. Disabled without an action. |
+| `empty_state` | Icon, title, short line and optional button. |
+| `alert`, `screens::alerts` | One-line warning with details on click. |
+| `notice` | Complete message, such as an error after a click. |
+| `Dialog`, `choices` | Confirmation dialog; buttons remain visible and focus starts on the action that does nothing. |
+| `radios`, `checkbox`, `combo`, `segments` | Choices outside `setting_group`. |
+| `marked` | Outlines a row or heading whose text matches exactly, without moving content; can scroll to it. |
+| `title`, `hint`, `gap`, `waiting` | Heading, explanation, block spacing and waiting indicator; waiting always has text. |
 
-- **ID строки — её название.** В одной группе названия не повторяются. Две группы с одинаковым заголовком оборачивают в `push_id`.
-- **«i» в выключенном блоке** (`add_enabled_ui(false, …)`) тоже не работает. Вместо этого используйте `Row::blocked`.
-- **У `Power` семь состояний.** `Blocked` значит «подключён, но kill switch блокирует», чтобы это не выглядело как обычное
-  подключение. `NeedsLogin` бывает и тогда, когда устройство ждёт одобрения. Что именно нужно, говорит текст.
-- Текст кнопок и полей по центру и рамку фокуса у элементов egui задаёт `design/widgets.rs`.
+A row's name is its ID and must be unique within its group. Wrap groups with identical headings in `push_id`. An “i” inside `add_enabled_ui(false, …)` is disabled too; use `Row::blocked` instead.
+
+`Power` has seven states. `Blocked` means connected but blocked by the kill switch; `NeedsLogin` also covers a device awaiting approval, with the text explaining what is needed. `design/widgets.rs` centers egui button and field text and supplies focus borders.

@@ -1,9 +1,6 @@
-# Тесты прослойки и TUN от агента T
+# Layer and TUN tests
 
-Подробности к строкам в [TEST-PHASE.md](TEST-PHASE.md). Команды и таблица поломок оставлены как есть.
-**Ничего не запускали.** Поломки — только в общей фазе тестов. В пункте 2 изменений в схеме будет больше: другие
-агенты тоже добавляли поля. В пункте 6 предложение сделано для Android `1539d734`; перед проверкой убедиться,
-что оно точно подходит к `3a0f3c52`.
+Details for [TEST-PHASE.md](TEST-PHASE.md). **None of these tests or deliberate breaks were run.** Run breaks only during the combined test phase. The schema diff in step 2 may contain additional fields from other changes. The step 6 proposal targets Android `1539d734`; verify it applies to `3a0f3c52` first.
 
 Run from the repository root, one heavy job at a time. Run each deliberate break alone, then undo it.
 1. Build and vet:
@@ -13,7 +10,7 @@ Run from the repository root, one heavy job at a time. Run each deliberate break
    - `(cd go && GOFLAGS=-p=2 nice -n 10 go test -count=1 ./internal/protocol -update)`
    - `(cd go && GOFLAGS=-p=2 nice -n 10 go test -count=1 ./internal/protocol)`
    - `nice -n 10 cargo test -j 2 -p tailsocks-backend same_as_go`
-3. TUN: `(cd go && GOFLAGS=-p=2 nice -n 10 go test -race -count=1 ./internal/tunservice ./internal/tunmac ./internal/tunwin ./internal/wfpblock ./internal/vmonly)`. Then do the breaks in the TUN-TESTS.md table (section А.6).
+3. TUN: `(cd go && GOFLAGS=-p=2 nice -n 10 go test -race -count=1 ./internal/tunservice ./internal/tunmac ./internal/tunwin ./internal/wfpblock ./internal/vmonly)`. Then do the breaks in the TUN-TESTS.md table (section A.6).
 4. Layer:
    - `(cd go && GOFLAGS=-p=2 nice -n 10 go test -race -count=1 ./internal/account ./internal/supervisor)`
    - `(cd go && GOFLAGS=-p=2 nice -n 10 go test -count=1 -run 'RemovedPorts|Reach|Closing|FlowsOfAnother|LiveSettings|StopIsFinished|ProblemsAreVisible' ./internal/server)`
@@ -42,11 +39,11 @@ Run from the repository root, one heavy job at a time. Run each deliberate break
 8. Disposable VMs only:
    - **Linux:** TUN-TESTS.md steps, plus DNS with LAN access and a control run.
    - **Windows:** README steps 1–2, the new DNS case, the `admin` pipe, and no false warning while an exit node is in use.
-   - **macOS:** Б1 (the anchor list) first, then Б2–Б3; **stop if any of them fails**. Then Б4, Б6а, **Б6б (patch 88: no leak, but its control must show one)** and Б8а–б.
+   - **macOS:** B1 (the anchor list) first, then B2–B3; **stop if any of them fails**. Then B4, B6a, **B6b (patch 88: no leak, but its control must show one)** and B8a–b.
    - A DNS result without a control that shows the leak is NOT CHECKED.
 
-## Смена портов прокси (агент V)
-Команды и таблица поломок оставлены как есть. Команды Go — из `go/`. **Ничего не запускали.**
+## Changing proxy ports
+Run Go commands from `go/`. **None were run.**
 
 1. `go test -count=1 ./internal/protocol -update`. **`schema/v1.json` must be regenerated**; requests 58–59 are new and may clash with W's.
 2. `go vet ./...`, then `go test -count=1 ./internal/account ./internal/doctor`
@@ -72,9 +69,8 @@ Run from the repository root, one heavy job at a time. Run each deliberate break
 | Send without the question in `ports.rs` | `changes_only_after_the_question` |
 | Remove `Call::Ports` from `notify.rs` | `a_proxy_for_the_control_server_is_the_users_change` |
 
-## TUN в прослойке, CLI и приложении (агент W)
-Команды и таблица поломок оставлены как есть, после объединения запросы TUN получили номера 60–64.
-**Ничего не запускали.**
+## TUN in the layer, CLI and app
+After integration, TUN requests are numbered 60–64. **None of these tests were run.**
 
 Use `nice -n 10`, `GOFLAGS=-p=2` and `cargo -j 2`. Run the Go commands in `go/`.
 1. `go vet ./internal/protocol ./internal/client ./internal/server ./cmd/tailsocks` with `GOOS=darwin`, then `linux`, then `windows`
