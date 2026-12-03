@@ -46,8 +46,8 @@ func configuration(kind: String, family: WidgetFamily, name: LocalizedStringReso
         StatusView(entry: entry)
             .containerBackground(.fill.tertiary, for: .widget)
     }
-    .configurationDisplayName(name)
-    .description(description)
+    .configurationDisplayName(Text(name))
+    .description(Text(description))
     .supportedFamilies([family])
 }
 
