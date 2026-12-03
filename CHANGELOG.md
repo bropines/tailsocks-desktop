@@ -5,6 +5,20 @@ shows it under "What's new", in Russian from `CHANGELOG_RU.md`, which has the sa
 lines. Plain text only: no bold, links or code. The versions are not those of the Android app. A release also names the
 Android version that its patches come from.
 
+## [0.1.0-alpha.2] - 2026-12-04
+
+Every package now includes hev (TUN via hev) and ByeDPI. On Windows and Linux they were built but never run, so they are not checked there. GitHub only builds the packages.
+
+### Added
+
+- hev-socks5-tunnel and ByeDPI in all five packages, including Windows and Linux.
+
+### Changed
+
+- The user's stop is final: a layer that was still starting or waiting for a lock no longer comes back after the user stopped it. The app now also tells the layer when it started it (--spawned), as the command line program does.
+- Windows: a second start no longer delivers the same thing twice.
+- The patches of Tailscale that are shared with Android are still those based on its version 6.6.4.
+
 ## [0.1.0-alpha.1] - 2026-12-03
 
 This is the first public alpha of the proxy mode. Something may not work, and the look is temporary. TUN, which would send the traffic of the whole computer, is hidden and off, and not tested enough to rely on.

@@ -71,7 +71,7 @@ This is an honest list, not a polished one.
 | Windows 10 | **Not tested.** Windows 11 has had builds, automatic tests and demo snapshots only. |
 | Disks on Windows | "Mount as a disk" needs [WinFsp](https://winfsp.dev), which you install yourself. TailSocks does not ship it. |
 | TUN | Hidden and off. TUN through hev on macOS is only tested in a virtual machine and **has a known leak**: programs that bind themselves to a network interface, your connections to the local network, and UDP flows opened before TUN was turned on go around the tunnel. |
-| Windows package | The Windows package has no hev (so no TUN through hev) and no ByeDPI for now. |
+| ByeDPI and hev on Windows and Linux | Every package now includes ByeDPI and hev, but on Windows and Linux they were only built, never run: runtime NOT CHECKED. |
 | Linux and Windows | The window was not checked with a real account there. Linux arm64 and macOS Intel are built in the release workflow but have never been run. |
 | Updates | The app only tells you about a new version. It does not install it. |
 
@@ -188,7 +188,7 @@ Turn them on in **Settings → Experimental**. The packaged alpha was not tested
 - Wake-on-LAN through a device of the tailnet, proxies in the local network, network maps, ping, network and DNS checks,
   encrypted settings backups without node keys, `tailsocks://` links (not on Windows), a PAC file and trusted networks.
 - Confirming protection changes with Touch ID, Windows Hello or the system password.
-- ByeDPI: bundled in the macOS packages only. On Linux and Windows you bring your own program.
+- ByeDPI: bundled in every package (on Linux and Windows built but not yet run, NOT CHECKED). You can still choose your own program.
 - Languages: English, Russian, Japanese, Korean, Chinese (simplified and traditional).
 - The `tailsocks` command-line tool.
 </details>

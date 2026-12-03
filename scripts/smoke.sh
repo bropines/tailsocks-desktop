@@ -12,7 +12,7 @@
 # default is the newest package of this computer's system in build/package.
 #
 # One line per program: OK, FAILED (with its output), or "not in this package"
-# for the parts that a package may leave out (ByeDPI, the macOS widgets, the
+# for the parts that a package may leave out (the macOS widgets, the
 # Windows disk helper). A program that must be there and is not is a failure.
 # The exit code is 0 only if nothing failed.
 #
@@ -125,7 +125,7 @@ if [ -n "$ext" ]; then
 else
   check tailsocks-desktop yes 0 "tailsocks-desktop $want" --version
 fi
-check ciadpi no 0 "" --version
+check ciadpi yes 0 "" --version
 # Present or not, nothing else runs: the widgets helper belongs to the macOS
 # extensions, the disk helper opens a window of its own on Windows.
 for p in tailsocks-widgets tailsocks-mount; do
