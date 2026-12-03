@@ -113,7 +113,7 @@ jobs:
           cc=x86_64-w64-mingw32-gcc-posix
           command -v "$cc" > /dev/null
           "$cc" --version | head -n 1
-          major="$("$cc" -dumpfullversion | cut -d. -f1)"
+          major="$("$cc" -dumpfullversion | cut -d. -f1 | cut -d- -f1)"
           [ "$major" -ge 13 ] || { echo "GCC $major is too old for ByeDPI on Windows, 13 is needed" >&2; exit 1; }
           echo "CC=$cc" >> "$GITHUB_ENV"
       # The pinned commit of ByeDPI, checked against its tree.
