@@ -32,7 +32,7 @@ func TestTaildropWatch(t *testing.T) {
 	}
 	ready(0)
 
-	big := bigFile(t, filepath.Join(t.TempDir(), "big.bin"), 512<<20)
+	big := bigFile(t, filepath.Join(t.TempDir(), "big.bin"), scaled(512<<20))
 	want := sum(t, big)
 	id := c.send(one, two, big)[0]
 	c.underway(one, id)

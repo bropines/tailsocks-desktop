@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +56,16 @@ func nodes(t *testing.T, names ...string) (string, *layer, *conn, []protocol.Acc
 }
 
 // bigFile writes random bytes, which cannot be taken for each other.
+// scaled makes the files of the tests that watch a transfer longer when
+// TAILSOCKS_TEST_BIG_SCALE says so. A hosted CI runner sends 512 MB over the
+// loopback in a few seconds, and these tests must act while it is underway.
+func scaled(size int64) int64 {
+	if n, err := strconv.Atoi(os.Getenv("TAILSOCKS_TEST_BIG_SCALE")); err == nil && n > 1 {
+		return size * int64(n)
+	}
+	return size
+}
+
 func bigFile(t *testing.T, path string, size int64) string {
 	t.Helper()
 	f, err := os.Create(path)
@@ -289,7 +300,7 @@ func TestTaildrop(t *testing.T) {
 func TestTaildropBig(t *testing.T) {
 	_, l, c, all := nodes(t, "one", "two")
 	one, two := all[0], all[1]
-	const size = 200 << 20
+	size := scaled(200 << 20)
 	big := bigFile(t, filepath.Join(t.TempDir(), "big.bin"), size)
 	want := sum(t, big)
 
@@ -361,7 +372,7 @@ func TestTaildropBig(t *testing.T) {
 func TestTaildropBreaks(t *testing.T) {
 	root, l, c, all := nodes(t, "one", "two")
 	one, two := all[0], all[1]
-	big := bigFile(t, filepath.Join(t.TempDir(), "big.bin"), 512<<20)
+	big := bigFile(t, filepath.Join(t.TempDir(), "big.bin"), scaled(512<<20))
 	want := sum(t, big)
 	retry := func(id string) {
 		t.Helper()

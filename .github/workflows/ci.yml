@@ -30,6 +30,9 @@ env:
   # One named version, so a new release cannot turn a pull request red. The
   # same as in release.yml.
   RUSTUP_TOOLCHAIN: '1.99.1'
+  # The Taildrop tests act while a big file is underway. A hosted runner sends
+  # it in a few seconds, so the files are four times longer than on a laptop.
+  TAILSOCKS_TEST_BIG_SCALE: '4'
 
 jobs:
   check:
