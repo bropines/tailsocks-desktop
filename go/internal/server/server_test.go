@@ -715,6 +715,58 @@ func TestLayerThatEnds(t *testing.T) {
 	connect(t, root)
 }
 
+// The user's stop is final: a layer that was started before the stop and
+// waited for the folder must not take it over after the layer that had it has
+// ended. This is the sequence of two programs that start a layer at once and a
+// "shutdown" that comes right after the winner listens.
+func TestLayerThatWaitedAfterStop(t *testing.T) {
+	root := tempRoot(t)
+	spawned := time.Now() // the loser starts first, before the winner and the stop
+	paused, resume := make(chan struct{}), make(chan struct{})
+	type result struct {
+		s   *Server
+		err error
+	}
+	loser := make(chan result, 1)
+	go func() {
+		s, err := New(Options{Root: root, Tailscaled: tailscaled(t), Logf: t.Logf, Spawned: spawned,
+			BeforeLock: func() { close(paused); <-resume }}) // too late to see the winner listen
+		loser <- result{s, err}
+	}()
+	<-paused
+	l := start(t, root) // the winner
+	open(t, root).must(protocol.MethodShutdown, protocol.ShutdownParams{}, nil)
+	l.wait(t)
+	close(resume) // now the lock is free: the loser takes it
+	r := <-loser
+	if r.s != nil {
+		r.s.Close()
+		t.Fatal("a layer that was started before the user's stop took the folder after it")
+	}
+	if !errors.Is(r.err, ErrStopped) {
+		t.Fatalf("the late layer ended with %v, want %v", r.err, ErrStopped)
+	}
+	if listens(mustPath(t, root)) {
+		t.Fatal("something listens after the user's stop")
+	}
+	// A start that is later than the stop works, with the mark still there.
+	start(t, root)
+	connect(t, root)
+}
+
+func mustPath(t *testing.T, root string) string {
+	t.Helper()
+	root, err := Folder(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := ipc.Path(root, "layer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // All ways to write the same folder give one name, and so one socket.
 func TestFolderHasOneName(t *testing.T) {
 	base := t.TempDir()

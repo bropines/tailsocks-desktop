@@ -55,6 +55,12 @@ type Options struct {
 	// Managed allows turning on remote management of this computer. It is
 	// still off for each account at first. Turning it off always works.
 	Managed bool
+	// Spawned is when the program that wanted this layer started it. A stop by
+	// the user after it ends this layer before it starts anything. Zero is the
+	// time New is called.
+	Spawned time.Time
+	// BeforeLock runs before the folder is taken; in tests.
+	BeforeLock func()
 }
 
 func nothing() error { return nil }
@@ -113,6 +119,10 @@ func Folder(root string) (string, error) {
 
 // New takes the folder, starts the enabled accounts and listens. Call Serve.
 func New(opt Options) (*Server, error) {
+	born := time.Now()
+	if !opt.Spawned.IsZero() && opt.Spawned.Before(born) {
+		born = opt.Spawned
+	}
 	root, err := Folder(opt.Root)
 	if err != nil {
 		return nil, err
@@ -139,6 +149,9 @@ func New(opt Options) (*Server, error) {
 	// moment. After an update this is the normal case. Never wait for one that
 	// listens: if the user ended it meanwhile, this one would start everything
 	// again.
+	if opt.BeforeLock != nil {
+		opt.BeforeLock()
+	}
 	for end := time.Now().Add(lockWait); ; time.Sleep(50 * time.Millisecond) {
 		s.lock, err = lock.Take(filepath.Join(root, "lock"))
 		if err == nil {
@@ -151,6 +164,13 @@ func New(opt Options) (*Server, error) {
 	fail := func(err error) (*Server, error) {
 		s.lock.Close()
 		return nil, err
+	}
+	// The layer that had the folder may have been ended by the user while this
+	// one waited for it. Then this one must not take its place.
+	if stopped, err := stoppedSince(root, born); err != nil {
+		return fail(err)
+	} else if stopped {
+		return fail(ErrStopped)
 	}
 	if s.store, err = account.Open(root); err != nil {
 		return fail(err)
@@ -516,7 +536,14 @@ func (s *Server) call(ctx context.Context, r protocol.Request) (result any, afte
 		if err != nil {
 			return nil, nil, err // go on running, so that the reason can be seen
 		}
-		return empty{}, s.Close, nil
+		return empty{}, func() {
+			// Before Close, so before the lock is released. Without the mark
+			// the layer still ends, as asked.
+			if err := recordStop(s.opt.Root, time.Now()); err != nil {
+				s.opt.Logf("cannot record the stop: %v", err)
+			}
+			s.Close()
+		}, nil
 	}
 	h := handlers[r.Method]
 	if h == nil {

@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"syscall"
+	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/folder"
 	"github.com/bropines/tailsocks-desktop/go/internal/ipc"
@@ -41,6 +42,7 @@ func run() error {
 	socket := flag.Bool("print-socket", false, "print the address clients connect to and exit")
 	which := flag.Bool("print-build", false, "print the version and the build as JSON and exit")
 	background := flag.Bool("background", false, "write the log to tailsocksd.log in the data folder")
+	spawned := flag.Int64("spawned", 0, "when the program that started this layer began, in Unix nanoseconds")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments %q", flag.Args())
@@ -98,6 +100,9 @@ func run() error {
 		debug.SetCrashOutput(f, debug.CrashOptions{})
 	}
 	options := server.Options{Root: *root, Tailscaled: program, Version: version, Build: build, Logf: log.Printf, Managed: true}
+	if *spawned > 0 {
+		options.Spawned = time.Unix(0, *spawned)
+	}
 	if dir, err := folder.Default(); err == nil {
 		options.AlsoKept = []string{dir} // its keys are not shared either, with another --root
 	}

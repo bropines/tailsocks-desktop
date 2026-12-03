@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/proc"
@@ -71,7 +72,9 @@ func launch(o Options) (*layer, error) {
 		return nil, err
 	}
 	l := &layer{ended: make(chan struct{})}
-	c := exec.Command(program, "--root", root, "--background")
+	// The time lets the layer see that the user ended TailSocks after this
+	// moment, while it waited for the folder.
+	c := exec.Command(program, "--root", root, "--background", "--spawned", strconv.FormatInt(time.Now().UnixNano(), 10))
 	c.Dir = filepath.Dir(program) // do not keep the caller's folder in use
 	c.Stderr = &l.stderr
 	proc.Detach(c)
