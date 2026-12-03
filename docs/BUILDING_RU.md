@@ -20,7 +20,7 @@ git clone https://github.com/bropines/tailsocks-desktop && cd tailsocks-desktop 
 | Инструмент | Версия |
 |---|---|
 | Go | 1.21 или новее; точную версию из `go/go.mod` он скачает сам |
-| Rust (`rustup`) | версия из `.github/workflows/ci.yml` (`RUSTUP_TOOLCHAIN`) или новее |
+| Rust (`rustup`) | версия из `.github/workflows/build.yml` (`RUSTUP_TOOLCHAIN`) или новее |
 | Компилятор и компоновщик C | любой `cc`, `gcc` или `clang` |
 | `git`, `curl`, `tar`, `patch`, `python3` | любые |
 | `objdump` (Linux) | из `binutils` |
@@ -238,17 +238,27 @@ Windows его и имя программы добавляет `build.rs`, та�
 |---|---|
 | `scripts/pre-push.sh` | Быстрая проверка, несколько минут: `cargo fmt`, `gofmt`, clippy для трёх систем, `go vet` для трёх, `cargo test`, `go test -short`. Если нет Rust-цели, останавливается со строкой `rustup target add ...`; `--no-cross` пропускает clippy других систем и пишет `NOT CHECKED`. `--install` / `--uninstall` ставят и убирают её как git-хук pre-push. |
 | `scripts/check.sh` | Полная проверка: то же без `-short` (в том числе с настоящим `tailscaled` и `-race`, кроме Windows). Работает на macOS, Linux и Windows (Git Bash). |
-| `scripts/vm-check.sh` | `check.sh` на всех системах, до которых дотягивается этот компьютер (здесь и в VM tart `lin`; настройки в заголовке), и точные шаги для остальных. `--host`, `--lin`, `--steps`, `--pre-push`. Запускайте перед тегом. |
+| `scripts/vm-check.sh` | `check.sh` на всех системах, до которых дотягивается этот компьютер (здесь и в VM tart `lin`; настройки в заголовке), и точные шаги для остальных. `--host`, `--lin`, `--steps`, `--pre-push`, `--lin-go-only` (в VM с малым диском только `go vet` и `go test -short`, остальное отмечается как NOT CHECKED). В VM заходит через `tart exec`, кэш `build/` и `target/` хранится там, а проверка диска останавливает прогон до сборки. Запускайте перед тегом. |
+| `scripts/smoke.sh [DIR]` | «Запускается ли»: запускает каждую программу собранного пакета с безобидной командой (версия или справка) во временном домашнем каталоге, за секунды, без сети, аккаунтов и дисплея. Часть, которую пакет может не содержать, выводится как «not in this package», а нужной программы нет в пакете — ошибка. GitHub запускает его после `package.sh`. |
 
 Новые тесты: тест, которому нужен настоящий демон, сеть, много портов или долгое время, вызывает `integ.Need(t)`
 (`go/internal/integ`). Под `-short` он пропускается, в `check.sh` идёт.
 
-На GitHub:
-- **`.github/workflows/ci.yml`** запускается только для pull request и вручную. На трёх системах берёт закреплённый
-  коммит Android, собирает демона (он лежит в кэше) и запускает `scripts/pre-push.sh`.
-- **`.github/workflows/release.yml`** запускается по тегам `v*` (и вручную, как проверка сборки). Собирает пять пакетов
-  и делает черновик пред-выпуска. Тестов в нём нет: воротами служит полная локальная проверка перед тегом
-  ([RELEASE.md](RELEASE.md)).
+**Почему Go-тест может упасть в другой системе.** Обычные причины: путь с `/` там, где Windows даёт `\`; программа не
+находится, потому что в имени нет `.exe`; ошибка запуска, которая в одной системе `ErrNotFound`, а в другой
+`ErrNotExist`; открытый файл, который Windows не даёт удалить или переименовать; errno вроде `EADDRINUSE`, который в
+Windows `WSAEADDRINUSE`; время на loopback, которое различается между системами и нагруженными раннерами. Поэтому
+тесты собирают пути через `filepath` и `t.TempDir()`, проверяют результат способом, не зависящим от системы, а код
+под конкретную систему держат за build-тегами. Тест, которому нужен демон, сеть или время, вызывает `integ.Need(t)`.
+
+На GitHub (он только собирает; всё тестирование идёт на наших компьютерах):
+- **`.github/workflows/build.yml`** запускается по тегам `v*`, для pull request (в том числе из форков) и вручную. На пяти
+  системах (macOS arm64 и Intel, Windows, Linux x64 и arm64) собирает закреплённого демона и пакет, затем запускает
+  `scripts/smoke.sh` на пакете и проверяет, что каждая программа стартует. По тегу `v*` ещё делает черновик
+  пред-выпуска. Тестов в нём нет ([RELEASE.md](RELEASE.md)). На пуш в ветку он не запускается.
+- **`.github/workflows/deep.yml`** запускает полные наборы тестов (`scripts/check.sh`) на Linux, macOS и Windows, только
+  вручную (Actions, «deep») или по тегу `deep-*`. Раннеры GitHub медленные, часть тестов там может быть нестабильной;
+  настоящие ворота — наши компьютеры.
 
 ## Проверки на Windows-ПК
 В Git Bash; установлены Git for Windows, Go, Rust (MSVC) и Visual Studio Build Tools. Один раз:
@@ -259,7 +269,8 @@ scripts/fetch-android.sh
 export TAILSOCKS_ANDROID="$PWD/build/android"
 scripts/build-daemon.sh
 ```
-Перед пушем, затрагивающим Windows: `scripts/pre-push.sh`.
+Перед пушем, затрагивающим Windows: `scripts/pre-push.sh`. Полный `scripts/check.sh` и тесты утечек и TUN нужны, когда
+изменение может на них повлиять (патчи ядра, слой, прокси, TUN, защита).
 Перед тегом, на коммите выпуска:
 ```sh
 export TAILSOCKS_ANDROID="$PWD/build/android"   # если изменился patches/core.env, заново fetch-android.sh и build-daemon.sh

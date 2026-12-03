@@ -21,7 +21,7 @@ You need these tools (the versions are the ones the project is tested with):
 | Tool | Version |
 |---|---|
 | Go | 1.21 or newer; it downloads the exact toolchain named in `go/go.mod` by itself |
-| Rust (`rustup`) | the version in `.github/workflows/ci.yml` (`RUSTUP_TOOLCHAIN`) or newer |
+| Rust (`rustup`) | the version in `.github/workflows/build.yml` (`RUSTUP_TOOLCHAIN`) or newer |
 | C compiler and linker | any `cc`, `gcc` or `clang` |
 | `git`, `curl`, `tar`, `patch`, `python3` | any |
 | `objdump` (Linux) | from `binutils` |
@@ -223,17 +223,27 @@ The development pipeline (what to run when, and what is pushed) is in
 |---|---|
 | `scripts/pre-push.sh` | The fast gate, a few minutes: `cargo fmt`, `gofmt`, clippy for all three systems, `go vet` for all three, `cargo test`, `go test -short`. Fails with the `rustup target add ...` line if a target is missing; `--no-cross` skips the other systems' clippy and says `NOT CHECKED`. `--install` / `--uninstall` add or remove it as the git pre-push hook. |
 | `scripts/check.sh` | The full check: the same without `-short` (also with the real `tailscaled`, and `-race` except on Windows). It runs on macOS, Linux and Windows (Git Bash). |
-| `scripts/vm-check.sh` | `check.sh` on every system this computer can reach (here and in the tart VM `lin`; settings in its header) and the exact steps for the rest. `--host`, `--lin`, `--steps`, `--pre-push`. Run it before a tag. |
+| `scripts/vm-check.sh` | `check.sh` on every system this computer can reach (here and in the tart VM `lin`; settings in its header) and the exact steps for the rest. `--host`, `--lin`, `--steps`, `--pre-push`, `--lin-go-only` (only `go vet` and `go test -short` in a VM with little disk; the rest is reported as NOT CHECKED). The VM is reached with `tart exec`, with a cache for `build/` and `target/`, and a disk check that stops before building. Run it before a tag. |
+| `scripts/smoke.sh [DIR]` | "It starts": runs each program of a built package with a harmless command (version or help) in a temporary home, in seconds, with no network, account or display. A program a package may leave out is listed as "not in this package"; a missing required one fails. GitHub runs it after `package.sh`. |
 
 New tests: a test that needs a real daemon, the network, many ports or long timing calls `integ.Need(t)`
 (`go/internal/integ`). It is skipped under `-short` and runs in `check.sh`.
 
-On GitHub:
-- **`.github/workflows/ci.yml`** runs only for pull requests and by hand. On three systems it fetches the pinned Android
-  commit, builds the daemon (kept in a cache) and runs `scripts/pre-push.sh`.
-- **`.github/workflows/release.yml`** runs for `v*` tags (and by hand, as a build test). It builds the five packages and
-  drafts the pre-release. It runs no tests: the full local check before the tag is the gate
-  ([RELEASE.md](RELEASE.md)).
+**Why a Go test can fail on another system.** The usual causes: a path written with `/` where Windows gives `\`; a
+program that is not found because the name lacks `.exe`; an exec error that is `ErrNotFound` on one system and
+`ErrNotExist` on another; an open file that Windows will not remove or rename; an errno such as `EADDRINUSE` that is
+`WSAEADDRINUSE` on Windows; loopback timing that differs between systems and loaded runners. So tests build paths with
+`filepath` and `t.TempDir()`, assert in ways that do not depend on the system, and keep system-specific code behind
+build tags. A test that needs a daemon, the network or timing calls `integ.Need(t)`.
+
+On GitHub (it only builds; all testing happens on our own computers):
+- **`.github/workflows/build.yml`** runs for `v*` tags, for pull requests (also from forks) and by hand. On five systems
+  (macOS arm64 and Intel, Windows, Linux x64 and arm64) it builds the pinned daemon and the package, then runs
+  `scripts/smoke.sh` on the package to check that each program starts. On a `v*` tag it also drafts the pre-release. It
+  runs no tests ([RELEASE.md](RELEASE.md)). It does not run on a push to a branch.
+- **`.github/workflows/deep.yml`** runs the full suites (`scripts/check.sh`) on Linux, macOS and Windows, only by hand
+  (Actions, "deep") or for a `deep-*` tag. Hosted runners are slow, so some tests may be flaky there; our own computers
+  are the real gate.
 
 ## Checks on the Windows PC
 In Git Bash, with Git for Windows, Go, Rust (MSVC) and Visual Studio Build Tools installed. Once:
@@ -244,7 +254,8 @@ scripts/fetch-android.sh
 export TAILSOCKS_ANDROID="$PWD/build/android"
 scripts/build-daemon.sh
 ```
-Before a push that touches Windows: `scripts/pre-push.sh`.
+Before a push that touches Windows: `scripts/pre-push.sh`. The full `scripts/check.sh` and the leak and TUN tests
+are for changes that can affect them (core patches, the layer, proxies, TUN, the guard).
 Before a tag, on the release commit:
 ```sh
 export TAILSOCKS_ANDROID="$PWD/build/android"   # rerun fetch-android.sh and build-daemon.sh if patches/core.env changed

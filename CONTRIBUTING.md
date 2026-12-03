@@ -25,7 +25,7 @@ not start TUN or change proxy or system settings on your own computer from a tes
 
 ## Development pipeline
 
-CI is kept light on purpose: every check runs first on a computer of the maintainers, and only a clean result is pushed.
+GitHub only builds; all testing happens on the maintainers' own computers, and only a clean result is pushed.
 
 1. Make the change in a branch.
 2. Check it on the machine that has the affected system: `scripts/pre-push.sh` on macOS (`scripts/pre-push.sh --install`
@@ -33,12 +33,14 @@ CI is kept light on purpose: every check runs first on a computer of the maintai
 3. Run the integration, leak and TUN tests (`scripts/check.sh`, the leak tests in
    [docs/TEST-PHASE.md](docs/TEST-PHASE.md)) only when the change can affect them: core patches, the layer, proxies, TUN,
    the guard. Docs, UI text and drawing do not need them.
-4. Push once. CI does not run on a push; pull requests (also from forks) get the light check, the same
-   `scripts/pre-push.sh` on three systems, and a manual run is available (Actions, "ci", Run workflow).
+4. Push once. On a push to a branch nothing runs. Pull requests (also from forks), `v*` tags and manual runs start the
+   `build` workflow: it builds the five packages and checks that each program starts (`scripts/smoke.sh`).
 5. Release: the full check on the three systems (`scripts/vm-check.sh` runs what it can and lists the steps for the rest),
    then a tag. GitHub builds the five packages and drafts the pre-release. Check the assets, then publish
    ([docs/RELEASE.md](docs/RELEASE.md)).
-6. A failure only on a hosted runner: read the log once (`gh run view <id> --log-failed`), reproduce it locally, fix, push
+6. The full suites also exist on hosted runners (the `deep` workflow), but only by hand or for a `deep-*` tag, and they may
+   be flaky there; our own machines are the gate.
+7. A failure only on a hosted runner: read the log once (`gh run view <id> --log-failed`), reproduce it locally, fix, push
    once.
 
 A new test that needs a real daemon, the network, many ports or long timing starts with `integ.Need(t)`
