@@ -3,14 +3,19 @@
 # also those with the real tailscaled. It stops at the first error and skips
 # nothing. It needs build-daemon.sh once (setup-worktree.sh in a worktree).
 #
+# The fast gate for every push is scripts/pre-push.sh (a few minutes, tests with
+# -short); this one is the full check, and scripts/vm-check.sh runs it on all
+# systems that are reachable. It runs on macOS, Linux and Windows (Git Bash).
+#
 # To use less of the computer: CARGO_BUILD_JOBS=3 GOFLAGS=-p=2 scripts/check.sh
 # TEST_PARALLEL is how many parallel tests of a Go package run at once, 6 if it
 # is not set. Most of them wait for tailscaled, so a strong computer can take more.
 #
-# CHECK_SCOPE says how much (CI splits the work, see .github/workflows/ci.yml):
+# CHECK_SCOPE says how much (the fast and heavy scopes are no longer used by the
+# workflows, they stay for splitting the work by hand):
 #   all    (default) everything above
 #   fast   everything but the Go tests of the slow packages (HEAVY below),
-#          which the full run and the heavy jobs of CI cover
+#          which the full run covers
 #   heavy  only the Go tests of the packages in CHECK_PKGS (a list of the
 #          import paths that follow ./), with the real tailscaled
 set -euo pipefail

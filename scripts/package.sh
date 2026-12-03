@@ -12,6 +12,8 @@
 # The default is this computer. Each package is made on its own system. Only a
 # Mac makes both of its packages, the others need their own processor.
 #
+# The release workflow runs it on all five systems. Only macOS arm64 was run by
+# hand here; read for Git Bash and Linux (no BSD-only flags on those paths) but
 # NOT TESTED ON WINDOWS AND LINUX. Windows needs Git Bash and the MSVC
 # toolchain, and prepare-tree.sh is not tested there either. build/ts-src and
 # build/bin/windows-amd64 may also come from another computer.
