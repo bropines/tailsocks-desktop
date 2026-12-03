@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -270,6 +271,17 @@ func TestSlow(t *testing.T) {
 	begin(t, cfg, never.Code, "").ends(Lost, Unknown)
 }
 
+// skipDialTimeout is for tests that make a dial run out of time with a
+// 1 ns limit. On Windows a connect to the loopback does not wait for that
+// limit, it ends at once with what the port says. So these cases are NOT
+// CHECKED on Windows.
+func skipDialTimeout(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("a 1 ns dial limit does not beat a loopback connect on Windows")
+	}
+}
+
 func TestNotReached(t *testing.T) {
 	integ.Need(t)
 	tv := tvtest.NewScripted(t, 0, tvtest.Silent)
@@ -291,7 +303,10 @@ func TestNotReached(t *testing.T) {
 		cfg := testConfig()
 		cfg.Dial = time.Nanosecond
 		cfg.Locals = func() ([]Local, bool) { return c.locals, c.known }
-		t.Run(name, func(t *testing.T) { begin(t, cfg, tv.Code, "").ends(c.state, NotSent) })
+		t.Run(name, func(t *testing.T) {
+			skipDialTimeout(t)
+			begin(t, cfg, tv.Code, "").ends(c.state, NotSent)
+		})
 	}
 	if tv.Bytes.Load() != 0 {
 		t.Errorf("%d bytes came", tv.Bytes.Load())
@@ -429,6 +444,7 @@ func TestNoWay(t *testing.T) {
 			case "refuses":
 				tv.Close()
 			case "slow":
+				skipDialTimeout(t)
 				cfg.DialShort = time.Nanosecond
 			case "silent":
 				cfg.AnswerShort = 50 * time.Millisecond

@@ -152,7 +152,6 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -503,7 +502,7 @@ func listenSetup(addrs []netip.Addr, port uint16) (lns []net.Listener, bound []n
 		ln, lerr := net.Listen("tcp4", netip.AddrPortFrom(a, port).String())
 		if lerr != nil {
 			err = lerr
-			if errors.Is(lerr, syscall.EADDRINUSE) {
+			if portBusy(lerr) {
 				for _, ln := range lns {
 					ln.Close()
 				}
