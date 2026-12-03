@@ -196,7 +196,11 @@ func TestStartFails(t *testing.T) {
 	}
 	o.Program = filepath.Join(o.Root, "none")
 	_, err := client.Start(t.Context(), o)
-	want(t, "without tailsocksd", err, os.ErrNotExist)
+	// Unix says the file does not exist, Windows that no program is found
+	// there (a path without an extension).
+	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("without tailsocksd: got %v, want a missing program", err)
+	}
 }
 
 func TestVersion(t *testing.T) {
