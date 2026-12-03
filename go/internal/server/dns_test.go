@@ -44,13 +44,23 @@ func newDNS(t *testing.T, rcode dnsmessage.RCode) *testDNS {
 // newDNSAnswering is newDNS with another address in the answers.
 func newDNSAnswering(t *testing.T, rcode dnsmessage.RCode, ip [4]byte) *testDNS {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pc, err := net.ListenPacket("udp", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
+	// The same port for both, UDP first: Windows may refuse a UDP port that is
+	// asked for by number (ports it keeps for itself, or filters of other
+	// programs), but not one that it chose.
+	var ln net.Listener
+	var pc net.PacketConn
+	for try := 0; ; try++ {
+		var err error
+		if pc, err = net.ListenPacket("udp", "127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+		if ln, err = net.Listen("tcp", pc.LocalAddr().String()); err == nil {
+			break
+		}
+		pc.Close()
+		if try == 20 {
+			t.Fatal(err)
+		}
 	}
 	t.Cleanup(func() { ln.Close(); pc.Close() })
 	d := &testDNS{addr: ln.Addr().String()}

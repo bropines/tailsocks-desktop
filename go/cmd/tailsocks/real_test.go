@@ -198,7 +198,9 @@ func TestOff(t *testing.T) {
 		link += ".exe" // a program without it is not found
 	}
 	if err := os.Symlink(layertest.CLI, link); err != nil {
-		link = layertest.CLI // Windows may not allow it
+		// Windows allows it only in Developer Mode or as admin.
+		t.Logf("NOT CHECKED: a link to the program (%v); the program itself instead", err)
+		link = layertest.CLI
 	}
 	out, err := exec.Command(link, "accounts", "add", "one", "--root", c.o.Root).CombinedOutput()
 	if err != nil {

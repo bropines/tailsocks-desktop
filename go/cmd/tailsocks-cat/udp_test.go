@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,6 +17,31 @@ import (
 	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"tailscale.com/types/key"
 )
+
+// loopbackRefusesUDP says whether a datagram to a closed UDP port on the
+// loopback comes back as an error, which the silent port of TestUDP needs.
+func loopbackRefusesUDP(t *testing.T) bool {
+	t.Helper()
+	closed, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := closed.LocalAddr().String()
+	closed.Close()
+	c, err := net.Dial("udp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for range 3 {
+		c.Write([]byte("anyone?"))
+		c.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		if _, err := c.Read(make([]byte, 16)); err != nil && !os.IsTimeout(err) {
+			return true
+		}
+	}
+	return false
+}
 
 // udpEcho answers each datagram with its name and the datagram.
 func udpEcho(t *testing.T, name string) (port int) {
@@ -119,11 +143,12 @@ func TestUDP(t *testing.T) {
 		t.Errorf("CONTROL: an error before the silent port: %+v", st)
 	}
 	askUDP(t, quiet, 2*time.Second)
-	if runtime.GOOS == "windows" && os.Getenv("GITHUB_ACTIONS") == "true" {
-		// The hosted Windows runners do not give the ICMP message "port
-		// unreachable" on the loopback, so the server cannot see that nothing
-		// listens. The Windows kit in a virtual machine runs this part.
-		t.Log("NOT CHECKED: the error of a silent UDP port, on a hosted Windows runner")
+	if !loopbackRefusesUDP(t) {
+		// Some Windows systems (the hosted runners, a PC with a network filter
+		// driver) do not give the ICMP message "port unreachable" on the
+		// loopback, so the server cannot see that nothing listens. The Windows
+		// kit in a virtual machine runs this part.
+		t.Log("NOT CHECKED: the error of a silent UDP port: this system says nothing about a closed UDP port on the loopback")
 		return
 	}
 	st := until(t, server, "the error", func(st cat.Status) bool { return st.Error != "" })
