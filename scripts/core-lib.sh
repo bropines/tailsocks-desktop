@@ -11,7 +11,8 @@ need_android() {
 
 # export_core COMMIT DIR: writes the commit's appctr/patches and version files.
 export_core() {
-  git -C "$android" archive "$1" appctr/patches appctr/TAILSCALE_VERSION appctr/TAILSCALE_SHA256 appctr/go.mod |
+  # Exact bytes: core.autocrlf=true (Git for Windows default) would add CR and change the stamp.
+  git -C "$android" -c core.autocrlf=false -c core.eol=lf archive "$1" appctr/patches appctr/TAILSCALE_VERSION appctr/TAILSCALE_SHA256 appctr/go.mod |
     tar -x -C "$2"
 }
 
