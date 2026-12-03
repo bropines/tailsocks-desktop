@@ -175,7 +175,10 @@ mod tests {
         let newest = &all[0];
         assert!(newest.version == "Unreleased" || newest.version == VERSION, "{}", newest.version);
         for r in all.iter().skip_while(|r| r.version == "Unreleased") {
-            assert!(!is_newer(&r.version, VERSION), "{} is not released yet", r.version);
+            // is_newer counts two versions that differ only after the hyphen
+            // (alpha.1 and alpha.2) as newer both ways, so compare the numbers.
+            let numbers = |v: &str| v.split(['-', '+']).next().unwrap_or_default().to_string();
+            assert!(!is_newer(&numbers(&r.version), &numbers(VERSION)), "{} is not released yet", r.version);
             assert!(!r.date.is_empty(), "{} has no date", r.version);
         }
         assert!(!changes_since("0.0.1", false).is_empty() && !changes_since("0.0.1", true).is_empty());

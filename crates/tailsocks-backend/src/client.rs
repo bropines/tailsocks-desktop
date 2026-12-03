@@ -449,7 +449,12 @@ impl Shared {
     /// it in the same folder.
     fn background(&self) -> Command {
         let mut c = self.command();
-        c.arg("--background");
+        // As go/internal/client/start.go: when this program started the layer,
+        // so that a stop the user gave in between is not lost.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        c.arg("--background").arg("--spawned").arg(nanos.to_string());
         if let Some(folder) = self.options.program.parent() {
             c.current_dir(folder);
         }
@@ -734,8 +739,13 @@ mod tests {
             PathBuf::from("--tailscaled"),
             here.join("tailscaled"),
             PathBuf::from("--background"),
+            PathBuf::from("--spawned"),
         ];
-        assert_eq!(args, want);
+        let (fixed, value) = args.split_at(want.len());
+        assert_eq!(fixed, want);
+        assert_eq!(value.len(), 1);
+        let nanos: u128 = value[0].to_str().unwrap().parse().expect("Unix nanoseconds");
+        assert!(nanos > 1_000_000_000_000_000_000, "{nanos}");
     }
 
     /// Only a shutdown that belongs to a replacement starts a new layer.
