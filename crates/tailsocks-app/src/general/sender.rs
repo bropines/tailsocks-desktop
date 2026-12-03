@@ -73,7 +73,7 @@ mod imp {
     use std::task::Poll;
     use std::time::{Duration, Instant};
 
-    use mac_usernotifications::{Notification, block_on, block_on_main, blocking, check_bundle};
+    use mac_usernotifications::{Notification, NotificationHandle, block_on, block_on_main, blocking, check_bundle};
     use objc2::MainThreadMarker;
 
     use super::{Message, Refused, Sender};
@@ -86,8 +86,21 @@ mod imp {
     #[derive(Default)]
     pub struct System();
 
+    /// Hands the notification to the system from a thread that is not the main
+    /// one, and waits for the system to accept it. `send_blocking` of the crate
+    /// is not used: it first asks whether the main run loop is idle at this very
+    /// moment (`CFRunLoop::is_waiting`) and fails with "Mainthread not running"
+    /// when winit is busy drawing. The main loop is pumped by winit all the
+    /// time, so there is nothing to check; the answer of the system arrives on
+    /// it by itself and wakes this future.
+    pub(super) fn deliver(notification: Notification) -> Result<NotificationHandle, String> {
+        check_bundle().map_err(|e| e.to_string())?; // without it, the system ends the program
+        block_on(notification.send()).map_err(|e| e.to_string())
+    }
+
     impl Sender for System {
         fn allow(&self) -> Result<(), Refused> {
+            // Not `block_on_current`: this one never looks at the main loop.
             match blocking::request_auth() {
                 Ok(true) => Ok(()),
                 Ok(false) => Err(Refused::Denied),
@@ -96,9 +109,8 @@ mod imp {
         }
 
         fn send(&self, message: &Message, clicked: Box<dyn Fn() + Send + Sync>) -> Result<(), String> {
-            check_bundle().map_err(|e| e.to_string())?; // without it, the system ends the program
             let notification = Notification::new().id(&message.key).title(&message.title).message(&message.body);
-            let shown = notification.timeout(LIMIT).send_blocking().map_err(|e| e.to_string())?;
+            let shown = deliver(notification.timeout(LIMIT))?;
             // It ends at the click, at the limit, or when a new notification
             // with the same key comes.
             std::thread::spawn(move || {
@@ -267,5 +279,19 @@ mod imp {
                 Ok(())
             })
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use mac_usernotifications::Notification;
+
+    /// A test program has no bundle: the answer must be that reason, not
+    /// "Mainthread not running", whatever the main run loop does.
+    #[test]
+    fn deliver_off_main_thread_reports_the_real_reason() {
+        let error = super::imp::deliver(Notification::new().title("t").message("b")).unwrap_err();
+        assert!(!error.contains("Mainthread"), "{error}");
+        assert!(error.to_lowercase().contains("bundle"), "{error}");
     }
 }
