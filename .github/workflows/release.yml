@@ -1,7 +1,15 @@
 # Portable packages for five systems from a tag v*. A tag also makes a DRAFT of
 # a pre-release (alphas and betas) or of a release, with the packages, their
 # .sha256 files, SHA256SUMS and the notes from CHANGELOG.md. Only a person
-# publishes the draft. A manual run only makes packages.
+# publishes the draft. A manual run only makes packages, as a build test: the
+# draft job is skipped unless the run is on a tag, so no release gets a made-up
+# tag.
+#
+# There is NO test gate here. The gate is the full check on the release commit
+# on the maintainers' own computers before the tag: scripts/check.sh and
+# scripts/vm-check.sh (docs/RELEASE.md). Build tools: the hosted images have
+# cc, make, binutils (objdump), curl, tar and xz on Linux, Xcode on macOS and
+# Visual Studio with MSVC and Git Bash on Windows; nothing is installed here.
 #
 # docs/RELEASE.md says how a release is made and checked. There are no secrets
 # here: macOS packages have only an ad hoc signature, the others none.
@@ -46,13 +54,9 @@ jobs:
           scripts/release-notes.sh "$TAG" "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
-  check:
-    needs: tag
-    uses: ./.github/workflows/ci.yml
-
   package:
     name: Package (${{ matrix.target }})
-    needs: check
+    needs: tag
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -66,12 +70,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: darwin-arm64, os: macos-15, byedpi: 'yes', hev: 'yes', widgets: 'yes' }
-          - { target: darwin-amd64, os: macos-15-intel, byedpi: 'yes', hev: 'yes', widgets: 'yes' }
-          - { target: windows-amd64, os: windows-2025, byedpi: 'no', hev: 'no', widgets: 'no' }
+          - { target: darwin-arm64, rust: aarch64-apple-darwin, os: macos-15, byedpi: 'yes', hev: 'yes', widgets: 'yes' }
+          - { target: darwin-amd64, rust: x86_64-apple-darwin, os: macos-15-intel, byedpi: 'yes', hev: 'yes', widgets: 'yes' }
+          - { target: windows-amd64, rust: x86_64-pc-windows-msvc, os: windows-2025, byedpi: 'no', hev: 'no', widgets: 'no' }
           # The package needs a glibc that is at least as new as here: 2.35.
-          - { target: linux-amd64, os: ubuntu-22.04, byedpi: 'no', hev: 'yes', widgets: 'no' }
-          - { target: linux-arm64, os: ubuntu-22.04-arm, byedpi: 'no', hev: 'yes', widgets: 'no' }
+          - { target: linux-amd64, rust: x86_64-unknown-linux-gnu, os: ubuntu-22.04, byedpi: 'no', hev: 'yes', widgets: 'no' }
+          - { target: linux-arm64, rust: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, byedpi: 'no', hev: 'yes', widgets: 'no' }
     steps:
       # Otherwise Git on Windows changes the line ends of the patches.
       - name: Keep line ends
@@ -80,7 +84,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Rust
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+        env:
+          RUST_TARGET: ${{ matrix.rust }}
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"
       - name: Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -130,7 +136,7 @@ jobs:
   draft:
     name: Draft of the release
     needs: package
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
