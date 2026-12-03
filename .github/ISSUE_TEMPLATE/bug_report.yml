@@ -1,0 +1,91 @@
+name: "Bug report"
+description: "Something does not work as it should"
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [known limitations](https://github.com/bropines/tailsocks-desktop#known-limitations) first.
+        For problems with the Android app, use the [Android repository](https://github.com/bropines/tailsocks/issues/new/choose).
+
+        **Never post an auth key, a node key, or the contents of your data folder.**
+        `tailsocks logs ACCOUNT` already redacts secrets, but read what you paste before you send it.
+  - type: dropdown
+    id: os
+    attributes:
+      label: "Operating system"
+      options:
+        - "macOS (Apple silicon)"
+        - "macOS (Intel)"
+        - "Windows 11"
+        - "Windows 10"
+        - "Linux x64"
+        - "Linux arm64"
+    validations:
+      required: true
+  - type: input
+    id: os_version
+    attributes:
+      label: "OS version and desktop"
+      description: "For example macOS 15.2, Windows 11 23H2, Fedora 41 with KDE"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "TailSocks version"
+      description: "Settings → About"
+      placeholder: "0.1.0-alpha.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: "Mode"
+      options:
+        - "Proxy (SOCKS5 / HTTP)"
+        - "TUN, native"
+        - "TUN, through hev"
+        - "Not related to a mode"
+    validations:
+      required: true
+  - type: dropdown
+    id: login_server
+    attributes:
+      label: "Login server"
+      options:
+        - "Tailscale"
+        - "Headscale"
+        - "Other"
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected behaviour"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Actual behaviour"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Logs"
+      description: |
+        Run `tailsocks logs ACCOUNT` (replace ACCOUNT with the account name) and paste the relevant part.
+        On macOS the command is in `TailSocks.app/Contents/MacOS`; elsewhere it is in the program folder.
+        Do not post auth keys.
+      render: text

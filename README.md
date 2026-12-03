@@ -250,9 +250,13 @@ Everything else, including packaging per system and the pinned Tailscale patches
 [docs/BUILDING.md](docs/BUILDING.md) (in Russian). Release steps: [docs/RELEASE.md](docs/RELEASE.md). What is done:
 [docs/PARITY.md](docs/PARITY.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
+All documents: [docs/README.md](docs/README.md) (most are in Russian). Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ---
 
 ## Privacy and security
+
+To report a vulnerability privately, see [SECURITY.md](SECURITY.md).
 
 **Who is trusted.** You, other programs running as you, and the admin who sets your control server. **Not trusted:** other
 users of the same computer, devices in your tailnet (their names too) and the internet.

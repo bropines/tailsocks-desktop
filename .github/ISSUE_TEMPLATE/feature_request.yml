@@ -1,0 +1,38 @@
+name: "Feature request"
+description: "Suggest an idea or an improvement"
+title: "[Feature] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [docs/PARITY.md](https://github.com/bropines/tailsocks-desktop/blob/main/docs/PARITY.md) (in Russian)
+        first: the feature may already be planned, or it may differ from Android for a reason.
+        Larger ideas are welcome in [Discussions](https://github.com/bropines/tailsocks-desktop/discussions) too.
+  - type: textarea
+    id: problem
+    attributes:
+      label: "What problem would this solve?"
+      description: "Describe the situation, not only the solution."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "What would you like to happen?"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatives you considered"
+  - type: dropdown
+    id: os
+    attributes:
+      label: "Systems it matters for"
+      multiple: true
+      options:
+        - "macOS"
+        - "Windows"
+        - "Linux"

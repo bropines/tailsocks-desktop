@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Questions and help"
+    url: "https://github.com/bropines/tailsocks-desktop/discussions"
+    about: "Ask in Discussions, or talk an idea over before opening a request"
+  - name: "TailSocks for Android"
+    url: "https://github.com/bropines/tailsocks/issues/new/choose"
+    about: "Problems with the Android app go to the Android repository"
+  - name: "Security problem"
+    url: "https://github.com/bropines/tailsocks-desktop/security/advisories/new"
+    about: "Report it privately, not in a public issue"
