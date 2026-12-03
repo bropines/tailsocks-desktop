@@ -1,338 +1,382 @@
-# Управление этим компьютером с телефона (F110–F116)
+# Managing this computer from a phone (F110-F116)
 
-**Готовы вход (патч 99f), сервер, сопряжение, статус, экраны, уровни, все операции из §3 и команды.**
-Что сделано и что осталось, написано в конце. Функция экспериментальная,
-включается для каждого аккаунта отдельно после вопроса, по умолчанию выключена. Протокол и пределы те же, что в Android (`c2224f4b`,
-`appctr/remote_*.go`). Чужие: другие пользователи компьютера, устройства tailnet, интернет.
+[Русская версия](REMOTE_RU.md)
 
-## 1. Вход
-Готового пути нет:
+**Done:** login (patch 99f), the server, pairing, status, screens, levels, all operations from section 3, and the
+commands. What is done and what is left is written at the end. The feature is experimental, off by default, and turned
+on for each account separately after a question. The protocol and the limits are the same as in Android (`c2224f4b`,
+`appctr/remote_*.go`). Untrusted parties: other users of the computer, devices of the tailnet, the internet.
 
-| Путь | Почему нельзя |
+## Contents
+
+1. [How the phone connects](#1-how-the-phone-connects)
+2. [Codes and tokens](#2-codes-and-tokens)
+3. [Permissions](#3-permissions)
+4. [Changes with rollback](#4-changes-with-rollback)
+5. [What is not possible](#5-what-is-not-possible)
+6. [What you see in the app](#6-what-you-see-in-the-app)
+7. [Status of the work](#status-of-the-work)
+8. [Managing the phone's files from the computer (F117)](#managing-the-phones-files-from-the-computer-f117)
+
+## 1. How the phone connects
+
+There was no ready-made path. Each candidate was rejected:
+
+| Path | Why it cannot be used |
 |---|---|
-| `127.0.0.1:28115` и WhoIs, как в Android | порт общий для аккаунтов; без прослойки его займёт другой пользователь и получит токены; по порту источника можно выдать себя за устройство |
-| Serve: TCP и PROXY | заголовок подделает любой локальный процесс, порт тоже можно занять; с Unix-сокетом PROXY не работает |
-| Serve: HTTP в Unix-сокет | `tailscaled` разрешает это только администратору, обходить запрет нельзя |
-| слушать адрес tailnet | в режиме прокси его нет у системы |
+| `127.0.0.1:28115` and WhoIs, as in Android | The port is shared between accounts. Without the layer another user would take it and receive tokens. A device can be impersonated through the source port |
+| Serve: TCP and PROXY | Any local process can forge the header, and the port can also be taken. PROXY does not work with a Unix socket |
+| Serve: HTTP into a Unix socket | `tailscaled` allows this only for an administrator, and the restriction must not be bypassed |
+| Listening on the tailnet address | In proxy mode the system does not have it |
 
-**Патч 99f** (только режим прокси) не открывает ни порта, ни сокета. Прослойка держит запрос к
-LocalAPI своего аккаунта, и `tailscaled` отдаёт ей соединения на TCP 28115 **своего** адреса вместе
-с адресом источника из netstack. Нужно право записи в LocalAPI: в Linux и macOS папка сокета 0700, в
-Windows pipe только для пользователя. Другие аккаунты, LAN и Funnel сюда не попадают. Проходят
-только запросы управления (тело до 4 КиБ), трафик пользователя через прослойку не идёт.
+**Patch 99f** (proxy mode only) opens no port and no socket. The layer holds a request to the LocalAPI of its own
+account, and `tailscaled` hands it connections to TCP 28115 on **its own** address, together with the source address
+from netstack. Write access to the LocalAPI is required: on Linux and macOS the socket folder is mode 0700, and on
+Windows the pipe is for the user only. Other accounts, the LAN and Funnel never get here. Only management requests pass
+(body up to 4 KiB). The user's own traffic does not go through the layer.
 
-По умолчанию, пока функция включена, в `tailnet-reach` аккаунта есть `close tcp 28115`; настройка может убрать эту строку. Тогда действуют обычные правила tailnet, и другой пользователь компьютера может получить токен при остановке управления. С защитой и без прослойки соединение
-получает отказ, а не уходит на localhost. Включение: запись, закрытие порта, ожидание 1,2 с, приём.
-Программа пользователя на этом порту станет недоступна из tailnet, вопрос говорит об этом. Если порт
-занят в Serve, включить нельзя, а пока функция включена, Serve не даст занять его через TailSocks.
-Если Serve настроен в обход TailSocks, показываем ошибку. Старый `tailscaled`, TUN и
-«не принимать входящие» тоже показываются как причина.
+While the feature is on, the account's `tailnet-reach` by default contains `close tcp 28115`. A setting can remove this
+line. Then the normal tailnet rules apply, and another user of the computer may get a token when management is stopped.
+With protection and without the layer, the connection is refused and does not go to localhost.
 
-**Каждый запрос** заново проверяется WhoIs по адресу без порта (без карты прокси) и статусом своего
-узла, без кэша. ID и ключ узла должны быть теми же, что в начале соединения. Если что-то неизвестно
-или это наш узел, отказ. Дальше порядок проверок Android: частота, форма (без `Origin`, в `Host`
-только IP), узел, путь, токен, права и только потом тело. Перед самим изменением, уже под замком
-аккаунта, узел, токен, права и то, что функция включена, проверяются ещё раз.
+Turning it on goes: write the record, close the port, wait 1.2 s, accept. A user program on this port becomes
+unreachable from the tailnet, and the question says so. If the port is taken in Serve, the feature cannot be turned on,
+and while it is on, Serve does not let TailSocks take the port. If Serve was configured around TailSocks, an error is
+shown. An old `tailscaled`, TUN and "do not accept incoming" are also shown as reasons.
 
-## 2. Коды и токены
-- Шесть цифр только в памяти и на открытой странице, 10 минут, 5 ошибок на всех, один раз. Код
-  пропадает при уходе со страницы или обрыве связи с приложением. В командах и MCP его нет.
-- Токен 256 бит, на диске (0600) только SHA-256. Он привязан к ID узла, его пользователю и классу, к
-  аккаунту, **нашему** ID узла и серверу управления. До 8 устройств; гость на 24 ч, владелец до
-  удаления. Часы считают сон, переведённые часы срок не продлят.
-- Выход или смена узла либо сервера стирают всё до первого ответа. Файл не читается или в него нельзя
-  писать: не пускаем никого. Выдача не записалась: её нет. Удаление не записалось: действует сейчас,
-  показано и повторяется.
-- **Включено** только если так записано в `accounts.json`, а файл сопряжений есть, читается, в него
-  можно писать и в нём нет отметки «выключено». Если выключение не записалось в `accounts.json`,
-  отметка ставится в файле сопряжений. На полном диске он может остаться пустым, неполным или
-  удалённым, и это тоже «выключено». Запись в `accounts.json` повторяется, пока не получится, и новой
-  прослойкой тоже. При включении отметка снимается последней: после сбоя посередине управление выключено.
+**Every request** is checked again with WhoIs by the address without a port (without the proxy map) and with the status
+of its own node, without a cache. The node ID and key must be the same as at the start of the connection. If anything
+is unknown, or the node is our own, the request is refused. After that, the order of checks is Android's: rate, shape
+(no `Origin`, only an IP in `Host`), node, path, token, permissions, and only then the body. Right before the change
+itself, already under the account's lock, the node, the token, the permissions and the "feature is on" state are checked
+once more.
 
-## 3. Права
-Одна таблица «операция, класс, уровень». Чего в ней нет, запрещено (в Android это право владельца).
-Неизвестные поля дают 400.
+## 2. Codes and tokens
 
-| Операция | Кто |
+- **Pairing code:** six digits, only in memory and on the open page, valid 10 minutes, 5 wrong tries across all devices,
+  usable once. The code vanishes when you leave the page or the link to the app drops. It is never in commands or MCP.
+- **Token:** 256 bits; only its SHA-256 is on disk (mode 0600). It is bound to the node ID, its user and class, the
+  account, **our** node ID and the control server. Up to 8 devices. A guest lasts 24 hours, an owner until deleted. The
+  clock counts sleep, and a clock set forward does not extend the period.
+- **Logout, or a change of node or server,** erases everything until the first answer. If the file cannot be read or
+  written, nobody is let in. If a grant was not saved, it does not exist. If a deletion was not saved, it is in force
+  now, is shown, and is retried.
+- **"On"** only if so recorded in `accounts.json`, and the pairing file exists, can be read and written, and has no "off"
+  marker. If turning off could not be written to `accounts.json`, the marker is put in the pairing file. On a full disk
+  it may stay empty, incomplete or deleted, and that also counts as "off". The write to `accounts.json` is repeated
+  until it succeeds, also by a new layer. When turning on, the marker is removed last: after a failure in the middle,
+  management is off.
+
+## 3. Permissions
+
+One table of "operation, class, level". What is not in it is forbidden (in Android that is the owner's right). Unknown
+fields give 400.
+
+| Operation | Who |
 |---|---|
-| статус, список exit node, настройки, подтвердить, показать себя, отвязаться | гость |
-| выбрать exit node из списка | владелец, с откатом; гость, только если это разрешено здесь |
-| `accept_dns`, `accept_routes` | владелец, с откатом |
-| `exit_node_lan_access`: только выключить | владелец, с откатом |
-| `reconnect_relays` | владелец |
-| перестать предлагать exit node или сети; `full_control`: только выключить | владелец |
-| предложить exit node или сети | владелец и полный доступ, с откатом |
-| **убрать exit node** | владелец, с откатом и только если kill switch точно выключен |
+| Status, the list of exit nodes, settings, confirm, identify, unpair | Guest |
+| Select an exit node from the list | Owner, with rollback. A guest only if allowed here |
+| `accept_dns`, `accept_routes` | Owner, with rollback |
+| `exit_node_lan_access`: turn off only | Owner, with rollback |
+| `reconnect_relays` | Owner |
+| Stop offering an exit node or networks; `full_control`: turn off only | Owner |
+| Offer an exit node or networks | Owner with full access, with rollback |
+| **Remove the exit node** | Owner, with rollback, and only if the kill switch is certainly off |
 
-Полный доступ включается только здесь, вопрос называет, что он откроет. Удалённо **нельзя** ослабить
-kill switch ни на каком уровне. Если kill switch включён или это неизвестно, нельзя ещё менять
-`accept_dns` и включать `accept_routes`: имена и трафик могли бы пойти мимо exit node. Выключить
-`exit_node_lan_access` и `accept_routes` можно. Каждое направление настройки — отдельное право.
-«Перестать предлагать» действует без отката. Но если у той же настройки есть неподтверждённое
-изменение, оно становится его частью и откатывается вместе с ним.
+Full access is turned on only here, and the question names what it opens. Remotely, the kill switch can **never** be
+weakened, at any level. If the kill switch is on or unknown, you also cannot change `accept_dns` or turn on
+`accept_routes`: names and traffic could go around the exit node. Turning off `exit_node_lan_access` and
+`accept_routes` is allowed. Each direction of a setting is a separate permission. "Stop offering" takes effect without
+rollback. But if the same setting has an unconfirmed change, that change becomes part of it and is rolled back together
+with it.
 
-**Гости и exit node (строже Android, там гостям можно):** переключатель аккаунта «Гости могут
-выбирать exit node», по умолчанию выключен. Вопрос говорит, что гость может отправить трафик этого
-аккаунта через своё устройство. Выключение действует сразу, ожидающее изменение гостя откатывается.
+**Guests and exit nodes (stricter than Android, where guests may):** an account switch "Guests can select an exit
+node", off by default. The question says that a guest can send this account's traffic through their own device. Turning
+it off takes effect at once, and a guest's pending change is rolled back.
 
-**Новые права только после нового «да».** Рядом с сопряжениями записано, с какими правами (по именам
-из таблицы `managed/access.go`) согласился пользователь. Можно то, что есть и в таблице, и в согласии.
-Если новая версия умеет больше, уже сопряжённые устройства получат это только после вопроса. Поэтому
-имя права не может начать значить больше: новому праву нужно новое имя. Первая версия согласия не
-записывала, и у неё это статус, отвязка и «показать себя». Вместе с «да» приложение отправляет права
-из вопроса, а прослойка отказывает, если они другие. Согласие действует для всех сопряжённых
-устройств, о чём вопрос и говорит. Оно и переключатели стираются вместе со всеми сопряжениями.
+**New permissions only after a new "yes".** Next to the pairings, the permissions the user agreed to are recorded (by
+the names from the table in `managed/access.go`). What is allowed is what is in both the table and the consent. If a
+new version can do more, already paired devices get that only after a question. So a permission name can never start to
+mean more: a new permission needs a new name. The first version did not record consent, and for it these are status,
+unpair and identify. Together with the "yes", the app sends the permissions from the question, and the layer refuses if
+they are different. Consent applies to all paired devices, as the question says. It and the switches are erased together
+with all pairings.
 
-**Права владельца на время (F115).** Гость просит (`POST /v1/elevate/request`, 15 минут, час, 8 часов или до конца
-сопряжения, не больше суток), и это ничего не даёт: запрос ждёт 5 минут на странице («Запросы прав владельца»). Нажатие
-«Разрешить…» вызывает `managed.elevate` через обёртку подтверждения (`confirm`): **один** вопрос системы (Touch ID, Windows Hello,
-polkit), обязательный. Там, где система не умеет спрашивать, другие действия идут дальше с заметкой, а это отклоняется. Не подтвердили, отменили или
-система не умеет спрашивать: запрос отклонён (`managed.elevate_no`, в журнале «отменено» или «система не подтвердила»), права не
-даны. Больше вопросов нет: ни чтобы закончить права («Закончить сейчас», `managed.elevate_end`), ни чтобы их увидеть.
-Нужно право `elevate.request` в согласии пользователя (новое имя, поэтому уже сопряжённые устройства получат его после нового «да»).
-- Пока права действуют, гость для прослойки владелец (`you.class` — `owner`, `you.elevated` — сколько осталось): то, что пользователь
-  разрешил владельцам, и не больше. Полный доступ включается только пользователем, он не часть выдачи. Другой стороны это не
-  касается: сопряжение остаётся гостевым.
-- Права хранятся **только в памяти**. Они кончаются по времени (часы с начала запуска компьютера, смена даты их не удлиняет;
-  другой запуск компьютера их не продолжает), по решению пользователя, когда сопряжение кончилось (удалено, отвязано,
-  заменено, истекло), при выключении управления и при смене узла. После перезапуска прослойки их нет. Каждое событие в журнале.
-- Изменение, сделанное как владельцем, при окончании прав оценивается заново: неподтверждённое откатывается, как любое изменение
-  гостя, которому это уже нельзя.
-- Выключено, когда выключено управление. Гость просит не чаще двух раз подряд, потом раз в минуту.
+**Temporary owner rights (F115).** A guest asks (`POST /v1/elevate/request`: 15 minutes, an hour, 8 hours or until the
+end of the pairing, at most a day). The request gives nothing by itself: it waits 5 minutes on the page ("Owner rights
+requests"). Pressing "Allow..." calls `managed.elevate` through the confirmation wrapper (`confirm`): **one** system
+question (Touch ID, Windows Hello, polkit), mandatory. Where the system cannot ask, other actions go ahead with a note,
+but this one is rejected. If it is not confirmed, is cancelled, or the system cannot ask, the request is rejected
+(`managed.elevate_no`, in the journal "cancelled" or "the system did not confirm"), and no rights are given. There are no
+more questions: not to end the rights ("End now", `managed.elevate_end`), and not to see them. The user's consent must
+contain the right `elevate.request` (a new name, so already paired devices get it after a new "yes").
 
-## 4. Изменения с откатом
-Порядок **строже Android** (там сначала меняют): под замком аккаунта прочитать старое значение,
-записать его на диск, изменить. Не прочитали или не записали: ничего не меняем. Срок 60 с,
-подтвердить можно через 5 с и только с того же узла. Ждёт одно изменение; повтор той же настройки
-сохраняет первое старое значение. Ответ потерялся: изменение всё равно под откатом.
-- **Откат exit node** возвращает прежний выбор (ID, IP, автовыбор) одним изменением, даже если узла
-  уже нет: соединения тогда стоят. Android тогда убирает exit node, здесь это открыло бы прямой путь.
-- Пустой `AutoExitNode` вместе с ID **не отправляем**: пока автовыбор не нашёл узел, `tailscaled`
-  заменит такой ID на пустой. `selectExitNode` исправлен (0abe059). Откат к автовыбору и к IP
-  проверяем на настоящем `tailscaled`, начиная с `auto:any`, который ещё ждёт узел.
-- **Пользователь главнее:** его изменение этой настройки в TailSocks сначала стирает запись, а
-  изменение kill switch стирает её, когда оно уже записано. Импорт настроек запись не стирает: если
-  он изменил kill switch, решают правила ниже. Если значение уже не то, что
-  поставил телефон, откат ничего не меняет, и «Откатить» отвечает, что откатывать нечего. То же самое
-  значение, заданное через `tailscale set`, от удалённого не отличить, и оно откатится.
-- **Чужое значение, но не точно пользователя:** если `tailscaled` поставил не то, что просили, это
-  значение записывается и откатывается сразу. Если `tailscaled` не ответил или прослойка закончилась
-  до ответа, чьё значение, неизвестно: оно остаётся, и это видимая проблема, а не «изменено здесь».
-  Подтвердить такое изменение нельзя. Пока неизвестно, действует ли ещё первое изменение того же
-  устройства, для отката достаточно, что закончилось право хотя бы на одно из них.
-- После перезапуска прослойки неподтверждённое откатывается сразу. **Предел:** без прослойки отката
-  нет, `tailscaled` живёт с новым значением до её запуска. Поэтому ослабить kill switch нельзя вовсе.
-- Аккаунт остановлен или не подключён: запись ждёт **пользователя**, сам откат ничего не запускает.
-  Причина прежней неудачи при этом не исчезает.
-  У управления нет способа запустить или перезапустить аккаунт, поэтому оно не получает `lanGrant`
-  и не может открыть прокси в локальную сеть. Общие папки оно тоже не включает и не меняет: тест
-  проверяет каждый запрос к `tailscaled` и каждую настройку в нём.
-- **Запись** лежит в отдельном файле `managed-change.json`: файл сопряжений при удалении могут стереть
-  целиком. Если она не читается или в ней чего-то не хватает, это видно, и пока пользователь не
-  проверит настройки, устройства ничего не меняют. Целиком может не быть только того, с чем
-  сравниваем (старая запись): тогда правила осторожны. Если не удалось стереть запись, изменение не считается подтверждённым.
-- **Kill switch** выключен, только если так записано и для работающего процесса, и для следующего.
-  Если он включён или это неизвестно, ни изменение, ни откат не делают слабее то, что есть сейчас.
-  **Исключение для отката:** kill switch точно включён и сейчас, и до изменения, и всё, от чего зависит
-  старое значение, тоже прежнее. Тогда его выбрал сам пользователь. Правила отката — в таблице ниже.
-- **Вход:** в записи есть аккаунт, ID узла и сервер управления. Если вход другой или в записи его нет
-  (старая запись), старое значение не используем и ни с чем не сравниваем: пользователь видит причину
-  и решает. Если вход неизвестен (аккаунт не подключён), откат ждёт. Профиль и вход проверяются ещё
-  раз после записи. Если они другие или неизвестны, запись остаётся с причиной и больше ничего не
-  пишем. Запись значения идёт с условием (патч 99l): профиль и узел те же, иначе `tailscaled` её отклоняет.
-  **Предел** (только со старым `tailscaled` без 99l): вход может смениться между проверкой и записью значения, и тогда оно попадёт туда.
-- **Откат сразу** (как только закончится текущая операция аккаунта): сопряжение удалили, оно истекло
-  или создано заново; управление или право выключили; «Отключить всё»; вход сменился. Причина остаётся
-  в силе, даже если всё сразу включили снова или второе изменение того же устройства не удалось: тогда
-  сразу откатывается первое. Если профиль `tailscaled` удалён, запись стирается, а «Откатить»
-  отвечает, что откатывать нечего: в новом профиле старый exit node был бы чужим. Но если откат как
-  раз записывался, запись остаётся с причиной. Если сейчас другой профиль, откат ждёт прежнего.
-- `tailscaled` не может одновременно предлагать себя как exit node и использовать чужой. Если после
-  «убрать exit node» пользователь сам предложит этот компьютер, откат получит отказ с этой причиной.
-- Подсети нельзя менять, если предлагается только половина интернета (один из двух маршрутов). Если
-  включён коннектор приложений, нельзя предлагать отдельные адреса. Иначе откат не вернул бы то же самое.
-- С коннектором отдельные адреса не видны в настройке, но предлагаются. Поэтому в записи есть весь
-  список и то, был ли коннектор включён. Если это изменилось или неизвестно, сравниваем только весь
-  список: он прежний — откатывать нечего, иначе запись остаётся с причиной. Если список изменили не
-  здесь, но в нём осталось то, что добавило только устройство, это тоже видимая проблема.
-- Откат не удался: значение остаётся, причина видна, пробуем снова (паузы от 5 с до минуты). Ответа
-  на изменение не было: до отката других изменений нет. Если `tailscaled` вместо старого значения
-  поставил другое, это тоже неудача, и запись остаётся.
-- Пока идёт изменение или откат с его проверкой, решения пользователя «оставить» нет. Если запись
-  стёрлась, а `tailscaled` не принял изменение пользователя, значение остаётся прежним и отката уже не
-  будет: пользователь видит ошибку и решает сам.
-- Если неизвестно, записался ли откат, «Оставить» под замком аккаунта читает значение. Значение
-  устройства оно оставляет сразу, а о другом сначала говорит, какое оно, и оставляет его со второго
-  раза. Если значение нельзя прочитать, запись остаётся. Если вход другой, первый ответ говорит об этом.
+- While the rights are in force, the guest is an owner for the layer (`you.class` is `owner`, `you.elevated` is the time
+  left): what the user allowed owners, and no more. Full access is turned on only by the user and is not part of the
+  grant. The other side is not affected: the pairing stays a guest pairing.
+- The rights are kept **in memory only**. They end by time (the clock counts from the start of the computer, changing the
+  date does not extend them, and another start of the computer does not continue them), by the user's decision, when the
+  pairing ends (deleted, unpaired, replaced, expired), when management is turned off, and when the node changes. After
+  the layer restarts they are gone. Every event is in the journal.
+- A change made as an owner is judged again when the rights end: an unconfirmed one is rolled back, like any change of a
+  guest who is no longer allowed to make it.
+- They are off when management is off. A guest may ask at most twice in a row, then once a minute.
 
-### Когда откат может что-то ослабить
-Правила в `managed/undorules.go`, каждая строка проверена в `TestUndoTable` вместе с разрешённым
-случаем. «Нужно» — условие отката. Если оно не выполнено или нужного нет в записи (старая запись),
-значение остаётся, причина видна, пользователь решает.
+## 4. Changes with rollback
 
-| Откат | kill switch точно выключен | включён и сейчас, и до изменения | включён только сейчас | неизвестно (сейчас или до изменения) |
+The order is **stricter than Android** (which changes first): under the account's lock, read the old value, write it to
+disk, then change. If it cannot be read or written, nothing is changed. The period is 60 s, and confirming is possible
+after 5 s and only from the same node. One change waits at a time. A repeat of the same setting keeps the first old
+value. If the answer is lost, the change is still under rollback.
+
+- **Rollback of an exit node** restores the earlier choice (ID, IP, auto-select) in one change, even if the node no
+  longer exists: connections then stand still. Android would then remove the exit node, and here that would open a direct
+  path.
+- An empty `AutoExitNode` together with an ID is **not sent**: until auto-select has found a node, `tailscaled` would
+  replace such an ID with an empty one. `selectExitNode` was fixed (0abe059). Rolling back to auto-select and to an IP
+  is tested on a real `tailscaled`, starting with `auto:any`, which is still waiting for a node.
+- **The user comes first:** the user's change of this setting in TailSocks first erases the record, and a change of the
+  kill switch erases it once it is written. Importing settings does not erase the record. If it changed the kill switch,
+  the rules below decide. If the value is no longer what the phone set, the rollback changes nothing, and "Roll back"
+  answers that there is nothing to roll back. The same value set through `tailscale set` cannot be told apart from the
+  remote one, and it will be rolled back.
+- **A foreign value, but not exactly the user's:** if `tailscaled` set something other than what was asked, that value is
+  recorded and rolled back at once. If `tailscaled` did not answer, or the layer ended before the answer, it is unknown
+  whose value it is. It stays, and this is a visible problem and not "changed here". Such a change cannot be confirmed.
+  While it is unknown whether the first change of the same device is still in force, it is enough for the rollback that
+  the right for at least one of them has ended.
+- After the layer restarts, an unconfirmed change is rolled back at once. **Limit:** without the layer there is no
+  rollback, and `tailscaled` lives with the new value until the layer starts. That is why weakening the kill switch is
+  not allowed at all.
+- If the account is stopped or not connected, the record waits for the **user**, and the rollback itself starts nothing.
+  The reason for the earlier failure does not disappear. Management has no way to start or restart an account, so it
+  gets no `lanGrant` and cannot open a proxy to the local network. It also does not turn on or change shared folders: a
+  test checks every request to `tailscaled` and every setting in it.
+- **The record** lies in a separate file, `managed-change.json`, because the pairing file may be erased whole on
+  deletion. If it cannot be read or lacks something, this is visible, and until the user checks the settings the devices
+  change nothing. Only the thing we compare against (an old record) may be missing as a whole: then the rules are
+  cautious. If the record could not be erased, the change does not count as confirmed.
+- **Kill switch** is off only if so recorded, both for the running process and for the next one. If it is on or unknown,
+  neither a change nor a rollback makes what exists now weaker. **Exception for the rollback:** the kill switch is
+  certainly on now and was before the change, and everything the old value depends on is also the same. Then the user
+  chose it. The rollback rules are in the table below.
+- **Login:** the record holds the account, the node ID and the control server. If the login is different, or the record
+  does not have it (an old record), the old value is not used and not compared with anything: the user sees the reason
+  and decides. If the login is unknown (the account is not connected), the rollback waits. The profile and the login are
+  checked again after writing. If they are different or unknown, the record stays with a reason and nothing more is
+  written. The value is written conditionally (patch 99l): the profile and the node must be the same, or `tailscaled`
+  rejects it. **Limit** (only with an old `tailscaled` without 99l): the login may change between the check and the write
+  of the value, and then it lands there.
+- **Immediate rollback** (as soon as the account's current operation ends): the pairing was deleted, expired or created
+  again; management or the right was turned off; "Disconnect all"; the login changed. The cause stays in force even if
+  everything was turned on again at once, or if a second change of the same device failed: then the first is rolled
+  back at once. If the `tailscaled` profile was deleted, the record is erased, and "Roll back" answers that there is
+  nothing to roll back: in a new profile the old exit node would be foreign. But if the rollback was being written just
+  then, the record stays with a reason. If a different profile is current, the rollback waits for the former one.
+- `tailscaled` cannot offer itself as an exit node and use another one at the same time. If after "remove the exit
+  node" the user offers this computer themselves, the rollback is refused with that reason.
+- Subnets cannot be changed if only half of the internet is offered (one of the two routes). If the app connector is on,
+  single addresses cannot be offered. Otherwise a rollback would not restore the same thing.
+- With the connector, single addresses are not visible in the setting but are offered. So the record holds the whole list
+  and whether the connector was on. If this changed or is unknown, only the whole list is compared: if it is the same,
+  there is nothing to roll back, otherwise the record stays with a reason. If the list was changed elsewhere but still
+  contains what only the device added, that is also a visible problem.
+- If the rollback fails, the value stays, the reason is visible, and it is tried again (pauses from 5 s to a minute). If
+  there was no answer to the change, there are no other changes until the rollback. If `tailscaled` set something else
+  instead of the old value, that is also a failure, and the record stays.
+- While a change or a rollback with its check is in progress, there is no "keep" decision for the user. If the record
+  was erased and `tailscaled` did not accept the user's change, the value stays as it was and there will be no rollback:
+  the user sees the error and decides.
+- If it is unknown whether the rollback was written, "Keep" reads the value under the account's lock. It keeps the
+  device's value at once, and for another one it first says what the value is and keeps it on the second press. If the
+  value cannot be read, the record stays. If the login is different, the first answer says so.
+
+### When a rollback could weaken something
+
+The rules are in `managed/undorules.go`, and every row is tested in `TestUndoTable` together with the allowed case.
+"Needs" is the condition for rolling back. If it is not met, or what is needed is not in the record (an old record), the
+value stays, the reason is visible, and the user decides.
+
+| Rollback | Kill switch certainly off | On now and before the change | On only now | Unknown (now or before the change) |
 |---|---|---|---|---|
-| LAN или подсети других устройств: снова включить | откатываем | нужно: exit node прежний | нет | нет |
-| DNS tailnet: и включить, и выключить | откатываем | нужно: exit node прежний | нет | нет |
-| настройка, которой нет в таблице | откатываем | нужно: exit node прежний | нет | нет |
-| LAN или подсети: снова выключить | откатываем | откатываем | откатываем | откатываем |
-| exit node: вернуть «без exit node» | откатываем | откатываем | нет | нет |
-| exit node: вернуть узел, IP или автовыбор вместо другого | откатываем | нужно: LAN и подсети не открытее прежнего, DNS тот же | так же | так же |
-| **всё выше, кроме «снова выключить»:** ещё нужно | — | настройки kill switch те же (и он сам, сети, прямой DNS, CGNAT, домены поиска) | так же | так же |
-| exit node: вернуть его, если сейчас никакого нет | откатываем | откатываем | откатываем | откатываем |
-| предложить больше (сети или себя как exit node) | от kill switch не зависит. Нужно: входящие сейчас заблокированы или до изменения точно не были | так же | так же | так же |
-| предлагать меньше | откатываем | откатываем | откатываем | откатываем |
+| LAN or subnets of other devices: turn on again | roll back | needs: exit node the same | no | no |
+| Tailnet DNS: both on and off | roll back | needs: exit node the same | no | no |
+| A setting not in the table | roll back | needs: exit node the same | no | no |
+| LAN or subnets: turn off again | roll back | roll back | roll back | roll back |
+| Exit node: restore "no exit node" | roll back | roll back | no | no |
+| Exit node: restore a node, IP or auto-select instead of another | roll back | needs: LAN and subnets no more open than before, DNS the same | same | same |
+| **Everything above except "turn off again":** also needs | none | the kill switch settings the same (and the kill switch itself, networks, direct DNS, CGNAT, search domains) | same | same |
+| Exit node: restore it when there is none now | roll back | roll back | roll back | roll back |
+| Offer more (networks or itself as an exit node) | Does not depend on the kill switch. Needs: incoming is blocked now, or was certainly not before the change | same | same | same |
+| Offer less | roll back | roll back | roll back | roll back |
 
-«Прежний» — тот же ID, IP и автовыбор, но узел, который нашёл автовыбор, может быть другим. Если
-`tailscaled` сам заменил IP на ID, это уже не «точно прежний». Выбрали другой exit node, а потом
-прежний: откатываем. Если устройство меняет одно и то же дважды, сравниваем с тем, что было до первого
-изменения.
+"The same" means the same ID, IP and auto-select, but the node that auto-select found may be different. If `tailscaled`
+itself replaced an IP with an ID, it is no longer "certainly the same". If another exit node was selected and then the
+earlier one, the rollback goes ahead. If a device changes the same thing twice, the comparison is with the value before
+the first change.
 
-Что ещё может измениться до отката:
+What else may change before the rollback:
 
-| Что изменилось | Что делаем |
+| What changed | What we do |
 |---|---|
-| kill switch, его сети, прямой DNS, CGNAT или домены поиска | пользователь в TailSocks: запись стирается, когда изменение записано. Импорт или сбой до стирания: как в таблице, настройки kill switch есть в записи |
-| exit node любым способом: TailSocks, CLI, другой клиент | как в таблице: сравниваем то, что говорит `tailscaled`, при каждой попытке отката |
-| LAN, подсети других устройств, DNS | влияют на откат exit node (таблица). На откат друг друга не влияют: каждую из этих настроек пользователь выбрал с этим exit node |
-| предложение стать exit node | `tailscaled` не даст одновременно предлагать себя и использовать другой exit node, эта причина видна |
-| предлагаемые сети | это трафик других устройств, он не идёт через наш exit node. На остальное не влияет |
-| «не принимать входящие» | для того, что откат предложил бы снова (таблица). На остальное не влияет |
-| SSH | открывает только этот компьютер, и ни одно старое значение это не меняет. Ничего не делаем |
-| коннектор приложений | см. выше |
+| Kill switch, its networks, direct DNS, CGNAT or search domains | By the user in TailSocks: the record is erased once the change is written. An import, or a failure before erasing: as in the table, the kill switch settings are in the record |
+| Exit node by any means: TailSocks, CLI, another client | As in the table: we compare what `tailscaled` says on every rollback attempt |
+| LAN, subnets of other devices, DNS | They affect the rollback of the exit node (table). They do not affect each other's rollback: the user chose each of these settings together with this exit node |
+| Offering to be an exit node | `tailscaled` does not allow offering itself and using another exit node at once, and this reason is visible |
+| Offered networks | This is the traffic of other devices, and it does not go through our exit node. It affects nothing else |
+| "Do not accept incoming" | Matters for what the rollback would offer again (table). It affects nothing else |
+| SSH | It opens only this computer, and no old value changes that. We do nothing |
+| App connector | See above |
 
-**Другой клиент между проверкой и записью.** Изменение и откат пишутся с условием (патч 99l, `PATCH /prefs`
-и `set-use-exit-node-enabled` с заголовком `Tailsocks-Prefs-If`). В условии профиль, узел, сервер управления
-и все настройки, из которых прослойка собирает то, что проверяли правила: exit node (без узла, который нашёл
-автовыбор), прежний exit node, LAN, подсети, DNS, «не принимать входящие», коннектор и предлагаемые сети.
-Прослойка ещё раз сравнивает их с прочитанным, и `tailscaled` проверяет их под своим замком в том же шаге,
-что и запись. Если что-то другое, ничего не меняется: устройство получает отказ «another client has changed
-the settings…» (409 `refused`), записи нет. Откат остаётся записанным с этой причиной, отметка снимается, и
-следующая попытка смотрит на то, что есть тогда; пользователь видит причину и может решить сам.
-Возврат значения устройства после такой гонки идёт без условия: он закрывает, а не открывает.
+**Another client between the check and the write.** A change and a rollback are written conditionally (patch 99l,
+`PATCH /prefs` and `set-use-exit-node-enabled` with the header `Tailsocks-Prefs-If`). The condition holds the profile,
+the node, the control server, and all the settings from which the layer assembled what the rules checked: the exit node
+(without the node auto-select found), the earlier exit node, LAN, subnets, DNS, "do not accept incoming", the connector
+and the offered networks. The layer compares them with what it read once more, and `tailscaled` checks them under its
+own lock in the same step as the write. If anything differs, nothing changes: the device gets the refusal "another
+client has changed the settings..." (409 `refused`), and nothing is written. The rollback stays recorded with that
+reason, the marker is removed, and the next attempt looks at what exists then. The user sees the reason and may decide.
+Returning the device's value after such a race goes without the condition: it closes and does not open.
 
-**Со старым `tailscaled` (без 99l)** заголовок не замечен, и запись идёт без условия, как раньше. Прослойка
-видит это по ответу (нет `Tailsocks-Prefs-If-Checked`) и пишет в лог аккаунта строку о патче 99l. Тогда
-действует всё, что ниже. Ответ на запись
-показывает настройки сразу после неё. Прослойка проверяет его по той же таблице, и если старое
-значение теперь нельзя, сразу возвращает значение устройства. До записи в файле стоит отметка. Если
-значение не удалось вернуть или прослойка закончилась раньше, это делает следующая попытка, в том
-числе новой прослойки. Без этой отметки на диске откат ничего не открывает. «Без exit node» с kill
-switch возвращаем вызовом `set-use-exit-node-enabled`: `tailscaled` запоминает ID выключенного узла.
-Если это не узел устройства, прослойка сразу возвращает его, и откат закончен. **Предел:** между этими
-двумя записями проходит мгновение, в которое старое значение действует. Если прослойка закончится
-именно тогда, оно действует до её запуска. С 99l этого мгновения нет: такая запись отклоняется. Если другой клиент в то же мгновение выбрал exit node, а откат
-возвращает узел, а не «без exit node», выбор клиента потеряется. Когда запись началась, проверка и
-возврат идут и без приложения, каждый со своим сроком.
+**With an old `tailscaled` (without 99l)** the header is not noticed, and the write goes unconditionally, as before. The
+layer sees this from the answer (no `Tailsocks-Prefs-If-Checked`) and writes a line about patch 99l to the account log.
+Then everything below applies. The answer to the write shows the settings right after it. The layer checks it by the
+same table, and if the old value is now not allowed, it returns the device's value at once. A marker is on disk before
+the write. If the value could not be returned, or the layer ended earlier, the next attempt does it, including that of a
+new layer. Without this marker on disk, a rollback opens nothing. "No exit node" with the kill switch is restored by the
+call `set-use-exit-node-enabled`: `tailscaled` remembers the ID of the disabled node. If it is not the device's node,
+the layer returns it at once, and the rollback is finished. **Limit:** between these two writes there is a moment in
+which the old value is in force. If the layer ends exactly then, it stays in force until the layer starts. With 99l
+there is no such moment: that write is rejected. If another client selected an exit node at the same moment, and the
+rollback restores a node and not "no exit node", the client's choice is lost. Once the write has started, the check and
+the return also go without the app, each with its own deadline.
 
-**Отметка не доказывает, что откат записался.**
-- Попытка видит значение устройства: отметка сначала снимается на диске (не вышло — дальше не идём),
-  и только потом проверяются правила. Старое значение после этого считается выбором пользователя.
-- Отметка есть, и сейчас старое значение. Если правила его разрешают, откат закончен. Если нет,
-  значение устройства возвращается, только если без этого остался бы путь мимо exit node. Иначе мы
-  ничего не меняем, и решает пользователь.
-- До отката был IP, а сейчас ID. Если это значение устройства, откатываем ещё раз. Старым считается
-  только узел, у которого по WhoIs сейчас этот IP, иначе решает пользователь.
-- **Предел:** если откат не удался, а пользователь через CLI открыл LAN, подсети или DNS либо убрал
-  exit node ещё до следующей попытки, его выбор не отличить от отката. Если он открывает путь мимо
-  exit node, вернётся значение устройства. Если `tailscaled` выполнит запрос, на который не успел
-  ответить, уже после того как отметка снята, старое значение будет считаться выбором пользователя.
+**The marker does not prove that the rollback was written.**
 
-## 5. Чего нет
+- An attempt sees the device's value: the marker is first removed on disk (if that fails, we go no further), and only
+  then are the rules checked. The old value after that counts as the user's choice.
+- The marker is there, and the old value is current. If the rules allow it, the rollback is finished. If not, the
+  device's value is restored only if without it a path around the exit node would remain. Otherwise we change nothing,
+  and the user decides.
+- Before the rollback it was an IP, and now it is an ID. If that is the device's value, we roll back once more. Only a
+  node that currently has this IP by WhoIs counts as the old one, otherwise the user decides.
+- **Limit:** if the rollback failed and the user opened LAN, subnets or DNS through the CLI, or removed the exit node,
+  before the next attempt, their choice cannot be told from the rollback. If it opens a path around the exit node, the
+  device's value comes back. If `tailscaled` carries out a request it had not yet answered after the marker was removed,
+  the old value is taken as the user's choice.
 
-| Что | Android | Здесь |
+## 5. What is not possible
+
+| What | Android | Here |
 |---|---|---|
-| ключи, пароли, вход, выход, аккаунты, сервер и прокси управления, стоп | никогда | никогда |
-| Serve, Funnel, права системы (выдать), свои коды и сопряжения | никогда | никогда |
-| ByeDPI и другие программы, консоль админа, kill switch | нет | никогда |
-| TUN | с откатом | никогда |
-| `reconnect` (перезапуск), автозапуск, `keep_awake` | есть | нет: после неудачи удалённо не исправить; настройки всего компьютера |
-| запросы разрешений Android | есть | нет таких разрешений |
-| Taildrive, общие папки, файлы, Taildrop, отчёт и журнал `tailscaled` | с уровнем и доступом к файлам | нет: на ПК это `~/.ssh` и `C:\`; доступ к файлам всегда «закрыт» |
+| Keys, passwords, login, logout, accounts, the server and proxy of management, stop | Never | Never |
+| Serve, Funnel, system permissions (granting), own codes and pairings | Never | Never |
+| ByeDPI and other programs, the admin console, the kill switch | No | Never |
+| TUN | With rollback | Never |
+| `reconnect` (restart), autostart, `keep_awake` | Yes | No: after a failure it cannot be fixed remotely; these are settings of the whole computer |
+| Android permission requests | Yes | No: there are no such permissions |
+| Taildrive, shared folders, files, Taildrop, the `tailscaled` report and log | With a level and file access | No: on a PC this would be `~/.ssh` and `C:\`. File access is always "closed" |
 
-Телефон видит только доступное: `can`, `caps` и список настроек строятся из той же таблицы. Старому
-телефону (без `X-Tailsocks-Remote: 2`) изменения с откатом запрещены: он их не подтвердит.
+The phone sees only what is available: `can`, `caps` and the list of settings are built from the same table. For an old
+phone (without `X-Tailsocks-Remote: 2`), changes with rollback are forbidden: it would not confirm them.
 
-## 6. Что видно здесь
-- «Управляется с…»: устройства, класс, срок, последнее обращение, удаление. Число устройств
-  есть на главной, вход и открытые права в «Что доступно извне».
-- Журнал: 100 записей, отказы одного узла не чаще раза в 10 минут, без кодов и токенов. Повторные
-  «показать себя» и подключения к relay одного устройства — одна запись со счётчиком, временем
-  последнего раза и новым номером, то есть снова новость. Сопряжение, заблокированный код, сброс и
-  неудачный откат, если их ещё не видели, показываем первыми и удаляем из журнала последними. За ними
-  идёт последнее подтверждённое изменение каждого устройства и настройки вместе со значением. Из
-  остального устройство вытесняет сначала свои старые записи. До 11 обычных записей у него остаётся:
-  иначе в полном журнале у нового устройства была бы только одна. На странице до 8 новостей. «Понятно» отмечает только показанные, после них появляются остальные. О сопряжении
-  сообщаем всегда, об изменениях по настройке (по умолчанию да). Если приложение закрыто, покажем при
-  открытии. На экране блокировки нет имён устройств, только имя аккаунта.
-- **«Отключить всё удалённое управление»** действует для всех аккаунтов: сначала запись, затем
-  обрываются соединения, стираются коды и сопряжения, ожидающее изменение откатывается (если
-  не вышло, это видно и повторяется). Уже начатая операция заканчивается раньше отката. Повторное
-  включение требует новых кодов; пока старые не стёрты, включить нельзя. Действует и при ошибке
-  записи. Если не записался ни один из двух файлов (§2), это ошибка на экране: после перезапуска
-  старое состояние может вернуться. Эта
-  ошибка и кнопка «Выключить» остаются, пока «включено» или «выключено» не запишется, что бы ни
-  происходило с аккаунтом и `tailscaled`. Так же и у обычного выключения.
+## 6. What you see in the app
 
-## Порядок работ
-99f с тестами; сервер, сопряжение и статус; изменения с откатом; уровни; экраны; команды (показать,
-удалить, отключить всё). Каждый запрет проверяется вместе с разрешённым случаем. Менеджер F117
-проверяется с этим сервером на двух настоящих `tailscaled` и тестовом сервере управления.
-Настоящие телефоны, Windows и Headscale проверяются отдельно.
+- **"Managed from..."**: devices, class, expiry, last contact, deletion. The number of devices is on the home screen, and
+  the login and the open permissions are in "What is reachable from outside".
+- **The journal:** 100 entries, refusals from one node at most once in 10 minutes, with no codes or tokens. Repeated
+  "identify" and relay connections of one device make one entry with a counter, the time of the last time and a new
+  number, so it is news again.
+  - A pairing, a blocked code, a reset and a failed rollback, if not yet seen, are shown first and deleted from the
+    journal last.
+  - After them come the last confirmed change of each device and setting, together with the value.
+  - Of the rest, a device pushes out its own old entries first. Up to 11 ordinary entries remain for it: otherwise in a
+    full journal a new device would have only one.
+  - The page shows up to 8 news items. "Got it" marks only those shown, and the others appear after them.
+  - A pairing is always announced, and changes are announced by a setting (on by default). If the app is closed, they are
+    shown when it opens. The lock screen has no device names, only the account name.
+- **"Disconnect all remote management"** works for all accounts: first the record, then the connections are cut, codes
+  and pairings are erased, and a pending change is rolled back (if that fails, it is visible and is repeated). An
+  operation that has already started finishes before the rollback. Turning it on again needs new codes, and while the old
+  ones are not erased, it cannot be turned on. It also works when the write fails. If neither of the two files (section
+  2) was written, an error is shown on screen: after a restart the old state may return. This error and the "Turn off"
+  button stay until "on" or "off" is written, whatever happens with the account and `tailscaled`. The same holds for an
+  ordinary turn-off.
 
-**Сделано в прослойке** (`go/internal/managed`, `managed.go` в `supervisor`, `server`, `account` и
-`protocol`): `hello`, `pair`, `status`, `unpair`, `identify`, отказы с причиной на остальное из §5,
-журнал и уведомления, выключение аккаунта и всех сразу.
-- «Включено» хранится в `accounts.json` отдельно от настроек: старая копия настроек не включит снова.
-  «Отключить всё» той же записью ставит `managed_wipe`, и включение сначала стирает сопряжения.
-- Выключение не ждёт операций аккаунта и побеждает включение, которое ещё ждёт. Обычное выключение
-  сопряжения оставляет, как в Android. Строка `close` уходит только после записи «выключено».
-- Если защита порта включена, перед каждым приёмом проверяется, что `close tcp 28115` действительно есть в файле аккаунта.
-- Запрос помнит «эпоху»: ответы `tailscaled`, полученные до выключения, выхода или смены узла, не
-  действуют. Код живёт, пока страница продлевает его (`ManagedCodeLease`, 15 с).
-- На `identify` отвечаем `unseen`: видел ли это человек, прослойка не знает.
+## Status of the work
 
-- **Изменения** (`change.go`, `access.go`, в `supervisor` `managedchange.go`): `exit-nodes`, `exit-node`,
-  `confirm`, откат и согласие. Под замком аккаунта прослойка снова спрашивает `tailscaled`, кто просит,
-  а проверку токена, прав и эпохи и запись делает одним шагом. Отключённый exit node не выбрать: так же
-  и у пользователя. Откат к ID, IP, `auto:any` и к «без exit node» проверен на настоящем `tailscaled`,
-  а после перезапуска `tailscaled` и прослойки — `auto:any` и IP.
-- **Настройки и уровни** (`settings.go`): `settings`, `actions` (только `reconnect_relays`, не чаще раза в
-  5 с) и `advertise` в статусе. Что предлагает компьютер, видно только после нового согласия. На
-  настоящем `tailscaled` проверены `accept_dns` и подсети с откатом рядом с предложенным exit node.
+**The order of work:** 99f with tests; the server, pairing and status; changes with rollback; levels; screens; commands
+(show, remove, disconnect all). Every prohibition is tested together with the allowed case. The F117 manager is tested
+with this server on two real `tailscaled` processes and a test control server. Real phones, Windows and Headscale are
+checked separately.
 
-**Сделано в командах:** `tailsocks managed show`, `remove` и `end`. `end` стирает сопряжения всех
-аккаунтов, поэтому без `--yes` только говорит об этом. Включать, показывать код и давать права можно
-только в приложении. `tailsocksd` эти команды не запускают.
+### Done in the layer
 
-**Сделано в приложении** (`screens/managed.rs` и папка `managed`, тексты `managed.ftl`): страница в
-настройках, группа `managed` в `experimental.rs`, предупреждение на главной, строка в «Что доступно
-извне», системное уведомление без имён устройств.
-- Вызовы, которые что-то открывают, создаёт только «да» в вопросе (`managed/ask.rs`). Что сможет
-  сопряжённое устройство, вопрос берёт у прослойки (`ManagedPage.rights`, та же таблица, что
-  проверяет запросы). Пока это неизвестно, «да» нажать нельзя. Если остались прежние сопряжения,
-  вопрос говорит, что они снова заработают. Перед показом кода вопрос свой: он открывает больше.
-- Код живёт только на нарисованной странице. Другой аккаунт, выключение и уход со страницы его
-  стирают, а если сообщить об этом не удалось, он пропадёт сам (15 с).
-- Для выключения свой вызов: оно не ждёт других, доступно и во время включения, и если прошлое
-  выключение не записалось. «Отключить всё» спрашивает, потому что стирает сопряжения всех аккаунтов.
-- Перед записью «включено» прослойка на мгновение просит у `tailscaled` соединения и сразу
-  отпускает их. Поэтому старый `tailscaled` и программа, которая их уже забирает, дают отказ до
-  записи. Если аккаунт не принимает входящие, включить можно, но код не выдаётся, и причина видна.
-- Вверху страницы и на главной видно изменение, которое ещё не подтверждено: кто его сделал, что было и
-  что стало. На странице есть ещё срок и кнопки «Откатить» и «Оставить». Что нового и гости —
-  отдельный раздел.
-- Уведомления об изменениях выключаются отдельно. О неудачном откате сообщаем вместе с сопряжениями:
-  для них отдельного выключателя нет.
-- `tailsocksd` включает всё это через `Options.Managed`.
+Code: `go/internal/managed`, `managed.go` in `supervisor`, `server`, `account` and `protocol`. It covers `hello`,
+`pair`, `status`, `unpair`, `identify`, refusals with a reason for the rest from section 5, the journal and
+notifications, and turning off one account and all of them at once.
 
-**Осталось:**
-1. **Решить автору:** закрыт ли порт 28115, пока есть сопряжения, но управление выключено. Сейчас
-   после выключения телефон, который об этом не знает, может отправить токен программе на этом порту.
-   Если не открывать порт, программа пользователя на нём останется недоступна из tailnet, пока
-   сопряжения не удалены.
-2. Проверить на настоящих телефонах, в Windows, с Headscale и со сном компьютера.
+- "On" is stored in `accounts.json`, apart from the settings: an old copy of the settings will not turn it on again.
+  "Disconnect all" sets `managed_wipe` in the same write, and turning on first erases the pairings.
+- Turning off does not wait for account operations and beats a turn-on that is still waiting. An ordinary turn-off keeps
+  the pairings, as Android does. The `close` line is sent only after "off" is written.
+- If port protection is on, before every accept the layer checks that `close tcp 28115` is really in the account's file.
+- A request remembers its "epoch": `tailscaled` answers received before turning off, logging out or a node change have
+  no effect. A code lives while the page renews it (`ManagedCodeLease`, 15 s).
+- To `identify` we answer `unseen`: the layer does not know whether a person has seen it.
 
-## Управление файлами телефона с компьютера (F117)
+**Changes** (`change.go`, `access.go`, and `managedchange.go` in `supervisor`): `exit-nodes`, `exit-node`, `confirm`, the
+rollback and the consent. Under the account's lock the layer asks `tailscaled` again who is asking, and does the check
+of the token, the permissions and the epoch, and the write, in one step. A disabled exit node cannot be selected: the
+same holds for the user. Rolling back to an ID, an IP, `auto:any` and to "no exit node" is tested on a real
+`tailscaled`, and `auto:any` and an IP also after `tailscaled` and the layer restart.
 
-После сопряжения списки принятых файлов, хранилища и общих папок запрашиваются по кнопке, если устройство разрешает доступ. Удаление, сохранение, отправка и изменение общих папок требуют подтверждения; запрос отправляется один раз, потерянный ответ означает неизвестный результат. «Пришли мне» запускает Taildrop на устройстве; файл поступает в выбранную папку аккаунта компьютера. Состояние отправки и ошибки показывает устройство, ошибки сохранения — Taildrop компьютера. Доступность зависит от прав, полного управления и настройки файлов на устройстве. Системной проверки блокировки экрана перед показом списка здесь нет. Реальный телефон: НЕ ПРОВЕРЕНО.
+**Settings and levels** (`settings.go`): `settings`, `actions` (only `reconnect_relays`, at most once in 5 s) and
+`advertise` in the status. What the computer offers is visible only after a new consent. On a real `tailscaled`,
+`accept_dns` and subnets with rollback next to an offered exit node were tested.
+
+### Done in the commands
+
+`tailsocks managed show`, `remove` and `end`. `end` erases the pairings of all accounts, so without `--yes` it only says
+so. Turning on, showing the code and giving permissions are possible only in the app. `tailsocksd` does not run these
+commands.
+
+### Done in the app
+
+Code: `screens/managed.rs` and the `managed` folder, texts in `managed.ftl`. It has a page in the settings, the `managed`
+group in `experimental.rs`, a warning on the home screen, a line in "What is reachable from outside", and a system
+notification without device names.
+
+- Calls that open something are created only by a "yes" in a question (`managed/ask.rs`). What a paired device will be
+  able to do, the question takes from the layer (`ManagedPage.rights`, the same table that checks the requests). While
+  this is unknown, "yes" cannot be pressed. If earlier pairings remain, the question says they will work again. Before
+  showing a code there is a question of its own: it opens more.
+- The code lives only on the drawn page. Another account, turning off and leaving the page erase it, and if reporting
+  this failed, it disappears by itself (15 s).
+- Turning off has a call of its own: it does not wait for others, is available also during turning on, and also if the
+  previous turn-off was not written. "Disconnect all" asks, because it erases the pairings of all accounts.
+- Before writing "on", the layer briefly asks `tailscaled` for the connections and releases them at once. So an old
+  `tailscaled`, and a program that already takes them, give a refusal before the write. If the account does not accept
+  incoming connections, it can be turned on, but no code is issued, and the reason is visible.
+- At the top of the page and on the home screen you see a change that is not yet confirmed: who made it, what it was and
+  what it became. The page also has the deadline and the buttons "Roll back" and "Keep". What is new, and guests, form
+  a separate section.
+- Notifications about changes are turned off separately. A failed rollback is announced together with pairings: it has no
+  switch of its own.
+- `tailsocksd` turns all this on through `Options.Managed`.
+
+### Left to do
+
+1. **The maintainer decides:** whether port 28115 is closed while pairings exist but management is off. Now, after
+   turning off, a phone that does not know about it may send a token to the program on that port. If the port is not
+   opened, the user's program on it stays unreachable from the tailnet until the pairings are deleted.
+2. Test on real phones, on Windows, with Headscale and with the computer sleeping.
+
+## Managing the phone's files from the computer (F117)
+
+After pairing, the lists of received files, of storage and of shared folders are requested with a button, if the device
+allows access. Deleting, saving, sending and changing shared folders need confirmation. A request is sent once, and a
+lost answer means an unknown result. "Send me" starts Taildrop on the device, and the file arrives in the chosen folder
+of the computer's account. The device shows the state of sending and its errors, and Taildrop of the computer shows the
+errors of saving. Availability depends on the permissions, on full control and on the file setting on the device. There
+is no system check of the screen lock before a list is shown here. A real phone: NOT CHECKED.

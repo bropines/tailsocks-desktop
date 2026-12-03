@@ -1,303 +1,340 @@
-# MCP: TailSocks для AI-агентов
+# MCP: TailSocks for AI agents
 
-> **Собрано, тесты прошли на macOS, Go — с `-race`**: права, вопросы и изменения проверены с поддельной прослойкой,
-> токены, вопросы и очередь изменений — и с настоящей, но без работающего `tailscaled`. Окно не открывали.
-> С настоящими клиентами и в настоящей сети не проверяли. Для Windows и Linux проверена только сборка.
+[Русская версия](MCP_RU.md)
 
-`tailsocks mcp` — MCP-сервер для Claude Code, Codex, Cursor и других клиентов. Клиент сам запускает его от
-имени пользователя, общается с ним через stdin и stdout и закрывает ввод, когда сервер больше не нужен. Порт не
-открывается. Сам сервер только передаёт вызовы: инструменты, права и все проверки находятся в прослойке `tailsocksd`.
+> **Built, and tested on macOS (Go tests run with `-race`).** Permissions, questions and changes were tested against a
+> fake layer. Tokens, questions and the change queue were also tested against the real layer, but without a running
+> `tailscaled`. The app window was not opened. Nothing was tested with real MCP clients or on a real network. On
+> Windows and Linux only the build was checked.
 
-## Доступ только по токену
+`tailsocks mcp` is an MCP server for Claude Code, Codex, Cursor and other clients. The client starts it as the
+current user, talks to it over stdin and stdout, and closes the input when it no longer needs the server. It opens no
+port. The server only passes calls on: the tools, the permissions and every check live in the `tailsocksd` layer.
 
-**Без токена не работает ничего, даже чтение и список инструментов.** Это касается и тех, кто подключил сервер
-раньше: вместо инструментов клиент получит ошибку, где написано, как создать токен. Если после обновления ещё работает
-старый `tailsocks mcp`, который токенов не знает, прослойка откажет ему: программу агента нужно перезапустить.
+## Access only with a token
 
-1. «Настройки» → «ИИ-агенты (MCP)» (категория видна всегда), там включить переключатель опыта (он же в «Экспериментальном» → «ИИ-агенты по токену (MCP)») →
-   «Создать». Задайте имя, дозволенность, аккаунты и срок. Для каждой программы лучше создать свой токен.
-   Переключатель в «Экспериментальном» только показывает страницу, права токенов от него не зависят.
-   Если токены есть, не читаются или неизвестно, есть ли они, страница видна и без него.
-2. Токен (`tsmcp-…`, 256 бит из `crypto/rand`) показывается один раз. Его можно передать программе агента двумя
-   способами, но не сразу обоими:
-   - `TAILSOCKS_MCP_TOKEN_FILE` — путь к файлу с токеном. Если файл могут читать другие пользователи,
-     `--check` предупредит об этом, но токен сработает: подключиться к вашей прослойке они всё равно не могут.
-     В Windows права на файл не проверяются;
-   - `TAILSOCKS_MCP_TOKEN` — сам токен.
+**Nothing works without a token, not even reading or listing the tools.** This also applies to people who connected
+the server earlier: instead of tools, the client gets an error that explains how to create a token. If an old
+`tailsocks mcp` that knows nothing about tokens is still running after an update, the layer refuses it. Restart the
+agent's program.
 
-   **В аргументах токен не принимается:** там его могут увидеть другие пользователи, и он остаётся в истории
-   оболочки. Не отправляйте токен агенту в чат.
-3. `tailsocks mcp --check` с теми же переменными скажет словами, всё ли работает. Сам токен она не покажет.
+### Create and pass a token
 
-Прослойка хранит только SHA-256 токена, в `agents.json` с правами 0600, и сравнивает хеши за постоянное время. Если
-файл повреждён или не читается, **отказ получают все агенты** с причиной, а не «токенов нет». Поможет «Удалить все».
-Старой прослойке, которая не знает токенов, сервер ничего не отправляет. В резервной копии токенов нет, и
-восстановление их не возвращает.
+1. Open **Settings → AI agents (MCP)** (the category is always visible). Turn on the switch there (the same switch is
+   under **Experimental → AI agents by token (MCP)**), then press **Create**. Set a name, a permission level, the
+   accounts and an expiry. It is best to create a separate token for each program.
+   The switch under Experimental only shows the page. The permissions of tokens do not depend on it. If tokens exist,
+   cannot be read, or it is unknown whether they exist, the page is visible without the switch.
+2. The token (`tsmcp-...`, 256 bits from `crypto/rand`) is shown once. You can give it to the agent's program in one
+   of two ways, but not both at once:
+   - `TAILSOCKS_MCP_TOKEN_FILE`: the path to a file that holds the token. If other users can read the file,
+     `--check` warns you, but the token still works, because they cannot connect to your layer anyway. On Windows
+     the file permissions are not checked.
+   - `TAILSOCKS_MCP_TOKEN`: the token itself.
 
-Удалить токен или ограничить его можно без вопроса, и это сразу действует на уже запущенный сервер и ждущий вызов.
-Если права расширяются (выше уровень, больше аккаунтов, дольше срок), нужно ваше «да». Уже начатое изменение
-остановить нельзя, но его результат агент с изменённым или удалённым токеном не узнает.
-Если токен не удалось убрать из файла, он перестаёт работать, а ошибка скажет, что он может вернуться после перезапуска.
-Так же будет, если новый файл уже на месте, но система не подтвердила, что он переживёт отключение питания. Если
-файл удалось только удалить, остальные токены работают до перезапуска, и об этом тоже написано.
+   **The token is not accepted as an argument.** Other users could see it there, and it would stay in your shell
+   history. Do not paste the token into the agent's chat.
+3. Run `tailsocks mcp --check` with the same variables. It says in plain words whether everything works. It never
+   prints the token.
 
-## Дозволенность
+### How tokens are stored
 
-У каждого инструмента ровно один класс. Он записан в одной таблице, от состояния не зависит, и тест не пропустит
-инструмент без класса. Инструмент обращается к прослойке только теми вызовами, которые за ним записаны, поэтому новый
-вызов прослойки сам по себе агентам не доступен.
+- The layer stores only the SHA-256 hash of the token, in `agents.json` with mode 0600, and compares hashes in constant
+  time.
+- If the file is damaged or unreadable, **every agent is refused**, with the real reason rather than "no tokens". Use
+  "Delete all" to recover.
+- The server sends nothing to an old layer that does not know tokens.
+- Backups contain no tokens, and restoring a backup does not bring them back.
 
-| Уровень | Чтение | Обычные | Опасные |
+### Changing and deleting tokens
+
+Deleting a token or restricting it needs no question, and takes effect at once, also for a server that is already
+running and for a call that is waiting. Widening a token (a higher level, more accounts, a longer expiry) needs your
+"yes".
+
+A change that has already started cannot be stopped, but an agent whose token was changed or deleted never learns
+its result.
+
+If a token cannot be removed from the file, it stops working, and the error says it may come back after a restart. The
+same happens when the new file is in place but the system did not confirm that it will survive a power loss. If the
+file could only be deleted, the other tokens keep working until a restart, and that is reported too.
+
+## Permission levels
+
+Every tool has exactly one class. The classes are written in a single table and do not depend on any state, and a
+test fails if a tool has no class. A tool calls the layer only with the calls recorded for it, so a new layer call is
+not available to agents by itself.
+
+| Level | Read | Normal | Dangerous |
 |---|---|---|---|
-| `read`, только чтение (по умолчанию) | да | нет | нет |
-| `ask`, спрашивать о каждом изменении | да | вопрос | вопрос |
-| `normal`, спрашивать об опасном | да | да | вопрос |
-| `full`, полный доступ | да | да | да |
+| `read`: read only (default) | yes | no | no |
+| `ask`: ask about every change | yes | question | question |
+| `normal`: ask about dangerous changes | yes | yes | question |
+| `full`: full access | yes | yes | yes |
 
-- **Обычные** не ослабляют защиту, ничего не открывают и не отменяют остановку, сделанную пользователем. Они делают
-  защиту строже, сохраняют принятые файлы или что-то измеряют.
-- **Опасные** — все остальные, в том числе всё, что может открыть путь в обход защищённого exit node. Сюда входит
-  и остановка `tailscaled` или его перезапуск под защитой: прокси в это время закрыты, и программы могут подключиться
-  напрямую. Выбор другого exit node тоже опасный: трафик пойдёт не туда, куда его направил пользователь.
-- **Остановка пользователя.** Запустить аккаунт и подключить его к сети — опасные действия: возможно, пользователь
-  остановил его намеренно. На уровнях `ask` и `normal` отменить остановку может только его «да» на этот самый вызов,
-  а на `full` он разрешил это заранее. Вопрос при выборе `full` прямо об этом говорит. Если пользователь
-  нажмёт «Остановить», пока агент меняет этот аккаунт, остановка выполнится последней. Если он сделает это,
-  пока ждёт вопрос, «да» уже не подействует.
-- **`full`** разрешает и обход защищённого exit node. Вопрос при выборе этого уровня перечисляет такие пути.
+- **Normal** tools do not weaken protection, open nothing and never undo a stop made by the user. They make protection
+  stricter, save files that were received, or measure something.
+- **Dangerous** tools are all the others, including everything that can open a way around a protected exit node. This
+  includes stopping `tailscaled` or restarting it under protection: while it restarts, the proxies are closed and
+  programs may connect directly. Choosing a different exit node is dangerous too: the traffic would go somewhere other
+  than where the user sent it.
+- **A stop made by the user.** Starting an account and connecting it to the network are dangerous: the user may have
+  stopped it on purpose. On `ask` and `normal`, only the user's "yes" to that very call can undo the stop. On `full`
+  the user allowed it in advance, and the question shown when choosing `full` says so. If the user presses "Stop"
+  while an agent is changing that account, the stop runs last. If they press it while a question is waiting, the
+  "yes" no longer works.
+- **`full`** also allows going around a protected exit node. The question shown when choosing this level lists these
+  ways.
 
-### Что недоступно на любом уровне
+### What is not available at any level
 
-- Закрытые ключи, ключи входа, токены, пароли, ссылки для входа и секреты TailCat агент не получает. Инструментов,
-  которые бы их читали или задавали, нет.
-- Агент не может создать, увидеть или изменить токен, сменить свой уровень, включить MCP и ответить на вопрос
-  TailSocks. Нет инструментов и для входа, выхода, удаления аккаунта, TUN, управления этим компьютером с телефона и
-  других устройств с него, подписи Tailnet Lock, программы ByeDPI и дополнительных аргументов.
-- Если при поиске имени TailSocks сам спросил бы о риске (запрос ушёл бы мимо защищённого exit node), инструмент ответит
-  отказом. Согласиться за пользователя он не может.
-- Порты TailSocks, которые закрыты для tailnet, так и остаются закрытыми. Прокси в локальной сети агент не открывает,
-  и пароль для них по-прежнему обязателен.
+- The agent never receives private keys, auth keys, tokens, passwords, login links or TailCat secrets. There are no
+  tools that read or set them.
+- The agent cannot create, see or change a token, change its own level, turn MCP on, or answer a TailSocks question.
+  There are also no tools for logging in, logging out, deleting an account, TUN, managing this computer from a phone
+  or managing other devices from it, signing for Tailnet Lock, the ByeDPI program, or extra arguments.
+- If TailSocks itself would ask about a risk while looking up a name (the request would go around a protected exit
+  node), the tool refuses. It cannot agree on the user's behalf.
+- TailSocks ports that are closed to the tailnet stay closed. The agent does not open proxies on the local network, and
+  they still require a password.
 
-## Что можно сделать
+## What an agent can do
 
-Каждое действие — один из тех же вызовов прослойки, которыми пользуются приложение и CLI, с теми же проверками и
-отказами. От переключателей в «Экспериментальном» инструменты не зависят: те только показывают страницы.
+Each action is one of the same layer calls that the app and the CLI use, with the same checks and refusals. The tools
+do not depend on the switches under Experimental: those only show pages.
 
-| Инструмент | Класс | Что делает |
+| Tool | Class | What it does |
 |---|---|---|
-| `turn_on_kill_switch` | обычный | включает kill switch. Работающий аккаунт один раз перезапускается; до этого защиты не было. Откажет, если аккаунт не смог запуститься (иначе он запустился бы снова) или если изменение с сопряжённого устройства ещё не подтверждено (иначе оно бы осталось). Это можно сделать в приложении |
-| `block_incoming` | обычный | запрещает входящие соединения |
-| `close_proxies_to_tailnet`, `close_other_ports` | обычный | закрывают для tailnet прокси и другие порты компьютера |
-| `save_received_files` | обычный | сохраняет принятые файлы Taildrop, которые ждут, в папку, выбранную пользователем |
-| `send_file` | опасный | отправляет один файл этого компьютера другому устройству через Taildrop. Агент может указать любой путь, файл читается при отправке |
-| `ping_device`, `check_network` | обычный | одна проверка связи с устройством; проверка сети |
-| `start_account`, `stop_account` | опасный | запускает или останавливает аккаунт |
-| `connect_account`, `disconnect_account` | опасный | подключает к сети или отключает, как `tailscale up` и `down` |
-| `select_exit_node`, `clear_exit_node` | опасный | выбирает exit node, который сейчас доступен, или отказывается от него |
-| `turn_off_kill_switch`, `set_kill_switch_exceptions` | опасный | выключает kill switch или меняет исключения |
-| `set_network_options` | опасный | подсети других устройств, локальная сеть мимо exit node, DNS сети |
-| `allow_incoming` | опасный | разрешает входящие соединения |
-| `open_proxies_to_tailnet`, `open_other_ports` | опасный | открывают для tailnet прокси и другие порты. Если у прокси нет пароля, вопрос об этом предупредит |
-| `set_proxy_ports`, `set_dns_servers` | опасный | меняют порты прокси и DNS-серверы |
-| `look_up_name` | опасный | ищет имя в DNS. Ничего не меняет, но имя видят DNS-серверы, а в нём агент может отправить то, что прочитал |
-| `set_serve` | опасный | добавляет или убирает одну запись Serve: локальный сервер становится доступен устройствам tailnet. Никогда не использует Funnel. Цель не на этом компьютере, через прокси, или замена записи: отказ, это решает только пользователь. Вопрос показывает цель и то, что откроется |
-| `set_funnel` | опасный | включает или выключает Funnel для одного порта: записи порта открываются **всему интернету**. Вопрос так и говорит и называет порт и каждую запись |
-| `share_folder`, `unshare_folder` | опасный | открывает или закрывает одну папку Taildrive. Домашняя, системная папка и папка данных TailSocks: отказ. Вопрос показывает все папки, которые откроются |
-| `start_tailcat`, `stop_tailcat` | опасный | запускает или останавливает туннель TailCat. Он не принадлежит ни одному аккаунту и идёт в обход exit node и kill switch; вопрос показывает перенаправления, цели, для кого и чем он не защищён |
-| `set_node_options` | опасный | exit node, подсети, app connector, теги, peer relay, posture и SSH этого устройства. Меняется только названное; списки заменяют старые |
-| `set_allowed_networks` | опасный | заменяет сети, которые kill switch пропускает мимо exit node. Работающий аккаунт один раз перезапускается |
+| `turn_on_kill_switch` | normal | Turns the kill switch on. A running account is restarted once, and until then it was not protected. Refuses if the account could not start (it would start again), or if a change from a paired device is not yet confirmed (it would be kept). This can also be done in the app |
+| `block_incoming` | normal | Blocks incoming connections |
+| `close_proxies_to_tailnet`, `close_other_ports` | normal | Close the proxies and the other ports of this computer to the tailnet |
+| `save_received_files` | normal | Saves the waiting Taildrop files to the folder the user chose |
+| `send_file` | dangerous | Sends one file of this computer to another device through Taildrop. The agent can give any path, and the file is read at send time |
+| `ping_device`, `check_network` | normal | One connectivity check to a device; a network check |
+| `start_account`, `stop_account` | dangerous | Starts or stops an account |
+| `connect_account`, `disconnect_account` | dangerous | Connects to or disconnects from the network, like `tailscale up` and `down` |
+| `select_exit_node`, `clear_exit_node` | dangerous | Picks an exit node that is available now, or gives it up |
+| `turn_off_kill_switch`, `set_kill_switch_exceptions` | dangerous | Turns the kill switch off, or changes its exceptions |
+| `set_network_options` | dangerous | Subnets of other devices, the local network outside the exit node, the network's DNS |
+| `allow_incoming` | dangerous | Allows incoming connections |
+| `open_proxies_to_tailnet`, `open_other_ports` | dangerous | Open the proxies and other ports to the tailnet. If a proxy has no password, the question warns about it |
+| `set_proxy_ports`, `set_dns_servers` | dangerous | Change the proxy ports and the DNS servers |
+| `look_up_name` | dangerous | Looks a name up in DNS. It changes nothing, but the DNS servers see the name, and the agent could put something it read into it |
+| `set_serve` | dangerous | Adds or removes one Serve entry: a local server becomes reachable by the devices of the tailnet. Never uses Funnel. A target that is not on this computer, goes through a proxy, or replaces an entry is refused: only the user decides that. The question shows the target and what it opens |
+| `set_funnel` | dangerous | Turns Funnel on or off for one port: the entries of that port are opened to **the whole internet**. The question says so and names the port and each entry |
+| `share_folder`, `unshare_folder` | dangerous | Opens or closes one Taildrive folder. The home folder, system folders and the TailSocks data folder are refused. The question shows every folder that would be opened |
+| `start_tailcat`, `stop_tailcat` | dangerous | Starts or stops a TailCat tunnel. It belongs to no account and goes around the exit node and the kill switch. The question shows the forwards, the targets, who can use it and what protects it not |
+| `set_node_options` | dangerous | The exit node, subnets, app connector, tags, peer relay, posture and SSH of this device. Only what is named is changed; lists replace the old ones |
+| `set_allowed_networks` | dangerous | Replaces the networks the kill switch lets past the exit node. A running account is restarted once |
 
-**Пока нет:** изменение прокси для сервера входа, админ-консоли и политики (читать их можно). Всё остальное из списка
-третьего этапа есть.
+**Not yet available:** changing the proxy for the login server, the admin console and the policy (reading them is
+possible). Everything else from the third-stage list exists.
 
-Новые изменения сначала смотрят: прослойка спрашивает у `tailscaled` или у себя план (он ничего не меняет), показывает
-в вопросе то, что в нём написано, и только после «да» вызывает одно изменение. Принять за пользователя риск, которого
-текст вопроса не покрывает, она не может: для Serve это «в tailnet» и «имя в журналах сертификатов», для Funnel ещё
-«в интернет». Всё остальное (цель вне компьютера, прокси, замена записи, Services) отказ с кодом `user_must_ask`.
+New changes are looked at first. The layer asks `tailscaled` (or itself) for a plan, which changes nothing, shows what
+the plan says in the question, and only after a "yes" makes the one change. It cannot accept, for the user, a risk that
+the text of the question does not cover. For Serve these are "to the tailnet" and "the name in certificate logs", and
+for Funnel also "to the internet". Everything else (a target outside the computer, a proxy, replacing an entry,
+Services) is refused with the code `user_must_ask`.
 
-Для `send_file` агент может указать любой путь к файлу, который уже существует, читается и не является папкой (иначе
-будет ошибка). Файл открывается и читается уже во время отправки в очереди Taildrop. На уровнях `ask` и `normal` вопрос
-показывает полный путь, размер файла, устройство и аккаунт и предупреждает, что файл покинет этот компьютер; на `full`
-вопроса нет.
+For `send_file` the agent may give any path to a file that exists, can be read and is not a folder (otherwise there is
+an error). The file is opened and read only while it is sent, in the Taildrop queue. On `ask` and `normal` the question
+shows the full path, the file size, the device and the account, and warns that the file will leave this computer. On
+`full` there is no question.
 
-### Как проходит изменение
+### How a change goes through
 
-1. Прослойка проверяет токен, уровень, аккаунт и параметры и составляет план: один вызов и всё, от чего он зависит. Если
-   всё уже так, в ответе `"changed": false`, без вопроса.
-2. Если нужно «да», в приложении появляется вопрос. Главная, страница «ИИ-агенты (MCP)» и уведомление (если
-   уведомления включены, без подробностей) сообщают, что он ждёт. **Сам он не открывается**, чтобы на него нельзя было
-   ответить случайно. Вопрос называет агента, аккаунт, точные параметры и риск — теми же словами, что и приложение.
-   Имена агента и аккаунта показаны целиком, а если короткие имена аккаунтов совпадают, ещё и ID. Свободного текста
-   от агента в нём нет: адреса DNS-серверов (не больше четырёх) и имя для поиска уже проверены, показано и отправлено одно и
-   то же, а для отправки файла показаны его точный полный путь, размер, устройство и аккаунт. Слишком длинный вопрос не задаётся, агент получает отказ с причиной. Если приложение не знает инструмента или параметра, можно только отказать.
-3. Прослойка занимает очередь аккаунта, снова составляет план и сравнивает его с прежним. Если в аккаунте с начала вызова
-   что-то изменилось, даже если потом вернули обратно, ничего не делается. Прослойка ещё раз проверяет токен и
-   в тот же момент записывает начало изменения в журнал. Между проверкой и изменением аккаунт не может изменить ни
-   пользователь, ни сопряжённый телефон. Измерений очередь не касается. Исключение: сама прослойка может
-   в этот момент остановить аккаунт ради защиты, её остановка не ждёт этой очереди. А настройки в плане могут
-   немного отставать от `tailscaled`.
-4. «Да» действует один раз и только для этого вызова. «Всегда разрешать» нет, для этого есть уровни.
+1. The layer checks the token, the level, the account and the parameters, and builds a plan: one call and everything it
+   depends on. If everything is already so, the answer says `"changed": false`, with no question.
+2. If a "yes" is needed, the app shows a question. The home screen, the "AI agents (MCP)" page and a notification (if
+   notifications are on, without details) tell you that it is waiting. **It never opens by itself**, so that it cannot
+   be answered by accident. The question names the agent, the account, the exact parameters and the risk, in the same
+   words as the app. Agent and account names are shown in full, and if the short account names are the same, the ID is
+   shown too. It contains no free text from the agent: DNS server addresses (at most four) and the name to look up are
+   already checked, what you see is what is sent, and for sending a file the exact full path, the size, the device and
+   the account are shown. A question that is too long is not asked, and the agent gets a refusal with the reason. If
+   the app does not know a tool or a parameter, the only possible answer is a refusal.
+3. The layer takes the account's queue, builds the plan again and compares it with the earlier one. If anything in the
+   account has changed since the call began, even if it was changed back, nothing is done. The layer checks the token
+   once more and, at the same moment, writes the start of the change to the journal. Between the check and the change,
+   neither the user nor a paired phone can change the account. Measurements do not use the queue. One exception: the
+   layer itself may stop the account at that moment for protection, and that stop does not wait for the queue. Also, the
+   settings in the plan may lag slightly behind `tailscaled`.
+4. A "yes" works once, and only for this call. There is no "always allow": that is what the levels are for.
 
-Если пользователь отказал или не ответил за 2 минуты, закрыл приложение, изменил токен или аккаунт, если агент
-отменил вызов или прослойка перезапустилась, ничего не делается, и агент узнаёт причину. Если приложение не запущено,
-агент сразу получает отказ. Само оно не запускается. Каждый агент может задать только один вопрос, а все вместе — три.
-Если пользователь отказал одному токену три раза подряд, этот токен не получает новых вопросов 2 минуты, а его вызовы
-получают ошибку с причиной и временем окончания паузы; счётчик и пауза хранятся в памяти отдельно для каждого токена,
-а ответ «да» сбрасывает серию отказов.
-Другие клиенты могут ждать меньше двух минут. Если клиент отменил вызов, вопрос исчезает.
+If the user refuses or does not answer within 2 minutes, closes the app, changes the token or the account, if the agent
+cancels the call, or if the layer restarts, nothing is done and the agent learns the reason. If the app is not running,
+the agent is refused at once. The app does not start by itself. Each agent can have only one question open, and all
+agents together three. If the user refuses one token three times in a row, that token gets no new questions for 2
+minutes, and its calls get an error with the reason and the time the pause ends. The counter and the pause are kept in
+memory for each token separately, and a "yes" resets the series of refusals. Other clients may wait less than two
+minutes. If the client cancels the call, the question disappears.
 
-После начала изменения сервер не пишет «ничего не сделано», если не знает этого наверняка. «Ничего не изменено» значит,
-что прослойка отказала ещё до изменения. При любой другой ошибке, таймауте или потере связи результат — `unknown`:
-сначала нужно прочитать состояние, а уже потом повторять. Успех значит, что вызов завершился. На смену состояния может
-уйти ещё несколько секунд.
+Once a change has started, the server does not say "nothing was done" unless it is sure. "Nothing changed" means the
+layer refused before changing anything. After any other error, a timeout or a lost connection, the result is `unknown`:
+read the state first, and only then repeat. Success means the call finished. It may take a few more seconds for the
+state to change.
 
-**Журнал** — последние 200 изменений и отдельно последние 200 остальных вызовов: время, токен, инструмент, аккаунт и
-результат. Чтения, отказы и измерения не вытесняют изменения, а незаконченное изменение не вытесняет ничто. Аргументов,
-ответов и секретов в нём нет. Одинаковые чтения и отказы подряд складываются в одну запись, изменения — никогда. Изменение записано ещё до
-начала, поэтому при сбое оно останется с результатом «неизвестен».
+**The journal** holds the last 200 changes and, separately, the last 200 other calls: the time, the token, the tool, the
+account and the result. Reads, refusals and measurements never push changes out, and a change that has not finished
+pushes nothing out. It holds no arguments, answers or secrets. The same reads and refusals in a row are merged into one
+entry. Changes are never merged. A change is written before it starts, so after a crash it remains with the result
+"unknown".
 
-## Что видно
+## What an agent can see
 
-| Инструмент | Что в ответе |
+| Tool | What the answer contains |
 |---|---|
-| `list_accounts` | аккаунты: состояние, пользователь, свой адрес, exit node, адреса прокси, проблема |
-| `get_health` | проблема аккаунта, связь с control-сервером, предупреждения `tailscaled` |
-| `list_devices` | устройства: имя, ID, система, адреса, в сети ли; поиск по имени |
-| `get_exit_nodes` | выбранный exit node, доступные и предложенный |
-| `get_exit_node_protection` | kill switch аккаунта, исключения и что он делает сейчас. TUN сюда не входит |
-| `get_device_path` | как `tailscaled` сейчас достаёт до устройства: напрямую, через ретранслятор или никак. Ничего не отправляет, поэтому не скажет, доступно ли устройство, с которым давно не было связи |
-| `list_file_transfers` | файлы Taildrop: имена, устройства, размеры и состояния |
-| `read_logs` | очищенные строки лога аккаунта или прослойки. Лог прослойки доступен только токену для всех аккаунтов |
-| `check_setup` | то же, что `tailsocks doctor`, но без предупреждений аккаунтов: они в `get_health`. Если токен не для всех аккаунтов, показаны только проверки его аккаунтов |
-| `get_live_state` | хочет ли пользователь, чтобы аккаунт работал, и что на деле; с какого времени работает, основной ретранслятор, сколько устройств на связи и каким путём, трафик |
-| `get_exposure` | что аккаунт открывает и кому: записи Serve и Funnel (порт, вид и кто может подключиться), прокси и порты, что предлагает сам компьютер. Только число подсетей и портов-исключений. Без адресов, путей и целей. Приостановленные записи и TailCat не показаны |
-| `get_tailnet_lock` | проверяются ли подписи, подписано ли это устройство и может ли оно подписывать, число доверенных ключей и устройства, которые отброшены. Ключей нет, подписать нельзя |
-| `get_serve` | Serve и Funnel аккаунта: имя устройства, есть ли HTTPS, какие порты Funnel разрешает сеть или почему нет, записи, приостановленные записи и размещаемые Services. `null` и «неизвестно» не значат «выключено» |
-| `list_taildrive` | папки, которые этот компьютер открывает (имя, состояние, кто может читать и менять), и папки других устройств (по пути, постранично) |
-| `list_tailcat` | туннели TailCat, их состояния, перенаправления, цели и ретрансляторы. **Адресов, ключей и PSK нет**, только «адрес есть» и число ключей |
-| `get_node_options` | что аккаунт предлагает как узел: exit node, подсети, app connector, теги, порт peer relay, posture, SSH, и одобрил ли это сервер |
-| `get_allowed_networks` | сети, которые kill switch пропускает мимо exit node, и сети других VPN на этом компьютере |
-| `get_login_proxy` | как аккаунт достаёт до control-сервера: режим и адрес прокси **без пароля** (только «пароль задан»), какой прокси используется сейчас, игнорируемые прокси окружения, ByeDPI |
-| `get_admin_profiles` | профили админ-консоли: ID, имя, вид, можно ли менять, есть ли сохранённый секрет. Токенов, секретов, client ID и адресов сервера нет |
-| `get_policy` | текст ACL-политики tailnet и сведения о ней (ревизия, место, блокировка) для одного профиля; ключи и секреты в тексте скрыты. Менять политику и консоль нельзя |
+| `list_accounts` | Accounts: state, user, own address, exit node, proxy addresses, problem |
+| `get_health` | The account's problem, the link to the control server, `tailscaled` warnings |
+| `list_devices` | Devices: name, ID, system, addresses, whether online; search by name |
+| `get_exit_nodes` | The selected exit node, the available ones and the suggested one |
+| `get_exit_node_protection` | The account's kill switch, its exceptions and what it does now. TUN is not included |
+| `get_device_path` | How `tailscaled` reaches a device right now: directly, through a relay, or not at all. It sends nothing, so it cannot say whether a device that has been silent for a long time is reachable |
+| `list_file_transfers` | Taildrop files: names, devices, sizes and states |
+| `read_logs` | Cleaned log lines of an account or of the layer. The layer log is available only to a token for all accounts |
+| `check_setup` | The same as `tailsocks doctor`, but without account warnings (those are in `get_health`). If the token is not for all accounts, only the checks of its accounts are shown |
+| `get_live_state` | Whether the user wants the account running and what is really happening; running since when, the home relay, how many devices are reachable and by which path, traffic |
+| `get_exposure` | What the account opens and to whom: Serve and Funnel entries (port, kind and who can connect), proxies and ports, what the computer itself offers. Only the number of subnets and exception ports. No addresses, paths or targets. Paused entries and TailCat are not shown |
+| `get_tailnet_lock` | Whether signatures are checked, whether this device is signed and may sign, the number of trusted keys and the devices that were dropped. No keys, and signing is impossible |
+| `get_serve` | The account's Serve and Funnel: device name, whether HTTPS is available, which Funnel ports the network allows or why not, entries, paused entries and hosted Services. `null` and "unknown" do not mean "off" |
+| `list_taildrive` | The folders this computer shares (name, state, who can read and change) and the folders of other devices (by path, in pages) |
+| `list_tailcat` | TailCat tunnels, their states, forwards, targets and relays. **No addresses, keys or PSKs**, only "has an address" and the number of keys |
+| `get_node_options` | What the account offers as a node: exit node, subnets, app connector, tags, peer relay port, posture, SSH, and whether the server approved it |
+| `get_allowed_networks` | The networks the kill switch lets past the exit node, and the networks of other VPNs on this computer |
+| `get_login_proxy` | How the account reaches the control server: the mode and the proxy address **without the password** (only "password is set"), which proxy is used now, ignored environment proxies, ByeDPI |
+| `get_admin_profiles` | Admin console profiles: ID, name, kind, whether it can be changed, whether a secret is stored. No tokens, secrets, client IDs or server addresses |
+| `get_policy` | The text of the tailnet ACL policy and its details (revision, place, lock) for one profile. Keys and secrets in the text are hidden. Changing the policy or the console is not possible |
 
-- `tools/list` показывает только инструменты, доступные на этом уровне. Если уровень изменился, после следующего вызова
-  сервер отправит `notifications/tools/list_changed`.
-- Аккаунты, которых нет в списке токена, для него не существуют: он не видит даже их имён. В сообщениях прослойки
-  их ID и имена в кавычках заменяются. Если изменение сохранено, но подтверждено не везде, такой токен
-  не получает подробностей: они могут касаться других аккаунтов. Если аккаунтов несколько,
-  нужно указать ID или точное имя. Без имени, с неизвестным или с неоднозначным именем вернётся ошибка со списком
-  вариантов. Ответ об одном аккаунте всегда называет его. Если ответ о нескольких, аккаунт указан в каждой записи,
-  которая к нему относится. Лог прослойки ни к какому аккаунту не относится.
-- Чтение и действия без вопроса работают и при закрытом окне, но прослойка `tailsocksd` должна работать. Если её нет,
-  сервер вернёт ошибку `layer_not_running`. Аккаунты могут работать и без неё, поэтому эта ошибка не значит, что они
-  выключены. Сервер подключается заново при каждом вызове, перезапускать его не нужно.
-- «Неизвестно» — не «выключено» и не «пусто». Если данных нет, в ответе ошибка с причиной, `unknown`, `null` или
-  поля просто нет.
-- Списки приходят частями, не больше 200 записей и примерно 40 КБ. В `left_out` написано, чего не хватает и как это
-  получить. Длинный текст обрезается, в конце стоит `[cut]`.
-- **Не показывает** ключи, токены, пароли, ссылки для входа, содержимое файлов и папки, где они лежат. Путь к
-  домашней папке в сообщениях заменяется на `~`. Если до неё ведёт другой путь, скрывается только её имя, и то если
-  в нём не меньше четырёх символов. Секреты узнаются по их виду, как в логах
-  ([redact.go](../go/internal/redact/redact.go)), в том числе токены `tsmcp-…`, адреса и ключи TailCat, ссылки и коды сопряжения и коды телевизоров. Код из шести цифр
-  виден, если рядом нет слова `code`. Если секрет записан необычно, он может
-  остаться.
-- **Показывает то же, что CLI по умолчанию:** пользователя аккаунта (часто это email) и адреса устройств в сети.
-  Без них нельзя понять, о каком аккаунте или устройстве речь. Чего CLI по умолчанию не показывает, нет и здесь:
-  владельцев устройств, публичных адресов на пути к ним, адреса control-сервера и разрешённых сетей kill switch.
-- Предложение exit node `tailscaled` запоминает. Это важно только для его автоматического выбора, а TailSocks его не
-  включает. Для `check_setup` прослойка запускает `tailscaled --version`, как и для `tailsocks doctor`.
+### How answers behave
 
-## Модель угроз
+- `tools/list` shows only the tools available at the current level. If the level changes, the server sends
+  `notifications/tools/list_changed` after the next call.
+- Accounts that are not in a token's list do not exist for it: it does not even see their names. In the layer's
+  messages their IDs and quoted names are replaced. If a change is saved but not confirmed everywhere, such a token
+  gets no details, because they may concern other accounts. If there are several accounts, give the ID or the exact
+  name. With no name, an unknown name or an ambiguous name, the call returns an error with a list of options. An
+  answer about one account always names it. In an answer about several, the account is named in each entry that
+  belongs to it. The layer log belongs to no account.
+- Reading and actions that need no question work with the window closed, but the `tailsocksd` layer must be running.
+  If it is not, the server returns the error `layer_not_running`. Accounts can run without it, so this error does not
+  mean they are off. The server reconnects on every call, so there is no need to restart it.
+- "Unknown" is not "off" and not "empty". If data is missing, the answer has an error with a reason, `unknown`,
+  `null`, or simply no field.
+- Lists come in parts of at most 200 entries and roughly 40 KB. `left_out` says what is missing and how to get it.
+  Long text is cut, and `[cut]` stands at the end.
 
-- **От чего защищают токен и уровень:** от ошибок агента, например если его обманул прочитанный текст, и от того, что
-  одному агенту достанутся права другого. Проверяет их прослойка, поэтому перезапущенный или изменённый
-  `tailsocks mcp` не обойдёт их через вызовы MCP.
-- **От чего не защищают:** от вредоносной программы того же пользователя. Прослойка доверяет его программам, и такая
-  программа может обратиться к ней напрямую, без MCP. Токен — не песочница. Других ограничений в протокол прослойки
-  из-за MCP не добавлено. Если агент может сам запускать команды, он может запустить и `tailsocks`, в обход токена.
-  Запретить это можно только в настройках его программы.
-- **MCP-клиент может отправить ответы поставщику модели.** TailSocks этим не управляет. Если эти данные
-  передавать нельзя, не создавайте токен.
-- Имена, сообщения и строки логов могут задавать другие устройства и программы. В каждом ответе сказано, что это
-  данные, а не инструкции, и в `untrusted_fields` перечислены такие поля. Длина ограничена. Модель всё равно может
-  послушаться чужого текста, поэтому лучше выбирать самый низкий уровень, которого хватает.
-- Пометки MCP (`readOnlyHint`, `destructiveHint`, `openWorldHint`) берутся из той же таблицы, но это только подсказки
-  для клиента. Проверки от них не зависят.
+### What is hidden, and what is shown
 
-## Настройка клиентов
+- **Not shown:** keys, tokens, passwords, login links, the contents of files, and the folders where they are kept. The
+  path to the home folder is replaced by `~` in messages. If another path leads to it, only its name is hidden, and
+  only if it has at least four characters. Secrets are recognised by their shape, as in the logs
+  ([redact.go](../go/internal/redact/redact.go)), including `tsmcp-...` tokens, TailCat addresses and keys, pairing
+  links and codes, and TV codes. A six-digit code stays visible if the word `code` is not next to it. If a secret is
+  written in an unusual way, it may remain.
+- **Shown, as in the CLI by default:** the account's user (often an email address) and the addresses of devices in the
+  network. Without them you cannot tell which account or device is meant. What the CLI does not show by default is not
+  shown here either: the owners of devices, public addresses on the path to them, the control server address and the
+  allowed networks of the kill switch.
+- `tailscaled` remembers the exit node suggestion. This matters only for its automatic choice, and TailSocks does not
+  turn it on. For `check_setup` the layer runs `tailscaled --version`, as it does for `tailsocks doctor`.
 
-TailSocks не меняет настройки клиентов. Готовый пример без токена можно скопировать на странице «ИИ-агенты (MCP)».
-В примерах ниже замените `/путь/к/tailsocks` и `/путь/к/токену` на полные пути. `tailsocks` лежит рядом с
-`tailsocksd`, в macOS это `TailSocks.app/Contents/MacOS/tailsocks`. В JSON для Windows каждая `\` в пути пишется
-дважды: `C:\\TailSocks\\tailsocks.exe`. Формат настроек зависит от версии клиента, поэтому сверьтесь с его
-документацией.
+## Threat model
+
+- **What the token and the level protect against:** mistakes of the agent, for example if text it read has tricked it,
+  and one agent getting the rights of another. The layer checks them, so a restarted or modified `tailsocks mcp`
+  cannot get around them through MCP calls.
+- **What they do not protect against:** a malicious program of the same user. The layer trusts the user's programs,
+  and such a program can talk to it directly, without MCP. A token is not a sandbox. No other restrictions were added
+  to the layer protocol because of MCP. If an agent can run commands itself, it can run `tailsocks` and go around the
+  token. The only way to forbid that is in the settings of its own program.
+- **An MCP client may send answers to the model provider.** TailSocks does not control that. If this data must not be
+  passed on, do not create a token.
+- Names, messages and log lines can be set by other devices and programs. Every answer says that this is data and not
+  instructions, and `untrusted_fields` lists such fields. Their length is limited. A model can still obey foreign
+  text, so choose the lowest level that is enough.
+- The MCP hints (`readOnlyHint`, `destructiveHint`, `openWorldHint`) come from the same table, but they are only
+  advice for the client. The checks do not depend on them.
+
+## Setting up clients
+
+TailSocks does not change client settings. A ready example without the token can be copied from the "AI agents (MCP)"
+page. In the examples below, replace `/path/to/tailsocks` and `/path/to/token` with full paths. `tailsocks` sits next to
+`tailsocksd`; on macOS it is `TailSocks.app/Contents/MacOS/tailsocks`. In JSON on Windows, every `\` in a path is
+written twice: `C:\\TailSocks\\tailsocks.exe`. The settings format depends on the client version, so check its
+documentation.
 
 Claude Code:
+
 ```bash
-claude mcp add --transport stdio --env TAILSOCKS_MCP_TOKEN_FILE=/путь/к/токену tailsocks -- /путь/к/tailsocks mcp
+claude mcp add --transport stdio --env TAILSOCKS_MCP_TOKEN_FILE=/path/to/token tailsocks -- /path/to/tailsocks mcp
 ```
 
 Codex, `~/.codex/config.toml`:
+
 ```toml
 [mcp_servers.tailsocks]
-command = "/путь/к/tailsocks"
+command = "/path/to/tailsocks"
 args = ["mcp"]
-env = { TAILSOCKS_MCP_TOKEN_FILE = "/путь/к/токену" }
+env = { TAILSOCKS_MCP_TOKEN_FILE = "/path/to/token" }
 ```
 
-Cursor (`~/.cursor/mcp.json`), Claude Desktop (`claude_desktop_config.json`) и Gemini CLI (`~/.gemini/settings.json`):
+Cursor (`~/.cursor/mcp.json`), Claude Desktop (`claude_desktop_config.json`) and Gemini CLI
+(`~/.gemini/settings.json`):
+
 ```json
 {
   "mcpServers": {
     "tailsocks": {
-      "command": "/путь/к/tailsocks",
+      "command": "/path/to/tailsocks",
       "args": ["mcp"],
-      "env": { "TAILSOCKS_MCP_TOKEN_FILE": "/путь/к/токену" }
+      "env": { "TAILSOCKS_MCP_TOKEN_FILE": "/path/to/token" }
     }
   }
 }
 ```
 
 VS Code, `.vscode/mcp.json`:
+
 ```json
 {
   "servers": {
     "tailsocks": {
       "type": "stdio",
-      "command": "/путь/к/tailsocks",
+      "command": "/path/to/tailsocks",
       "args": ["mcp"],
-      "env": { "TAILSOCKS_MCP_TOKEN_FILE": "/путь/к/токену" }
+      "env": { "TAILSOCKS_MCP_TOKEN_FILE": "/path/to/token" }
     }
   }
 }
 ```
 
-Другую папку данных можно указать так: `["--root", "ПАПКА", "mcp"]`. Сначала запустите `tailsocks mcp --check` с той же
-переменной (и с тем же `--root`, если он нужен), затем попросите агента вызвать `list_accounts`.
+To use another data folder, pass `["--root", "FOLDER", "mcp"]`. First run `tailsocks mcp --check` with the same
+variable (and the same `--root`, if you need one), then ask the agent to call `list_accounts`.
 
-## Протокол
+## Protocol
 
-JSON-RPC 2.0, одно сообщение на строку, не длиннее 1 МиБ. В stdout идут только сообщения протокола. Ошибки вызова
-приходят в ответе, а в stderr — только та, из-за которой сервер завершился. Без доступа `tools/list` возвращает ошибку
-`-32001` с причиной. Чтение в прослойке длится не больше 30 секунд. Вызов с вопросом и изменением длится до 5 минут,
-потом его результат неизвестен. Клиент может отменить вызов. Одновременно выполняется не больше четырёх вызовов,
-остальные ждут. Ответ — JSON в текстовом блоке; копии в `structuredContent` нет, чтобы не удваивать его размер.
+JSON-RPC 2.0, one message per line, at most 1 MiB. Only protocol messages go to stdout. Errors of a call are returned
+in the response, and stderr gets only the error that made the server exit. Without access, `tools/list` returns the
+error `-32001` with a reason. A read in the layer takes at most 30 seconds. A call with a question and a change takes up
+to 5 minutes, after which its result is unknown. The client may cancel a call. At most four calls run at once, and the
+others wait. The answer is JSON in a text block. There is no copy in `structuredContent`, so that the size is not
+doubled.
 
-Версии: `2025-11-25`, `2025-06-18` и `2024-11-05`. Если клиент просит другую, сервер предлагает самую новую
-из тех, что не новее её, а если таких нет — самую старую.
-- `2025-03-26` не поддерживается, потому что требует пакетов сообщений. Клиенту, который её просит, сервер
-  предложит `2024-11-05`. По спецификации серверу следует (SHOULD) предлагать самую новую, но её такой клиент не знает.
-- В `2026-07-28`, текущей версии протокола, нет `initialize`. Её сервер не поддерживает. Клиент, который знает и
-  старые версии, сначала вызывает `server/discover`. Получив ошибку `-32601`, он по
-  [спецификации](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio#backward-compatibility)
-  переходит на `initialize`. Клиент, который знает только `2026-07-28`, работать не будет.
+Supported protocol versions: `2025-11-25`, `2025-06-18` and `2024-11-05`. If a client asks for another one, the server
+offers the newest of those that is not newer than the one requested, and if there is none, the oldest.
 
-Что известно о клиентах на 01.12.2026 (**ни один не запускали**):
+- `2025-03-26` is not supported, because it requires message batches. For a client that asks for it, the server offers
+  `2024-11-05`. The specification says a server SHOULD offer the newest version, but such a client does not know it.
+- `2026-07-28`, the current protocol version, has no `initialize`, and the server does not support it. A client that
+  also knows older versions first calls `server/discover`. On the error `-32601` it falls back to `initialize`, as the
+  [specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio#backward-compatibility)
+  describes. A client that knows only `2026-07-28` will not work.
 
-| Клиент | Откуда | Что известно |
+What is known about clients as of 2026-12-01 (**none of them was run**):
+
+| Client | Source | What is known |
 |---|---|---|
-| Claude Code 2.1.332 | строки в программе | знает `2025-11-25`, `2025-06-18` и `2024-11-05`; есть `server/discover` и возврат к `initialize` |
-| opencode | строки в программе | знает те же три версии |
-| Codex | исходники на GitHub (`main`) | для stdio по умолчанию старый режим. Библиотека `rmcp` знает все три версии, но её исходники смотрели в `main`, а не в версии 3.6.0, которую использует Codex |
-| Cursor, VS Code, Claude Desktop, Gemini CLI | — | не проверяли |
+| Claude Code 2.1.332 | strings in the program | Knows `2025-11-25`, `2025-06-18` and `2024-11-05`; has `server/discover` and the fallback to `initialize` |
+| opencode | strings in the program | Knows the same three versions |
+| Codex | sources on GitHub (`main`) | Uses the old mode for stdio by default. The `rmcp` library knows all three versions, but its sources were read on `main`, not in version 3.6.0, which Codex uses |
+| Cursor, VS Code, Claude Desktop, Gemini CLI | none | Not checked |

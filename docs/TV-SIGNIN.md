@@ -1,57 +1,64 @@
-# Вход на телевизоре по QR (F035): модель угроз
+# Signing in a TV by QR code (F035): threat model
 
-Компьютер отправляет ключ входа в TailSocks на телевизоре, как это делает телефон. Протокол и все пределы взяты из
-`appctr/setup*.go` Android (коммит `c2224f4b`). Здесь только отправитель, приёмник есть лишь в тестах. Это не HTTP:
-редиректов и адресов `http(s)` в нём нет. Адрес сервера входа внутри посылки — только текст, компьютер к нему не обращается.
+[Русская версия](TV-SIGNIN_RU.md)
 
-## Как это работает
+The computer sends a login key to TailSocks on a TV, the way a phone does. The protocol and all its limits come from
+`appctr/setup*.go` of the Android app (commit `c2224f4b`). Only the sender is here; the receiver exists only in tests.
+This is not HTTP: it has no redirects and no `http(s)` addresses. The login server address inside the payload is just
+text, and the computer never connects to it.
 
-Телевизор 10 минут показывает код `TSP2:` (читается и старый `TSP1:`). В нём одноразовый открытый ключ X25519, 16 байт
-секрета, номер реле и до трёх IPv4-адресов. Посылка шифруется HPKE (X25519, HKDF-SHA256, ChaCha20-Poly1305) ключом
-телевизора. В расчёт ключей входит весь код вместе с секретом. Каждый ответ телевизора подтверждён HMAC, который зависит
-от этой посылки. После ответа «получено» на обоих экранах одинаковые шесть цифр. Решает человек у телевизора, на это
-у него 3 минуты.
+## How it works
 
-## Куда идёт запрос
+The TV shows a `TSP2:` code for 10 minutes (the old `TSP1:` is also read). The code holds a one-time X25519 public key,
+16 bytes of secret, a relay number and up to three IPv4 addresses. The payload is encrypted with HPKE (X25519,
+HKDF-SHA256, ChaCha20-Poly1305) to the TV's key. The whole code, including the secret, goes into the key derivation.
+Every reply from the TV is confirmed by an HMAC that depends on this payload. After the reply "received", both screens
+show the same six digits. The person at the TV decides, and has 3 minutes to do so.
 
-- **Локальная сеть, TCP.** Только адреса из кода: 10/8, 172.16/12, 192.168/16, 169.254/16, порт от 49152 (в `TSP1` от 1024).
-  Публичные адреса, 100.64/10, 127/8, IPv6 и имена не принимаются. Соединение открывает прослойка напрямую, без прокси.
-- **Реле, если оно есть в коде и телевизор не ответил в локальной сети.** В коде только номер, поэтому указать свой
-  сервер он не может. Список реле с `tailcat.dev` запрашивается отдельной кнопкой, на которой назван этот сайт.
-  Вопрос показывает найденные серверы, и подключиться можно только к ним. Одноразовый туннель TailCat открывает
-  отдельный процесс `tailsocks-cat`. Он получает только зашифрованную посылку.
-- **Прокси.** Прокси аккаунтов не используются никогда, даже если заданы в переменных окружения. К `tailcat.dev`
-  и реле можно подключаться через системный прокси: вопрос его называет. Прямое UDP-соединение туннеля идёт без прокси.
-- **Kill switch.** Запрос идёт мимо всех аккаунтов и их kill switch, даже если выходной узел защищён. Вопрос говорит
-  об этом и называет такие аккаунты. Если состояние неизвестно, kill switch считается включённым. Если он изменится
-  после вопроса, отправка прекратится, а для новой понадобится новый ответ. При включённом TUN или его неизвестном
-  состоянии реле недоступно, как и TailCat. Локальное соединение тогда идёт по маршрутам системы.
+## Where the request goes
 
-## Кто мог бы получить ключ
+- **Local network, TCP.** Only the addresses in the code: 10/8, 172.16/12, 192.168/16, 169.254/16, port 49152 or higher
+  (1024 or higher in `TSP1`). Public addresses, 100.64/10, 127/8, IPv6 and names are not accepted. The layer opens the
+  connection directly, without a proxy.
+- **A relay, if the code has one and the TV did not answer on the local network.** The code holds only a number, so it
+  cannot name a server of its own choosing. The list of relays from `tailcat.dev` is requested with a separate button
+  that names this site. The question shows the servers found, and only those can be used. A separate process,
+  `tailsocks-cat`, opens the one-time TailCat tunnel. It receives only the encrypted payload.
+- **Proxies.** The proxies of accounts are never used, even if they are set in environment variables. `tailcat.dev` and
+  the relay can be reached through the system proxy, and the question names it. A direct UDP connection of the tunnel
+  goes without a proxy.
+- **Kill switch.** The request bypasses all accounts and their kill switches, even if the exit node is protected. The
+  question says so and names such accounts. If the state is unknown, the kill switch is assumed to be on. If it changes
+  after the question, sending stops, and a new send needs a new answer. While TUN is on, or its state is unknown, the
+  relay is unavailable, as TailCat is. The local connection then follows the system's routes.
 
-| Кто | Что мешает | Что остаётся возможным |
+## Who could get the key
+
+| Who | What stops them | What is still possible |
 |---|---|---|
-| другое устройство в сети | без закрытого ключа телевизора посылку не прочитать, а ответ не подделать | узнать, что была отправка, или помешать ей |
-| реле и `tailcat.dev` | они видят только шифр внутри WireGuard | узнать IP-адрес и время или не передать данные |
-| тот, кто видел код телевизора | прочитать нашу посылку он не может. Его ключ даст на экране другие цифры | первым отправить **свой** ключ. Поэтому нужно сверить цифры и отклонить чужой ключ |
-| **поддельный код** | вопрос показывает имя, адреса и способ, но не может проверить, чей это экран | **создатель кода получит ключ входа** и, при отправке через реле, IP-адреса компьютера |
-| запись и повтор посылки | телевизор принимает только одну. У следующего сеанса другие ключи | ничего |
-| программы этого пользователя и телевизор | им доверяем | они могут прочитать ключ. После входа он больше не нужен |
+| Another device on the network | Without the TV's private key they cannot read the payload or forge the reply | Learn that a send took place, or disturb it |
+| The relay and `tailcat.dev` | They see only ciphertext inside WireGuard | Learn the IP address and the time, or fail to pass the data on |
+| Someone who saw the TV's code | They cannot read our payload. Their own key would show different digits on the screen | Send **their own** key first. That is why you must compare the digits and reject a foreign key |
+| **A fake code** | The question shows the name, the addresses and the method, but cannot verify whose screen it is | **The creator of the code gets the login key** and, when sending through a relay, the computer's IP addresses |
+| Recording and replaying the payload | The TV accepts only one. The next session has other keys | Nothing |
+| This user's programs, and the TV | We trust them | They can read the key. After login it is no longer needed |
 
-Главный риск — поддельный код. Берите код только с экрана своего телевизора и сверяйте имя сеанса рядом с ним.
+The main risk is a fake code. Take the code only from the screen of your own TV, and compare the session name next to
+it.
 
-## Сколько действует ключ
+## How long the key stays valid
 
-TailSocks не хранит ключ и никуда его не записывает: ни в журнал, ни в снимок состояния, ни в аргументы программ.
-После нажатия «Отправить» поле очищается, а для новой попытки ключ нужно ввести ещё раз. Неподтверждённый ключ телевизор
-удаляет через 3 минуты. **Сам ключ при этом не отзывается:** он действует, пока его не использовали (если он
-одноразовый) или пока не закончился срок, заданный при создании. Безопаснее всего одноразовый ключ на один день:
-«Аккаунты → Админ-консоль → Ключи → Новый ключ входа». Токены API (`tskey-api-…`) не отправляются. Секрет OAuth-клиента
-(`tskey-client-…`) отправить можно, как в Android, но вопрос предупреждает: он даёт больше прав и часто не истекает.
+TailSocks does not store the key or write it anywhere: not to the log, not to the state snapshot, not into program
+arguments. After you press "Send", the field is cleared, and a new attempt needs the key typed again. The TV deletes an
+unconfirmed key after 3 minutes. **The key itself is not revoked by this.** It stays valid until it is used (if it is
+one-time) or until the expiry set when it was created. The safest choice is a one-time key valid for one day:
+Accounts, Admin console, Keys, New login key. API tokens (`tskey-api-...`) are not sent. An OAuth client secret
+(`tskey-client-...`) can be sent, as on Android, but the question warns you: it gives more rights and often does not
+expire.
 
-## Результат
+## The result
 
-Отправка выполняется один раз и сама не повторяется. Реле получает ту же посылку, что и телевизор в локальной сети,
-поэтому он узнает её и не примет второй раз. «Принято» бывает только после подтверждённого ответа телевизора. Если
-данные могли уйти, а ответа нет, результат **неизвестен**. Тогда нужно посмотреть на экран телевизора и отклонить ключ там.
-Если телевизор уже получил посылку, «Не ждать» на компьютере её не отменит.
+Sending runs once and does not repeat by itself. The relay receives the same payload as the TV on the local network, so
+the TV recognises it and will not accept it a second time. "Accepted" appears only after a confirmed reply from the TV.
+If the data may have left but there is no reply, the result is **unknown**. Look at the TV screen and reject the key
+there. If the TV has already received the payload, "Don't wait" on the computer does not cancel it.
