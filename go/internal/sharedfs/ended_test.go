@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/tailscale/xnet/webdav"
+
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 )
 
 // endsLater ends after it was asked a number of times, so always at the same
@@ -50,6 +52,7 @@ func (p *place) count(dir string) (files int) {
 // With only one folder, all depends on the check for each entry: the one after
 // the last entry is too late.
 func TestDirEndsInTheMiddle(t *testing.T) {
+	integ.Need(t)
 	for _, folders := range []int{1, 3} {
 		testDirEndsInTheMiddle(t, folders)
 	}
@@ -145,6 +148,7 @@ func TestRenameStopsWaiting(t *testing.T) {
 
 // Like os.Root.RemoveAll.
 func TestRemove(t *testing.T) {
+	integ.Need(t)
 	p := newPlace(t)
 	for n := range 2*atOnce + 1 {
 		p.write(filepath.Join(p.docs, "many", fmt.Sprint(n), "a"), "x")

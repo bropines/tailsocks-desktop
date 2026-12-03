@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"github.com/bropines/tailsocks-desktop/go/internal/reason"
 	"tailscale.com/ipn"
@@ -69,6 +70,7 @@ func TestProblemCode(t *testing.T) {
 
 // Each of these keeps an account from starting. The words stay as they were.
 func TestStartProblems(t *testing.T) {
+	integ.Need(t)
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

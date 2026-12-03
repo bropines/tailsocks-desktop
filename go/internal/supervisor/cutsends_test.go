@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"github.com/bropines/tailsocks-desktop/go/internal/taildrop"
 )
@@ -16,6 +17,7 @@ import (
 // connection, as a stop does, and wait for nothing else. taildrop's own tests
 // have the times; here they are its real two seconds.
 func TestCutSends(t *testing.T) {
+	integ.Need(t)
 	started := make(chan struct{}, 1)
 	i := testInstance(t)
 	downloads := t.TempDir()

@@ -22,6 +22,7 @@ import (
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
 	"github.com/bropines/tailsocks-desktop/go/internal/cat"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/proc"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"github.com/bropines/tailsocks-desktop/go/internal/supervisor"
@@ -66,6 +67,7 @@ type catTest struct {
 }
 
 func newCatTest(t *testing.T) *catTest {
+	integ.Need(t)
 	t.Helper()
 	ct := &catTest{t: t, root: t.TempDir(), program: buildTailcat(t)}
 	derp := integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1")

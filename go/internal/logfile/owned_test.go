@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/lock"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 )
@@ -87,6 +88,7 @@ func TestCopyIsShownOnce(t *testing.T) {
 // Another program rotates without our mutex, as tailscaled does, while the log
 // is read. Each line is shown once and in order.
 func TestReadWhileOwnerRotates(t *testing.T) {
+	integ.Need(t)
 	path := filepath.Join(t.TempDir(), "log")
 	lines := numbered(0, 4000, 100)
 	out, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)

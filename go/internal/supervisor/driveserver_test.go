@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/ipc"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"github.com/tailscale/xnet/webdav"
@@ -80,6 +81,7 @@ func countFiles(t *testing.T, dir string) (files int) {
 
 // A change of another device ends with the access to the folder.
 func TestShareEndsWhatOthersDo(t *testing.T) {
+	integ.Need(t)
 	const files = 3000
 	remove := protocol.DriveShareApplyParams{Change: protocol.DriveShareChange{Action: protocol.DriveShareRemove, Name: "docs"}}
 	for _, tt := range []struct {

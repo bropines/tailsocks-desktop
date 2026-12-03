@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/netask"
 )
 
@@ -652,6 +653,7 @@ func TestLookupWithoutClient(t *testing.T) {
 // service ends it at once. The time of the lookup was saved before it could
 // begin, so a service that ends again and again cannot ask again and again.
 func TestCrashDuringALookup(t *testing.T) {
+	integ.Need(t)
 	for point, opened := range map[string]bool{
 		"before the network": false, "before it is opened": false, "after it is opened": true, "before the program": true,
 		"after the program": true, "before it is closed": true, "after it is closed": false,

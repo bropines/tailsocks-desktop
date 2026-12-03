@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/cat"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/ipc"
 	"github.com/bropines/tailsocks-desktop/go/internal/lock"
 	"github.com/tailscale/tailcat"
@@ -50,6 +51,7 @@ func TestMain(m *testing.M) {
 const limit = 30 * time.Second
 
 func localRelay(t *testing.T) *tailcfg.DERPRegion {
+	integ.Need(t)
 	t.Helper()
 	return integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1").Regions[1]
 }
@@ -90,6 +92,7 @@ func echo(t *testing.T, name string) (port int) {
 
 // freePort is free for a moment.
 func freePort(t *testing.T) int {
+	integ.Need(t)
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

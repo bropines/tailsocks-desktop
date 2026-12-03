@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"github.com/bropines/tailsocks-desktop/go/internal/tunservice"
 )
@@ -96,6 +97,7 @@ func working() *tunservice.Status {
 // startTUN starts a layer without accounts, so any file will do as tailscaled.
 // environ must not be nil: that would be the one of this process.
 func startTUN(t *testing.T, host TUNHost, environ []string) (*conn, protocol.HelloResult) {
+	integ.Need(t)
 	t.Helper()
 	program, err := os.Executable()
 	if err != nil {

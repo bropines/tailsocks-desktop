@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"golang.org/x/net/proxy"
 	"tailscale.com/net/socks5"
@@ -210,6 +211,7 @@ func startEnv(t *testing.T, root string, environ []string, env ...string) *layer
 // servers. It only does so in the state Running, and then it has a network
 // map with this attribute, perhaps a stored one.
 func localControl(t *testing.T) (*testcontrol.Server, string) {
+	integ.Need(t)
 	t.Helper()
 	c, controlURL := control(t)
 	c.DefaultNodeCapabilities = &tailcfg.NodeCapMap{nodecap.DisableCaptivePortalDetection: nil}

@@ -21,6 +21,7 @@ import (
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
 	"github.com/bropines/tailsocks-desktop/go/internal/byedpitest"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/proc"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"golang.org/x/net/proxy"
@@ -30,6 +31,7 @@ import (
 // also gets the variables of a Shadowsocks plugin, which would replace its
 // arguments if the layer passed them on.
 func newRealByeDPI(t *testing.T, flags string) *byeDPITest {
+	integ.Need(t)
 	t.Helper()
 	program := byedpitest.Program(t)
 	b := newByeDPITest(t, flags)

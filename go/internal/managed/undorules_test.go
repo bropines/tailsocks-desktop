@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 )
 
@@ -121,6 +122,7 @@ func TestUndoTable(t *testing.T) {
 // between the check and the write. However that is done, it is only what
 // tailscaled says. An unchanged one is the control.
 func TestUndoAfterAnotherExitNode(t *testing.T) {
+	integ.Need(t)
 	chosen := func(v Value) func(r *rig) { return func(r *rig) { r.host.values[KeyExitNode] = v } }
 	for _, key := range []string{KeyLAN, KeyRoutes} {
 		for _, first := range []Value{{}, {Node: "nA"}, {IP: "100.64.0.9"}, {Node: "nA", Auto: "any"}} {

@@ -11,12 +11,14 @@ import (
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
 	"github.com/bropines/tailsocks-desktop/go/internal/cat"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"github.com/bropines/tailsocks-desktop/go/internal/supervisor"
 )
 
 // withoutDaemons is a layer that starts no tailscaled and no tunnel.
 func withoutDaemons(t *testing.T) (*layer, *conn) {
+	integ.Need(t)
 	t.Helper()
 	root := t.TempDir()
 	program, err := os.Executable()

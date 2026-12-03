@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 )
 
@@ -23,6 +24,7 @@ type late struct {
 }
 
 func newLate(t *testing.T) *late {
+	integ.Need(t)
 	old := patience
 	patience = 50 * time.Millisecond
 	l := &late{world: newWorld(t)}

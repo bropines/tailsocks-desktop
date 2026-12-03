@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 )
 
@@ -22,6 +23,7 @@ func (r *rig) notices() (ops []string) {
 // Whatever a paired device repeats, the user still sees who was paired. Each
 // device has one entry of each kind, which counts and is news again.
 func TestRepeatedIsOneEntry(t *testing.T) {
+	integ.Need(t)
 	r, token := changing(t)
 	other := r.pair(tablet)
 	r.m.asks, r.m.relays = newLimiter(1e6, 1e6), newLimiter(1e6, 1e6)
@@ -139,6 +141,7 @@ func TestSeenIsOnlyWhatWasShown(t *testing.T) {
 // as it likes. The user still sees what it has confirmed last, with its value,
 // and what other devices have done.
 func TestConfirmedIsNotPushedOut(t *testing.T) {
+	integ.Need(t)
 	r, token := changing(t)
 	other := r.pair(tablet)
 	r.want("another device", r.set(tablet, other, KeyOfferExit, "false"), 200, "")

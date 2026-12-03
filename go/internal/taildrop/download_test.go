@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"github.com/bropines/tailsocks-desktop/go/internal/taildrive"
 )
@@ -239,6 +240,7 @@ func TestDownloadsAreStopped(t *testing.T) {
 }
 
 func TestTheListOfDownloadsStaysShort(t *testing.T) {
+	integ.Need(t)
 	w := newWorld(t)
 	w.serve(func(context.Context, string) (io.ReadCloser, int64, error) { return text("") })
 	last := ""

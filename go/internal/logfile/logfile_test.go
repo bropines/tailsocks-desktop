@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"github.com/bropines/tailsocks-desktop/go/internal/redact"
 )
@@ -252,6 +253,7 @@ func TestFailedTrim(t *testing.T) {
 // Another process has the log as its stderr, started in the same way as
 // tailscaled, and goes on writing over several rotations.
 func TestTrimUnderAnotherProcess(t *testing.T) {
+	integ.Need(t)
 	path := filepath.Join(t.TempDir(), "log")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -305,6 +307,7 @@ func TestTrimUnderAnotherProcess(t *testing.T) {
 }
 
 func TestLongLines(t *testing.T) {
+	integ.Need(t)
 	const mark = "is only in the file]"
 	key := "tskey-auth-" + strings.Repeat("a", 60)
 	for _, size := range []int{maxLine - 1, maxLine, maxLine + 1, maxPart - 1, maxPart, maxPart + 1, 3*maxPart + 7} {

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 )
 
@@ -39,6 +40,7 @@ func startPackage(t *testing.T, root, program, byeDPI string, environ ...string)
 
 // packageWithByeDPI returns the path of its tailscaled.
 func packageWithByeDPI(t *testing.T) string {
+	integ.Need(t)
 	t.Helper()
 	program := copyProgram(t, "tailscaled")
 	exe, err := os.Executable()

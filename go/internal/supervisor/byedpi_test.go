@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/proc"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"tailscale.com/health"
@@ -543,6 +544,7 @@ func (b *byeDPITest) kill(not proc.ID) proc.ID {
 // port. Nobody has closed the new port yet, so ByeDPI must not get it, also
 // when it is started again: only a new start of the account may use it.
 func TestOptionsChangeDuringStart(t *testing.T) {
+	integ.Need(t)
 	old := byeDPIEvery
 	byeDPIEvery = 10 * time.Millisecond
 	b := newByeDPITest(t, "")

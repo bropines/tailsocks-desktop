@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 )
 
@@ -589,6 +590,7 @@ func TestChangeIsCheckedAgain(t *testing.T) {
 // The user's choice is final, also the same one, and also if it was not made
 // through TailSocks.
 func TestUserWins(t *testing.T) {
+	integ.Need(t)
 	open := func(t *testing.T) (r *rig, id string) {
 		r, token := changing(t)
 		r.setExitNode(Value{Node: "nA"})
@@ -722,6 +724,7 @@ func TestLostRecord(t *testing.T) {
 // With the kill switch, or if it is not known, a device never turns the exit
 // node off, and no undo does what the user did not choose with it.
 func TestKillSwitch(t *testing.T) {
+	integ.Need(t)
 	for _, sw := range []Switch{SwitchOn, SwitchUnknown, SwitchOff} {
 		r, token := changing(t)
 		for _, v := range []Value{{Node: "nA"}, {Node: "auto:any", Auto: "any"}, {IP: "100.64.0.9"}} {
@@ -882,6 +885,7 @@ func TestChangeProfile(t *testing.T) {
 // one, not even compared with what there is now. As long as it is not known,
 // nothing happens, and no failure is told.
 func TestChangeIdentity(t *testing.T) {
+	integ.Need(t)
 	open := func(t *testing.T) (*rig, string) {
 		r, token := changing(t)
 		r.setExitNode(Value{Node: "nA"})

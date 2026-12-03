@@ -9,11 +9,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 )
 
 // freePort is a port that is free for both UDP and TCP now.
 func freePort(t *testing.T) int {
+	integ.Need(t)
 	t.Helper()
 	for range 20 {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")

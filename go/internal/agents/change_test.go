@@ -19,6 +19,15 @@ import (
 
 // secured has a protected exit node, a stopped account and one that is open to
 // its network. The name of the other device is hostile.
+// docsFolder is an absolute path on every system ("/srv/docs" is not one on
+// Windows). It has no backslashes, so it also stays valid inside JSON text.
+var docsFolder = func() string {
+	if runtime.GOOS == "windows" {
+		return "C:/srv/docs"
+	}
+	return "/srv/docs"
+}()
+
 func secured() []protocol.Account {
 	return []protocol.Account{{
 		ID: "a1", Name: "home", Process: protocol.ProcessRunning, State: "Running", User: "first@example.com",
@@ -60,7 +69,7 @@ var tryouts = map[string]string{
 	"look_up_name":               `{"account":"a1","name":"example.com"}`,
 	"set_serve":                  `{"account":"a1","port":443,"target":"3000"}`,
 	"set_funnel":                 `{"account":"a1","port":443,"on":true}`,
-	"share_folder":               `{"account":"a1","name":"docs","folder":"/srv/docs"}`,
+	"share_folder":               `{"account":"a1","name":"docs","folder":"` + docsFolder + `"}`,
 	"unshare_folder":             `{"account":"a1","name":"docs"}`,
 	"start_tailcat":              `{"tunnel":"tc1"}`,
 	"stop_tailcat":               `{"tunnel":"tc1"}`,
@@ -87,9 +96,9 @@ func hostFor(tool string) *fakeHost {
 		entry.Internet = true
 		h.servePlan = protocol.ServePlan{ETag: "e2", Opens: []protocol.ServeEntry{entry}, Risks: []string{protocol.ServeRiskTailnet, protocol.ServeRiskInternet}}
 	case "share_folder":
-		h.drivePlan = protocol.DriveSharePlan{Token: "t1", Name: "docs", Opens: []protocol.DriveShare{{Name: "docs", Path: "/srv/docs", State: protocol.DriveShareServed}}}
+		h.drivePlan = protocol.DriveSharePlan{Token: "t1", Name: "docs", Opens: []protocol.DriveShare{{Name: "docs", Path: docsFolder, State: protocol.DriveShareServed}}}
 	case "unshare_folder":
-		h.driveShares = protocol.DriveShares{On: true, Known: true, Shares: []protocol.DriveShare{{Name: "docs", Path: "/srv/docs", State: protocol.DriveShareServed}}}
+		h.driveShares = protocol.DriveShares{On: true, Known: true, Shares: []protocol.DriveShare{{Name: "docs", Path: docsFolder, State: protocol.DriveShareServed}}}
 	case "start_tailcat":
 		h.tailcatPlan = protocol.TailcatPlan{ID: "tc1", Token: "k1", Name: "ssh", Forwards: []protocol.TailcatForward{{From: "127.0.0.1:8022", To: "22"}}}
 	case "stop_tailcat":
@@ -265,7 +274,7 @@ func TestActionParams(t *testing.T) {
 		"look_up_name":               `{"id":"a1","name":"example.com","type":"A"}`,
 		"set_serve":                  `{"change":{"id":"a1","action":"add","port":443,"listen":"https","target":"3000"},"etag":"e1","accept":["tailnet","certificate"]}`,
 		"set_funnel":                 `{"change":{"id":"a1","action":"funnel_on","port":443},"etag":"e2","accept":["tailnet","internet"]}`,
-		"share_folder":               `{"change":{"id":"a1","action":"add","name":"docs","folder":"/srv/docs"},"token":"t1"}`,
+		"share_folder":               `{"change":{"id":"a1","action":"add","name":"docs","folder":"` + docsFolder + `"},"token":"t1"}`,
 		"unshare_folder":             `{"change":{"id":"a1","action":"remove","name":"docs"}}`,
 		"start_tailcat":              `{"id":"tc1","token":"k1"}`,
 		"stop_tailcat":               `{"id":"tc1"}`,

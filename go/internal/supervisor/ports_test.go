@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/proc"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 )
@@ -33,6 +34,7 @@ type portsTest struct {
 }
 
 func newPortsTest(t *testing.T, s account.Settings) *portsTest {
+	integ.Need(t)
 	t.Helper()
 	root := t.TempDir()
 	store, err := account.Open(root)

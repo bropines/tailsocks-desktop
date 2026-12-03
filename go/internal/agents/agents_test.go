@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 )
 
@@ -688,6 +689,7 @@ func TestOnlyNamedCalls(t *testing.T) {
 
 // The journal says who did what, and has nothing that the agent wrote.
 func TestJournal(t *testing.T) {
+	integ.Need(t)
 	root := t.TempDir()
 	k := Open(root, func() {})
 	one := create(t, k, protocol.AgentCreateParams{})

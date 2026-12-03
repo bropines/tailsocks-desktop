@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/ipc"
 	"github.com/bropines/tailsocks-desktop/go/internal/lock"
 	"github.com/bropines/tailsocks-desktop/go/internal/proc"
@@ -46,6 +47,7 @@ import (
 
 func tailscaled(t *testing.T) string {
 	t.Helper()
+	integ.Need(t)
 	path := os.Getenv("TAILSOCKS_TAILSCALED")
 	if path == "" {
 		name := "tailscaled"
@@ -66,6 +68,7 @@ func tailscaled(t *testing.T) string {
 
 func control(t *testing.T) (*testcontrol.Server, string) {
 	t.Helper()
+	integ.Need(t)
 	c := &testcontrol.Server{DERPMap: integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"), Logf: logger.Discard}
 	c.HTTPTestServer = httptest.NewUnstartedServer(c)
 	c.HTTPTestServer.Start()

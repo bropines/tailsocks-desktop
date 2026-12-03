@@ -21,6 +21,7 @@ import (
 	"time"
 
 	layerclient "github.com/bropines/tailsocks-desktop/go/internal/client"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	layerserver "github.com/bropines/tailsocks-desktop/go/internal/server"
 	"github.com/bropines/tailsocks-desktop/go/internal/tvsend"
@@ -151,6 +152,7 @@ func (l *tvLayer) until(st protocol.TVStatus, ok func(protocol.TVStatus) bool) p
 
 // buildProgram uses the tags of build-layer.sh.
 func buildProgram(t *testing.T) string {
+	integ.Need(t)
 	t.Helper()
 	program := filepath.Join(t.TempDir(), "tailsocks-cat")
 	if runtime.GOOS == "windows" {
@@ -165,6 +167,7 @@ func buildProgram(t *testing.T) string {
 
 // startTVLayer runs the real program.
 func startTVLayer(t *testing.T, program, site string) *tvLayer {
+	integ.Need(t)
 	t.Helper()
 	tvsend.AllowLoopback(true)
 	self, err := os.Executable()

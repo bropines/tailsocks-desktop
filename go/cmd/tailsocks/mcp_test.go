@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/agents"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/ipc"
 	"github.com/bropines/tailsocks-desktop/go/internal/layertest"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
@@ -911,6 +912,7 @@ func TestMCPPages(t *testing.T) {
 
 // The program itself, as a client starts it.
 func TestMCPProgram(t *testing.T) {
+	integ.Need(t)
 	root := t.TempDir()
 	(&mcpLayer{t: t, accounts: mcpNetwork()}).serve(root)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestLimit)

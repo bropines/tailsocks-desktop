@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 )
 
 func TestUpdateReach(t *testing.T) {
+	integ.Need(t)
 	one := account.Account{ID: "aaaaaaaaaaaa", SocksPort: 41001, HTTPPort: 41002, Enabled: true}
 	two := account.Account{ID: "bbbbbbbbbbbb", SocksPort: 41003, HTTPPort: 41004} // not enabled
 	accounts := []account.Account{one, two}

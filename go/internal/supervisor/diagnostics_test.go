@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/ipc"
 	"github.com/bropines/tailsocks-desktop/go/internal/proc"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
@@ -163,6 +164,7 @@ func until(t *testing.T, i *Instance, what string, ok func(v protocol.Account) b
 // The health and a status that cannot be read are two things. Neither hides
 // the other, and each goes away only with its own reason.
 func TestHealthAndStatusProblem(t *testing.T) {
+	integ.Need(t)
 	d, i := fake(t)
 	d.fails.Store(true)
 	self, err := proc.Identify(os.Getpid()) // for follow, the "daemon" is this test

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/cat"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"tailscale.com/types/key"
 )
 
@@ -41,6 +42,7 @@ func udpEcho(t *testing.T, name string) (port int) {
 
 // freeUDP is free for a moment.
 func freeUDP(t *testing.T) int {
+	integ.Need(t)
 	t.Helper()
 	pc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {

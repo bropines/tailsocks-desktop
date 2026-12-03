@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/tailscale/xnet/webdav"
+
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 )
 
 const secret = "the node's key"
@@ -346,6 +348,7 @@ func TestDirNeverServesHardLinks(t *testing.T) {
 // Somebody who may write renames a link and a folder all the time, so that
 // the name of a request leads to the data folder only between two steps.
 func TestDirRace(t *testing.T) {
+	integ.Need(t)
 	p := newPlace(t)
 	p.write(filepath.Join(p.docs, "x", "accounts", "one", "state"), "fine")
 	p.link("../Library/Support/TailSocks", filepath.Join(p.docs, "l"))
@@ -399,6 +402,7 @@ func TestDirRace(t *testing.T) {
 // Two devices rename at once. One moves what is in a folder while the other
 // one puts a link to the data folder in its place.
 func TestDirRaceOfRenames(t *testing.T) {
+	integ.Need(t)
 	p := newPlace(t)
 	p.write(filepath.Join(p.docs, "x", "accounts", "one", "state"), "fine")
 	p.link("../Library/Support/TailSocks", filepath.Join(p.docs, "l"))

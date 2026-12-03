@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/proc"
 )
 
@@ -556,6 +557,7 @@ func TestSettingsAfterFailure(t *testing.T) {
 // The cleanup brings back the ordinary DNS, which goes around the exit node.
 // So nothing but a choice of direct access may run it.
 func TestNoCleanupWhileBlocking(t *testing.T) {
+	integ.Need(t)
 	direct := OnFailureDirect
 	for name, choose := range map[string]func(dir string, f *fake, s *Service) error{
 		"off":    func(_ string, _ *fake, s *Service) error { return s.Off(ann) },

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 )
 
@@ -213,6 +214,7 @@ func TestFullControl(t *testing.T) {
 // could move traffic or names away from the exit node, also if it needs no
 // confirmation. Undoing what the user had chosen with it is right.
 func TestKillSwitchSettings(t *testing.T) {
+	integ.Need(t)
 	for _, sw := range []Switch{SwitchOn, SwitchUnknown, SwitchOff} {
 		for _, tt := range []struct {
 			key, from, to string

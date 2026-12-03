@@ -118,7 +118,7 @@ func TestShareFolder(t *testing.T) {
 		h := hostFor("share_folder")
 		h.drivePlan.Opens = append(h.drivePlan.Opens, protocol.DriveShare{Name: "old", Path: "/srv/old", Real: "/mnt/old"})
 		out := ask(t, "share_folder", tryouts["share_folder"], h, true)
-		if got := details(out.question); got != "drive_name=docs | drive_folder=docs: /srv/docs; old: /srv/old (/mnt/old)" || out.code != "" {
+		if got := details(out.question); got != "drive_name=docs | drive_folder=docs: "+docsFolder+"; old: /srv/old (/mnt/old)" || out.code != "" {
 			t.Errorf("%q: %s", out.code, got)
 		}
 	})
@@ -198,7 +198,7 @@ func TestSlice3QuestionHasWhatIsSent(t *testing.T) {
 			`{"id":"a1","exit_node":true,"routes":"10.1.0.0/16,192.168.1.0/24","tags":"tag:b,tag:a","relay":"40000"}`,
 			"node_exit_node=on | node_routes=10.1.0.0/16,192.168.1.0/24 | node_tags=tag:b,tag:a | node_relay=40000"},
 		"tailcat": {"start_tailcat", `{"tunnel":"ssh"}`, `{"id":"tc1","token":"k1"}`, "tailcat_name=ssh | tailcat_forwards=127.0.0.1:8022 -> 22"},
-		"unshare": {"unshare_folder", `{"account":"a1","name":" Docs "}`, `{"change":{"id":"a1","action":"remove","name":"docs"}}`, "drive_name=docs | drive_folder=/srv/docs"},
+		"unshare": {"unshare_folder", `{"account":"a1","name":" Docs "}`, `{"change":{"id":"a1","action":"remove","name":"docs"}}`, "drive_name=docs | drive_folder=" + docsFolder},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			h := hostFor(tt.tool)

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/managed"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"tailscale.com/client/tailscale/apitype"
@@ -73,6 +74,7 @@ func TestManagedReachOptionalPort(t *testing.T) {
 
 // managedClosed only believes what is in the file.
 func TestManagedClosed(t *testing.T) {
+	integ.Need(t)
 	f := newFakeAPI(t)
 	a := account.Account{ID: f.i.acc.ID, SocksPort: 1055, HTTPPort: 1056}
 	f.i.cfg.Accounts = func() []account.Account { return []account.Account{a} }

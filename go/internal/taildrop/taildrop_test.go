@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"tailscale.com/ipn"
 )
@@ -422,6 +423,7 @@ func TestCrashWithoutFolder(t *testing.T) {
 
 // TestOneFolder has two accounts that save into one folder at once.
 func TestOneFolder(t *testing.T) {
+	integ.Need(t)
 	a, b := newWorld(t), newWorld(t)
 	dir := t.TempDir()
 	for n := range 20 {
@@ -485,6 +487,7 @@ func TestBroken(t *testing.T) {
 }
 
 func TestIncoming(t *testing.T) {
+	integ.Need(t)
 	w := newWorld(t)
 	f := ipn.PartialFile{
 		Name: "a.b.iso", Started: time.Now(), DeclaredSize: 100, Received: 10,
@@ -667,6 +670,7 @@ func TestCancelAndRetry(t *testing.T) {
 // TestCancelIsNeverLost cancels a file while the worker takes it from the
 // queue.
 func TestCancelIsNeverLost(t *testing.T) {
+	integ.Need(t)
 	w := newWorld(t)
 	started, _ := w.slow()
 	path := write(t, filepath.Join(t.TempDir(), "a.txt"), "content")

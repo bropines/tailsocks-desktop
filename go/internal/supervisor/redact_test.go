@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/lock"
 	"github.com/bropines/tailsocks-desktop/go/internal/logfile"
 )
@@ -17,6 +18,7 @@ import (
 // A tailscaled that limits its log covers passwords itself. To write into its
 // files would damage them, so the layer only does it once it has ended.
 func TestOwnedLogIsNotCovered(t *testing.T) {
+	integ.Need(t)
 	const line = "using proxy \"http://me:s3cret@proxy.lan:3128\"\n"
 	i := &Instance{cfg: &Config{Root: t.TempDir(), Logf: t.Logf}, acc: account.Account{ID: "0123456789ab"}, proxyAuth: true}
 	path := i.LogPath()

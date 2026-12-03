@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/tvsend/tvtest"
 )
 
@@ -117,6 +118,7 @@ func (r *running) ends(state, outcome string) Status {
 }
 
 func TestAccepted(t *testing.T) {
+	integ.Need(t)
 	tv := tvtest.Start(t, tvtest.Options{})
 	address := tv.Address()
 	r := begin(t, testConfig(), " "+strings.ToLower(tv.Status().Payload)+"\n", testServer)
@@ -269,6 +271,7 @@ func TestSlow(t *testing.T) {
 }
 
 func TestNotReached(t *testing.T) {
+	integ.Need(t)
 	tv := tvtest.NewScripted(t, 0, tvtest.Silent)
 	tv.Close()
 	begin(t, testConfig(), tv.Code, "").ends(Closed, NotSent)
@@ -403,6 +406,7 @@ func TestSomethingElseHasTheAddress(t *testing.T) {
 
 // What is known if neither way has an answer.
 func TestNoWay(t *testing.T) {
+	integ.Need(t)
 	for name, c := range map[string]struct {
 		lan            string // "refuses", "slow" or "silent"
 		err            error

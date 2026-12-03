@@ -12,12 +12,14 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/account"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"github.com/bropines/tailsocks-desktop/go/internal/supervisor"
 )
 
 // freePorts are free now, and none of the accounts has or had them.
 func freePorts(t *testing.T, l *layer, n int) (ports []int) {
+	integ.Need(t)
 	t.Helper()
 	for len(ports) < n {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")

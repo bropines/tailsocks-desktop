@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/bropines/tailsocks-desktop/go/internal/client"
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 	"github.com/bropines/tailsocks-desktop/go/internal/lock"
 	"github.com/bropines/tailsocks-desktop/go/internal/proc"
 	"tailscale.com/tstest/integration"
@@ -34,6 +36,12 @@ func Main(m *testing.M) {
 }
 
 func run(m *testing.M) int {
+	flag.Parse()
+	if testing.Short() {
+		// Every test that uses the layer skips itself (Options, Control), so
+		// there is nothing to build, and no tailscaled is needed.
+		return m.Run()
+	}
 	dir, err := os.MkdirTemp("", "layertest")
 	if err == nil {
 		defer os.RemoveAll(dir)
@@ -82,6 +90,7 @@ func build(dir string) error {
 // ended in any case.
 func Options(t *testing.T) client.Options {
 	t.Helper()
+	integ.Need(t)
 	root := t.TempDir()
 	o := client.Options{Root: root, Program: Program, Name: "test"}
 	t.Cleanup(func() {
@@ -141,6 +150,7 @@ func end(t *testing.T, o client.Options) error {
 // Control starts a control server. Set its options before the first login.
 func Control(t *testing.T) (*testcontrol.Server, string) {
 	t.Helper()
+	integ.Need(t)
 	c := &testcontrol.Server{DERPMap: integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"), Logf: logger.Discard}
 	c.HTTPTestServer = httptest.NewUnstartedServer(c)
 	c.HTTPTestServer.Start()

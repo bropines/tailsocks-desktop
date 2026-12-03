@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/bropines/tailsocks-desktop/go/internal/integ"
 )
 
 const presetProxy = "http://me@proxy.lan:3128"
@@ -116,6 +118,7 @@ func TestImportPresetsAfterACrash(t *testing.T) {
 // An error says that nothing changed, and a warning that all of it did. That
 // is so at once, for the next layer, and while the same step still fails.
 func TestImportPresetsWithAnError(t *testing.T) {
+	integ.Need(t)
 	full := errors.New("the disk is full")
 	for n, name := range presetSteps {
 		p, run, old, after := importCase(t)
