@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -116,6 +117,13 @@ func TestUDP(t *testing.T) {
 		t.Errorf("CONTROL: an error before the silent port: %+v", st)
 	}
 	askUDP(t, quiet, 2*time.Second)
+	if runtime.GOOS == "windows" && os.Getenv("GITHUB_ACTIONS") == "true" {
+		// The hosted Windows runners do not give the ICMP message "port
+		// unreachable" on the loopback, so the server cannot see that nothing
+		// listens. The Windows kit in a virtual machine runs this part.
+		t.Log("NOT CHECKED: the error of a silent UDP port, on a hosted Windows runner")
+		return
+	}
 	st := until(t, server, "the error", func(st cat.Status) bool { return st.Error != "" })
 	if !strings.Contains(st.Error, "UDP port "+strconv.Itoa(silent)) || st.State != cat.StateServing {
 		t.Errorf("the state: %+v", st)

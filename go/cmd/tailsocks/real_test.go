@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -188,6 +189,9 @@ func TestOff(t *testing.T) {
 
 	// The program itself: a link to it finds tailsocksd, which outlives it.
 	link := filepath.Join(t.TempDir(), "tailsocks")
+	if runtime.GOOS == "windows" {
+		link += ".exe" // a program without it is not found
+	}
 	if err := os.Symlink(layertest.CLI, link); err != nil {
 		link = layertest.CLI // Windows may not allow it
 	}

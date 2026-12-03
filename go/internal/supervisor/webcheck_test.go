@@ -88,6 +88,9 @@ func fakeProxy(t *testing.T, first, second string) (addr string, asked func() st
 				if err != nil {
 					return
 				}
+				// Read the greeting first: closing with unread data makes
+				// Windows reset the connection, which is another result.
+				c.Read(make([]byte, 16))
 				io.WriteString(c, "SSH-2.0-x\r\n")
 				c.Close()
 			}

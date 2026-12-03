@@ -11,8 +11,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"time"
 )
 
 type Account struct {
@@ -349,7 +351,20 @@ func (s *Store) saveWith(list []Account, closed []ClosedPort) error {
 }
 
 // WriteFile writes a private file and puts it in place of the old one.
-func WriteFile(path string, b []byte) error { return writeWith(path, b, os.Rename) }
+func WriteFile(path string, b []byte) error { return writeWith(path, b, renameInPlace) }
+
+// renameInPlace is os.Rename. On Windows it fails with "Access is denied" for
+// a moment while another program or thread has the old file open (Go opens
+// files without FILE_SHARE_DELETE, and so do virus scanners and indexers), so
+// it is tried again for about a quarter of a second before the error is given.
+func renameInPlace(from, to string) error {
+	err := os.Rename(from, to)
+	for i := 0; err != nil && runtime.GOOS == "windows" && i < 10; i++ {
+		time.Sleep(25 * time.Millisecond)
+		err = os.Rename(from, to)
+	}
+	return err
+}
 
 func writeWith(path string, b []byte, rename func(from, to string) error) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*") // 0600

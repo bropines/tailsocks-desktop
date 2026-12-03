@@ -390,7 +390,9 @@ func TestSSH(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
 		// The folders of the test need no quotes; the app's tests have others.
-		proxy := fmt.Sprintf("ProxyCommand=%s --root %s nc %s %%h %%p", layertest.CLI, c.o.Root, account)
+		// ssh runs it with a shell (on Windows the one of Git), which takes a
+		// backslash for an escape: so with slashes.
+		proxy := fmt.Sprintf("ProxyCommand=%s --root %s nc %s %%h %%p", filepath.ToSlash(layertest.CLI), filepath.ToSlash(c.o.Root), account)
 		cmd := exec.CommandContext(ctx, ssh, "-v", "-F", config, "-p", port, "-o", proxy,
 			"-o", "UserKnownHostsFile="+filepath.Join(dir, "known_hosts"), "-o", "GlobalKnownHostsFile=/dev/null",
 			"-o", "IdentityFile=none", "-o", "IdentityAgent=none", "-o", "BatchMode=yes", host)
