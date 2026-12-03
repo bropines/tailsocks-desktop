@@ -58,6 +58,11 @@ jobs:
       # The runner's Go downloads exactly the Go of go.mod, checked against
       # the public checksum database.
       - name: Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Go toolchain
         run: |
           echo "GOTOOLCHAIN=go$(awk '$1 == "go" { print $2 }' go/go.mod)" >> "$GITHUB_ENV"
       - name: The pinned commit of the Android app
