@@ -1,0 +1,18 @@
+<dictionary> {
+  ExceptionsList : <array> {
+    0 : *.local
+    1 : 169.254/16
+  }
+  FTPPassive : 1
+  HTTPEnable : 1
+  HTTPPort : 8080
+  HTTPProxy : proxy.example
+  HTTPSEnable : 1
+  HTTPSPort : 8443
+  HTTPSProxy : proxy.example
+  ProxyAutoConfigEnable : 1
+  ProxyAutoConfigURLString : http://wpad.example/proxy.pac
+  SOCKSEnable : 1
+  SOCKSPort : 1080
+  SOCKSProxy : 127.0.0.1
+}

@@ -1,0 +1,25 @@
+# Connect the WebDAV proxy as a disk: Files → Shared folders → Other programs.
+disk = Disk
+disk-connect = Connect
+disk-disconnect = Disconnect
+disk-open = Open
+disk-not-connected = Not connected
+disk-checking = Checking…
+disk-working = Working…
+disk-info = The shared folders become a disk of this computer that every program can use. TailSocks gives the password to the system itself and does not show or keep it. If the proxy is closed, it is opened first, after the same question.
+disk-info-mac = macOS mounts it in /Volumes, as Finder's Connect to Server does. It is in Finder under Locations.
+disk-info-linux = gvfs mounts it, as the file manager does with dav://. Programs find it in /run/user/…/gvfs.
+disk-info-windows = WinFsp shows it as a drive letter. WinFsp is a free program that you install yourself.
+disk-missing-gio = gio is missing: install gvfs
+disk-missing-winfsp = WinFsp is not installed
+disk-missing-helper = tailsocks-mount.exe is missing beside the app
+disk-missing-system = This system cannot connect it as a disk
+disk-winfsp = WinFsp
+disk-winfsp-info = Opens winfsp.dev, its official page. Install WinFsp there, then come back. TailSocks installs nothing itself.
+disk-winfsp-get = Download…
+disk-auto = Disconnect when the account stops
+disk-auto-info = Also when the proxy is closed and when TailSocks quits. A disk that is left connected stops working until the account runs again.
+disk-auto-failed = The disk was not disconnected: { $reason }
+disk-write-failed = The last change on the disk did not reach the device: { $reason }
+disk-force = Disconnect anyway
+disk-force-info = A program still has a file of the disk open, or its changes are not sent yet. Disconnecting now may lose them.

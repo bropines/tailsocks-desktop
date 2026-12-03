@@ -1,0 +1,21 @@
+Natural Earth (naturalearthdata.com)
+
+The outline of the land on the world map of exit nodes (land_data.rs) comes from
+the Natural Earth 1:110m land polygons, "ne_110m_land", simplified: only the
+outer rings, with the points thinned out and the small islands left out. The
+simplification is the script bake_world_land.py of the TailSocks Android app.
+
+Natural Earth's terms of use:
+
+  All versions of Natural Earth raster + vector map data found on this website
+  are in the public domain. You may use the maps in any manner, including
+  modifying the content and design, electronic dissemination, and offset
+  printing. The primary authors, Tom Patterson and Nathaniel Vaughn Kelso, and
+  all other contributors renounce all financial claim to the maps and invite
+  you to use them for personal, educational, and commercial purposes.
+
+  No permission is needed to use Natural Earth. Crediting the authors is
+  unnecessary.
+
+This file goes into the "licenses" folder of a package of TailSocks Desktop,
+next to the texts of the programs that it uses.

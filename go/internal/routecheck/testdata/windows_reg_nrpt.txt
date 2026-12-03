@@ -1,0 +1,15 @@
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\Tailscale-DNS-0
+    Name    REG_MULTI_SZ    .example-tailnet.ts.net\0.ts.net
+    GenericDNSServers    REG_SZ    100.100.100.100
+    ConfigOptions    REG_DWORD    0x8
+    Version    REG_DWORD    0x2
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\{6D2F1C0B-0000-0000-0000-000000000001}
+    Name    REG_MULTI_SZ    .corp.example
+    GenericDNSServers    REG_SZ    10.1.0.2;fd00::2
+    Version    REG_DWORD    0x2
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\{6D2F1C0B-0000-0000-0000-000000000002}
+    Name    REG_MULTI_SZ    intranet.example
+    Version    REG_DWORD    0x2

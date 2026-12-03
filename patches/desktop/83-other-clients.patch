@@ -1,0 +1,669 @@
+--- /dev/null
++++ b/cmd/tailscaled/other_clients.go
+@@ -0,0 +1,44 @@
++package main
++
++// TailSocks desktop: no TUN beside another Tailscale client.
++//
++// All Tailscale clients on a Linux computer share the firewall chains ts-*,
++// routing table 52 and its rules, whatever their TUN is called. The start of
++// a tailscaled with TUN and its --cleanup both delete them, so the other
++// client loses its connections and does not get them back (the VM test kit in
++// the desktop repository). So tailscaled itself looks for another client
++// right before it would clean up or change a rule, and ends instead with the
++// reason. The TUN service looks too, with the same code, but a client can
++// start between its look and our start.
++//
++// Userspace networking changes none of this and is never refused.
++//
++// other_clients_procfs.go is go/internal/tunservice/procfs.go of the desktop
++// repository, word for word but for the package. A test there compares them.
++
++import (
++	"fmt"
++	"strings"
++)
++
++// otherClients returns the other clients that change this computer's network,
++// for a tailscaled whose TUN has this name. An error means that it is not
++// known. It is nil where clients do not share rules, or where this is not
++// written yet.
++var otherClients func(tun string) ([]string, error)
++
++// refuseOtherClients returns an error if a TUN with this name must not be
++// started or cleaned up now.
++func refuseOtherClients(tun string) error {
++	if otherClients == nil || tun == "userspace-networking" {
++		return nil
++	}
++	found, err := otherClients(tun)
++	if err != nil {
++		return fmt.Errorf("tailsocks-other-client: it is not known whether another Tailscale client runs, so nothing was changed: %w", err)
++	}
++	if len(found) > 0 {
++		return fmt.Errorf("tailsocks-other-client: another Tailscale client runs (%s). Two of them break each other's network, so nothing was changed. Stop it first", strings.Join(found, ", "))
++	}
++	return nil
++}
+--- /dev/null
++++ b/cmd/tailscaled/other_clients_linux.go
+@@ -0,0 +1,34 @@
++//go:build linux && !android
++
++package main
++
++import (
++	"net"
++	"os"
++)
++
++// officialTUN is the default name, which a client with another program name
++// has too.
++const officialTUN = "tailscale0"
++
++func init() {
++	otherClients = func(tun string) ([]string, error) {
++		found, err := daemons("/proc", os.Getpid())
++		if err != nil {
++			return nil, err
++		}
++		if tun == officialTUN {
++			return found, nil // then that interface may be our own
++		}
++		all, err := net.Interfaces()
++		if err != nil {
++			return nil, err
++		}
++		for _, i := range all {
++			if i.Name == officialTUN {
++				found = append(found, "the network interface "+officialTUN)
++			}
++		}
++		return found, nil
++	}
++}
+--- /dev/null
++++ b/cmd/tailscaled/other_clients_procfs.go
+@@ -0,0 +1,144 @@
++//go:build !windows
++
++package main
++
++import (
++	"errors"
++	"fmt"
++	"io/fs"
++	"os"
++	"path/filepath"
++	"slices"
++	"strconv"
++	"strings"
++	"syscall"
++)
++
++// These are only used on Linux. They are built for macOS too, so that their
++// tests also run there.
++
++// daemons finds in proc, a Linux /proc, every tailscaled that can change this
++// computer's network, except own. These cannot, and do not count:
++//   - one without the rights, whatever it is called: otherwise any user could
++//     keep TUN from starting,
++//   - one in another network namespace, such as in a container,
++//   - userspace networking, such as our proxy accounts,
++//   - tailscaled's helpers, such as for an SSH session.
++//
++// A program with another name is not found.
++func daemons(proc string, own int) (found []string, err error) {
++	entries, err := os.ReadDir(proc)
++	if err != nil {
++		return nil, err
++	}
++	first := false
++	for _, e := range entries {
++		pid, err := strconv.Atoi(e.Name())
++		if err != nil {
++			continue
++		}
++		first = first || pid == 1
++		if pid == own {
++			continue
++		}
++		name, conflicts, err := daemon(proc, e.Name())
++		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
++			continue // it has just ended
++		}
++		if err != nil {
++			return nil, fmt.Errorf("process %d: %w", pid, err)
++		}
++		if conflicts {
++			found = append(found, fmt.Sprintf("%s (PID %d)", name, pid))
++		}
++	}
++	if !first { // such as with hidepid
++		return nil, errors.New("the system hides the processes of other users")
++	}
++	return found, nil
++}
++
++func daemon(proc, pid string) (name string, conflicts bool, err error) {
++	dir := filepath.Join(proc, pid)
++	b, err := os.ReadFile(filepath.Join(dir, "comm"))
++	// NixOS starts ".tailscaled-wrapped", and the kernel cuts long names.
++	if name = strings.TrimSpace(string(b)); err != nil || !strings.Contains(name, "tailscaled") {
++		return "", false, err
++	}
++	b, err = os.ReadFile(filepath.Join(dir, "status"))
++	if err != nil {
++		return "", false, err
++	}
++	root, netAdmin, ended, err := rights(string(b))
++	if err != nil || ended || !root && !netAdmin {
++		return "", false, err
++	}
++	same := func(ns string) (bool, error) {
++		other, err := os.Readlink(filepath.Join(dir, "ns", ns))
++		if err != nil {
++			return false, err
++		}
++		ours, err := os.Readlink(filepath.Join(proc, "self", "ns", ns))
++		if err != nil { // even if it is missing, the other process is not
++			return false, fmt.Errorf("our own namespace is not known: %v", err)
++		}
++		return other == ours, nil
++	}
++	if ok, err := same("net"); err != nil || !ok {
++		return "", false, err
++	}
++	if !root { // every user can have this right in a user namespace of their own
++		if ok, err := same("user"); err != nil || !ok {
++			return "", false, err
++		}
++	}
++	b, err = os.ReadFile(filepath.Join(dir, "cmdline"))
++	if err != nil {
++		return "", false, err
++	}
++	return name, usesTUN(strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")), nil
++}
++
++// rights reads /proc/PID/status. The UIDs in it are as we see them, also for a
++// process in a user namespace.
++func rights(status string) (root, netAdmin, ended bool, err error) {
++	const capNetAdmin = 12
++	var uid, caps, state bool
++	for _, line := range strings.Split(status, "\n") {
++		key, value, _ := strings.Cut(line, ":")
++		f := strings.Fields(value)
++		switch {
++		case key == "State" && len(f) > 0:
++			state, ended = true, f[0] == "Z" || f[0] == "X"
++		case key == "Uid" && len(f) == 4: // real, effective, saved, file system
++			uid, root = true, slices.Contains(f[:3], "0")
++		case key == "CapEff" && len(f) == 1:
++			n, err := strconv.ParseUint(f[0], 16, 64)
++			caps, netAdmin = err == nil, n&(1<<capNetAdmin) != 0
++		}
++	}
++	if !uid || !caps || !state {
++		return false, false, false, errors.New("its status cannot be read")
++	}
++	return root, netAdmin, ended, nil
++}
++
++// usesTUN is true if it is not certain.
++func usesTUN(args []string) bool {
++	if len(args) > 1 && slices.Contains([]string{
++		"be-child", "serve-taildrive", "debug", "install-system-daemon", "uninstall-system-daemon",
++	}, args[1]) {
++		return false
++	}
++	tun := ""
++	for n, a := range args {
++		a, ok := strings.CutPrefix(a, "-")
++		a = strings.TrimPrefix(a, "-")
++		if v, has := strings.CutPrefix(a, "tun="); ok && has {
++			tun = v
++		} else if ok && a == "tun" && n+1 < len(args) {
++			tun = args[n+1]
++		}
++	}
++	return tun != "userspace-networking"
++}
+--- /dev/null
++++ b/cmd/tailscaled/other_clients_procfs_test.go
+@@ -0,0 +1,122 @@
++//go:build !windows
++
++package main
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++type fakeProcess struct {
++	comm, uid, caps, net, user, args string
++}
++
++// fakeProc makes a /proc with PID 1 and these processes.
++func fakeProc(t *testing.T, list map[int]fakeProcess) string {
++	t.Helper()
++	proc := t.TempDir()
++	// Linux makes no link to nothing, macOS does.
++	list[1] = fakeProcess{comm: "systemd", uid: "0\t0\t0\t0", caps: "0", net: "net:[1]", user: "user:[1]"}
++	for pid, p := range list {
++		dir := filepath.Join(proc, fmt.Sprint(pid))
++		ok(t, os.MkdirAll(filepath.Join(dir, "ns"), 0o700))
++		write := func(name, text string) { ok(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600)) }
++		write("comm", p.comm+"\n")
++		write("status", fmt.Sprintf("Name:\t%s\nState:\tS (sleeping)\nUid:\t%s\nCapEff:\t%s\n", p.comm, p.uid, p.caps))
++		write("cmdline", strings.ReplaceAll(p.args, " ", "\x00")+"\x00")
++		ok(t, os.Symlink(p.net, filepath.Join(dir, "ns", "net")))
++		ok(t, os.Symlink(p.user, filepath.Join(dir, "ns", "user")))
++	}
++	ok(t, os.MkdirAll(filepath.Join(proc, "self", "ns"), 0o700))
++	ok(t, os.Symlink("net:[1]", filepath.Join(proc, "self", "ns", "net")))
++	ok(t, os.Symlink("user:[1]", filepath.Join(proc, "self", "ns", "user")))
++	ok(t, os.WriteFile(filepath.Join(proc, "uptime"), nil, 0o600))
++	return proc
++}
++
++func TestDaemons(t *testing.T) {
++	const (
++		rootUID = "0\t0\t0\t0"
++		userUID = "1000\t1000\t1000\t1000"
++		none    = "0000000000000000"
++		all     = "000001ffffffffff"
++		admin   = "0000000000001000" // only CAP_NET_ADMIN
++		most    = "000001ffffffefff" // all but CAP_NET_ADMIN
++	)
++	official := fakeProcess{"tailscaled", rootUID, all, "net:[1]", "user:[1]", "/usr/sbin/tailscaled --port=41641"}
++	for name, c := range map[string]struct {
++		change func(p *fakeProcess)
++		want   bool
++	}{
++		"official":                {func(p *fakeProcess) {}, true},
++		"NixOS":                   {func(p *fakeProcess) { p.comm = ".tailscaled-wra" }, true},
++		"another program":         {func(p *fakeProcess) { p.comm = "netbird" }, false},
++		"a user's program":        {func(p *fakeProcess) { p.uid, p.caps = userUID, none }, false},
++		"other rights":            {func(p *fakeProcess) { p.uid, p.caps = userUID, most }, false},
++		"the right, not root":     {func(p *fakeProcess) { p.uid, p.caps = userUID, admin }, true},
++		"the right, unshare -r":   {func(p *fakeProcess) { p.uid, p.caps, p.user = userUID, all, "user:[2]" }, false},
++		"dropped effective UID":   {func(p *fakeProcess) { p.uid, p.caps = "0\t1000\t0\t1000", none }, true},
++		"container":               {func(p *fakeProcess) { p.net = "net:[2]" }, false},
++		"container, host network": {func(p *fakeProcess) { p.user = "user:[2]" }, true},
++		"userspace as root":       {func(p *fakeProcess) { p.args = "tailscaled --tun=userspace-networking" }, false},
++		"userspace, two words":    {func(p *fakeProcess) { p.args = "tailscaled -tun userspace-networking" }, false},
++		"userspace as fallback":   {func(p *fakeProcess) { p.args = "tailscaled --tun=tailscale0,userspace-networking" }, true},
++		"the last one counts":     {func(p *fakeProcess) { p.args = "tailscaled --tun=userspace-networking --tun=tun5" }, true},
++		"not a flag":              {func(p *fakeProcess) { p.args = "tailscaled tun=userspace-networking" }, true},
++		"SSH session":             {func(p *fakeProcess) { p.args = "/usr/sbin/tailscaled be-child ssh" }, false},
++		"no arguments":            {func(p *fakeProcess) { p.args = "" }, true},
++	} {
++		t.Run(name, func(t *testing.T) {
++			p := official
++			c.change(&p)
++			got, err := daemons(fakeProc(t, map[int]fakeProcess{70: p}), 0)
++			if err != nil || (len(got) == 1) != c.want || c.want && got[0] != p.comm+" (PID 70)" {
++				t.Errorf("found %q, %v; want %v", got, err, c.want)
++			}
++		})
++	}
++
++	proc := fakeProc(t, map[int]fakeProcess{70: official, 71: official})
++	if got, err := daemons(proc, 70); err != nil || len(got) != 1 || got[0] != "tailscaled (PID 71)" {
++		t.Errorf("without our own: %q, %v", got, err)
++	}
++	zombie := "State:\tZ (zombie)\nUid:\t0\t0\t0\t0\nCapEff:\t0\n"
++	ok(t, os.WriteFile(filepath.Join(proc, "71", "status"), []byte(zombie), 0o600))
++	if got, err := daemons(proc, 70); err != nil || len(got) != 0 {
++		t.Errorf("a zombie: %q, %v", got, err)
++	}
++}
++
++// What cannot be read must never count as "there is none".
++func TestDaemonsUnknown(t *testing.T) {
++	official := fakeProcess{"tailscaled", "0\t0\t0\t0", "3fff", "net:[1]", "user:[1]", "tailscaled"}
++	for name, damage := range map[string]func(proc string) error{
++		"no list":    func(proc string) error { return os.RemoveAll(proc) },
++		"hidepid":    func(proc string) error { return os.RemoveAll(filepath.Join(proc, "1")) },
++		"status":     func(proc string) error { return os.WriteFile(filepath.Join(proc, "70", "status"), nil, 0o600) },
++		"our own ns": func(proc string) error { return os.RemoveAll(filepath.Join(proc, "self")) },
++		"its ns": func(proc string) error {
++			ns := filepath.Join(proc, "70", "ns", "net")
++			if err := os.Remove(ns); err != nil {
++				return err
++			}
++			return os.WriteFile(ns, nil, 0o600) // it is not a link: another error than "missing"
++		},
++	} {
++		t.Run(name, func(t *testing.T) {
++			proc := fakeProc(t, map[int]fakeProcess{70: official})
++			ok(t, damage(proc))
++			if got, err := daemons(proc, 0); err == nil {
++				t.Errorf("found %q without an error", got)
++			}
++		})
++	}
++	proc := fakeProc(t, map[int]fakeProcess{70: official})
++	ok(t, os.Remove(filepath.Join(proc, "70", "status")))
++	if got, err := daemons(proc, 0); err != nil || len(got) != 0 {
++		t.Errorf("a process that has just ended: %q, %v", got, err)
++	}
++}
+--- /dev/null
++++ b/cmd/tailscaled/other_clients_test.go
+@@ -0,0 +1,43 @@
++package main
++
++import (
++	"errors"
++	"strings"
++	"testing"
++)
++
++// ok is what other_clients_procfs_test.go has from its own package.
++func ok(t *testing.T, err error) {
++	t.Helper()
++	if err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestRefuseOtherClients(t *testing.T) {
++	old := otherClients
++	defer func() { otherClients = old }()
++	asked := ""
++	set := func(found []string, err error) {
++		otherClients = func(tun string) ([]string, error) {
++			asked = tun
++			return found, err
++		}
++	}
++
++	set([]string{"tailscaled (PID 7)"}, nil)
++	if err := refuseOtherClients("userspace-networking"); err != nil || asked != "" {
++		t.Errorf("userspace networking was refused or looked: %v, %q", err, asked)
++	}
++	if err := refuseOtherClients("tailsocks0"); err == nil || !strings.Contains(err.Error(), "PID 7") || asked != "tailsocks0" {
++		t.Errorf("another client: %v, asked for %q", err, asked)
++	}
++	set(nil, errors.New("no list"))
++	if err := refuseOtherClients("tailsocks0"); err == nil || !strings.Contains(err.Error(), "not known") {
++		t.Errorf("what is not known was taken for none: %v", err)
++	}
++	set(nil, nil)
++	ok(t, refuseOtherClients("tailsocks0"))
++	otherClients = nil // a system without the check
++	ok(t, refuseOtherClients("tailsocks0"))
++}
+--- a/cmd/tailscaled/tailscaled.go
++++ b/cmd/tailscaled/tailscaled.go
+@@ -569,6 +569,11 @@
+ 	if envknob.Bool("TS_PLEASE_PANIC") {
+ 		panic("TS_PLEASE_PANIC asked us to panic")
+ 	}
++	// TailSocks desktop: before anything is cleaned up or changed; see
++	// other_clients.go.
++	if err := refuseOtherClients(args.tunname); err != nil {
++		return err
++	}
+ 	// Always clean up, even if we're going to run the server. This covers cases
+ 	// such as when a system was rebooted without shutting down, or tailscaled
+ 	// crashed, and would for example restore system DNS configuration.
+--- /dev/null
++++ b/cmd/tailscaled/other_clients_darwin.go
+@@ -0,0 +1,26 @@
++package main
++
++import "os"
++
++// TailSocks desktop: the check of other_clients.go on macOS.
++//
++// The clients share less here than on Linux: ours has its own names for DNS
++// and removes only its own routes. But two clients with a tunnel both want
++// the routes to 100.64.0.0/10, the second one does not get them and macOS
++// reports no error, and the open source tailscaled writes files with the
++// same names into /etc/resolver. The official apps are network extensions,
++// not a tailscaled; they are found by the names of their processes.
++//
++// other_clients_macos.go, its test and other_clients_macos_darwin.go are
++// go/internal/tunmac/clients*.go of the desktop repository, word for word but
++// for the package. A test there compares them.
++
++func init() {
++	otherClients = func(string) ([]string, error) {
++		all, err := macProcesses()
++		if err != nil {
++			return nil, err
++		}
++		return macClients(all, os.Getpid()), nil
++	}
++}
+--- /dev/null
++++ b/cmd/tailscaled/other_clients_macos.go
+@@ -0,0 +1,95 @@
++//go:build !windows
++
++package main
++
++import (
++	"bytes"
++	"encoding/binary"
++	"errors"
++	"fmt"
++	"strings"
++)
++
++// These are only used on macOS. They are built for Linux too, so that their
++// tests also run there.
++
++// macProcess is a running process as macOS lists it.
++type macProcess struct {
++	PID  int
++	Root bool   // its real, effective or saved user is root
++	Name string // the kernel's short name, at most 16 bytes
++	// Path and Args are as the process was started, and empty if they could
++	// not be read. A process can change them in its own memory, so they say
++	// something only about a process of root.
++	Path string
++	Args []string
++}
++
++// macCandidate reports whether the name is one that macClients looks at, so
++// that only those need their Path and Args read.
++func macCandidate(name string) bool {
++	return strings.Contains(name, "tailscaled") || macExtension(name)
++}
++
++// macExtension reports whether the name is that of the official app's network
++// extension. The one from the App Store is called IPNExtension. The one of
++// the app from tailscale.com is a system extension called
++// io.tailscale.ipn.macsys.network-extension, of which the kernel keeps the
++// first 16 bytes.
++func macExtension(name string) bool {
++	return name == "IPNExtension" || strings.HasPrefix(name, "io.tailscale.ipn")
++}
++
++// macClients finds every Tailscale client that changes this computer's
++// network, except own. On macOS the clients share less than on Linux: ours
++// has its own names for DNS (patch 80) and removes only its own routes (patch
++// 86). What is left: two clients both want the routes to 100.64.0.0/10, and
++// the one that comes second does not get them and says nothing; and the open
++// source tailscaled writes files with the same names into /etc/resolver.
++//
++// These do not count:
++//   - a process that is not root's, whatever it is called: otherwise any user
++//     could keep TUN from starting. If the App Store's extension does not run
++//     as root, it is not found.
++//   - userspace networking, such as our proxy accounts,
++//   - tailscaled's helpers, such as for an SSH session.
++//
++// A tailscaled whose arguments cannot be read counts.
++func macClients(all []macProcess, own int) (found []string) {
++	for _, p := range all {
++		switch {
++		case p.PID == own || !p.Root:
++		case macExtension(p.Name):
++			found = append(found, fmt.Sprintf("the official Tailscale app's network extension (PID %d)", p.PID))
++		case strings.Contains(p.Name, "tailscaled") && (len(p.Args) == 0 || usesTUN(p.Args)):
++			found = append(found, fmt.Sprintf("%s (PID %d)", p.Name, p.PID))
++		}
++	}
++	return found
++}
++
++// parseProcArgs reads what the sysctl kern.procargs2 returns: the number of
++// arguments, the path of the program, zero bytes, the arguments and then the
++// environment, which is not read.
++func parseProcArgs(b []byte) (path string, args []string, err error) {
++	if len(b) < 4 {
++		return "", nil, errors.New("the arguments are cut off")
++	}
++	count := int(int32(binary.LittleEndian.Uint32(b)))
++	rest := b[4:]
++	end := bytes.IndexByte(rest, 0)
++	if end <= 0 || count < 0 || count > len(rest) {
++		return "", nil, errors.New("the arguments make no sense")
++	}
++	path = string(rest[:end])
++	rest = bytes.TrimLeft(rest[end:], "\x00")
++	for range count {
++		end := bytes.IndexByte(rest, 0)
++		if end < 0 {
++			return "", nil, errors.New("the arguments are cut off")
++		}
++		args = append(args, string(rest[:end]))
++		rest = rest[end+1:]
++	}
++	return path, args, nil
++}
+--- /dev/null
++++ b/cmd/tailscaled/other_clients_macos_darwin.go
+@@ -0,0 +1,45 @@
++package main
++
++import (
++	"errors"
++
++	"golang.org/x/sys/unix"
++)
++
++// macProcesses lists the running processes. It only reads.
++func macProcesses() ([]macProcess, error) {
++	const zombie = 5 // SZOMB in sys/proc.h
++	all, err := unix.SysctlKinfoProcSlice("kern.proc.all")
++	if err != nil {
++		return nil, err
++	}
++	var out []macProcess
++	first := false
++	for i := range all {
++		k := &all[i]
++		pid := int(k.Proc.P_pid)
++		first = first || pid == 1
++		if k.Proc.P_stat == zombie {
++			continue
++		}
++		p := macProcess{
++			PID:  pid,
++			Root: k.Eproc.Ucred.Uid == 0 || k.Eproc.Pcred.P_ruid == 0 || k.Eproc.Pcred.P_svuid == 0,
++			Name: unix.ByteSliceToString(k.Proc.P_comm[:]),
++		}
++		if p.Root && macCandidate(p.Name) {
++			// If this fails, it has just ended or may not be read. Then it
++			// has no arguments, which counts as a client.
++			if b, err := unix.SysctlRaw("kern.procargs2", pid); err == nil {
++				if path, args, err := parseProcArgs(b); err == nil {
++					p.Path, p.Args = path, args
++				}
++			}
++		}
++		out = append(out, p)
++	}
++	if !first {
++		return nil, errors.New("the system does not list the processes of other users")
++	}
++	return out, nil
++}
+--- /dev/null
++++ b/cmd/tailscaled/other_clients_macos_test.go
+@@ -0,0 +1,75 @@
++//go:build !windows
++
++package main
++
++import (
++	"slices"
++	"strings"
++	"testing"
++)
++
++func TestMacClients(t *testing.T) {
++	official := macProcess{PID: 7, Root: true, Name: "tailscaled", Path: "/usr/local/bin/tailscaled", Args: []string{"tailscaled", "--port=41641"}}
++	for name, c := range map[string]struct {
++		change func(p *macProcess)
++		want   bool
++	}{
++		"open source":            {func(p *macProcess) {}, true},
++		"ours":                   {func(p *macProcess) { p.Path = "/Library/PrivilegedHelperTools/TailSocks/tailscaled" }, true},
++		"the app from the site":  {func(p *macProcess) { p.Name, p.Args = "io.tailscale.ipn", nil }, true},
++		"the App Store's app":    {func(p *macProcess) { p.Name, p.Args = "IPNExtension", nil }, true},
++		"another program":        {func(p *macProcess) { p.Name = "netbird" }, false},
++		"the app's window":       {func(p *macProcess) { p.Name, p.Root = "Tailscale", false }, false},
++		"a user's program":       {func(p *macProcess) { p.Root = false }, false},
++		"a user's fake":          {func(p *macProcess) { p.Name, p.Root = "IPNExtension", false }, false},
++		"userspace as root":      {func(p *macProcess) { p.Args = []string{"tailscaled", "--tun=userspace-networking"} }, false},
++		"userspace, two words":   {func(p *macProcess) { p.Args = []string{"tailscaled", "-tun", "userspace-networking"} }, false},
++		"the last one counts":    {func(p *macProcess) { p.Args = []string{"tailscaled", "--tun=userspace-networking", "--tun=utun5"} }, true},
++		"SSH session":            {func(p *macProcess) { p.Args = []string{"tailscaled", "be-child", "ssh"} }, false},
++		"arguments not readable": {func(p *macProcess) { p.Path, p.Args = "", nil }, true},
++	} {
++		p := official
++		c.change(&p)
++		found := macClients([]macProcess{{PID: 1, Root: true, Name: "launchd"}, p}, 99)
++		if (len(found) == 1) != c.want {
++			t.Errorf("%s: found %q", name, found)
++		}
++		if len(found) == 1 && !strings.HasSuffix(found[0], " (PID 7)") {
++			t.Errorf("%s: %q does not end with the process's number", name, found[0])
++		}
++		// Our own one is never another client.
++		if found := macClients([]macProcess{p}, 7); len(found) != 0 {
++			t.Errorf("%s: it found itself: %q", name, found)
++		}
++	}
++	for _, name := range []string{"tailscaled", ".tailscaled-wra", "IPNExtension", "io.tailscale.ipn"} {
++		if !macCandidate(name) {
++			t.Errorf("macCandidate(%q) is false, so its arguments would not be read", name)
++		}
++	}
++}
++
++func TestParseProcArgs(t *testing.T) {
++	raw := func(count byte, text string) []byte { return append([]byte{count, 0, 0, 0}, text...) }
++	path, args, err := parseProcArgs(raw(3, "/Library/X/tailscaled\x00\x00\x00\x00tailscaled\x00--tun=utun842\x00--port=41642\x00HOME=/var/root\x00"))
++	if err != nil || path != "/Library/X/tailscaled" || !slices.Equal(args, []string{"tailscaled", "--tun=utun842", "--port=41642"}) {
++		t.Errorf("%q, %q, %v", path, args, err)
++	}
++	// No padding, and an empty argument.
++	path, args, err = parseProcArgs(raw(2, "/p\x00a\x00\x00E=1\x00"))
++	if err != nil || path != "/p" || !slices.Equal(args, []string{"a", ""}) {
++		t.Errorf("%q, %q, %v", path, args, err)
++	}
++	for name, b := range map[string][]byte{
++		"empty":         nil,
++		"only a count":  raw(1, ""),
++		"no path":       raw(1, "\x00a\x00"),
++		"cut off":       raw(3, "/p\x00a\x00b"),
++		"a wrong count": {0xff, 0xff, 0xff, 0x7f, '/', 'p', 0, 'a', 0},
++		"negative":      {0xff, 0xff, 0xff, 0xff, '/', 'p', 0, 'a', 0},
++	} {
++		if path, args, err := parseProcArgs(b); err == nil {
++			t.Errorf("%s: read as %q, %q", name, path, args)
++		}
++	}
++}

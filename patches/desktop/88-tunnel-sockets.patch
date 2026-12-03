@@ -1,0 +1,1122 @@
+--- a/cmd/tailscaled/exit_guard.go
++++ b/cmd/tailscaled/exit_guard.go
+@@ -86,6 +86,7 @@
+ 	if socket := os.Getenv("TS_EXIT_GATE"); socket != "" {
+ 		g.Gate = newExitGate(logf, socket).set
+ 		logf("exit node kill switch: the TUN service at %s blocks before an exit node is used", socket)
++		setTunnelOnly(g, logf, sys, runtime.GOOS) // see tunnel_only.go
+ 	}
+ 	var warning atomic.Bool
+ 	g.OnBlock = func() {
+--- /dev/null
++++ b/cmd/tailscaled/tunnel_only.go
+@@ -0,0 +1,80 @@
++package main
++
++// TailSocks desktop: see net/tsdial/tunnel_only.go.
++
++import (
++	"sync"
++
++	"tailscale.com/health"
++	"tailscale.com/net/tsdial"
++	"tailscale.com/tsd"
++	"tailscale.com/types/logger"
++)
++
++var tunnelOnlyWarnable = health.Register(&health.Warnable{
++	Code:     "tailsocks-tunnel-only",
++	Title:    "The tunnel's network interface cannot be used",
++	Severity: health.SeverityHigh,
++	Text: func(args health.Args) string {
++		return "The kill switch is stopping TailSocks' own connections through the tunnel, such as DNS: " + args[health.ArgError]
++	},
++})
++
++// needsTunnelOnly reports whether the TUN service's block on goos lets out
++// everything that tailscaled sends. On Linux it does not: without tailscaled's
++// mark it refuses the socket.
++func needsTunnelOnly(goos string) bool { return goos == "darwin" || goos == "windows" }
++
++// setTunnelOnly is called only if the TUN service blocks (TS_EXIT_GATE). The
++// proxy accounts and Android have no such service.
++func setTunnelOnly(g *tsdial.ExitGuard, logf logger.Logf, sys *tsd.System, goos string) {
++	if !needsTunnelOnly(goos) {
++		return
++	}
++	g.TunnelOnly = true
++	g.OnTunnel = latestError(func(reason string) {
++		ht := sys.HealthTracker.Get()
++		if reason == "" {
++			logf("exit node kill switch: the tunnel's interface can be used again")
++			ht.SetHealthy(tunnelOnlyWarnable)
++			return
++		}
++		logf("exit node kill switch: %s", reason)
++		ht.SetUnhealthy(tunnelOnlyWarnable, health.Args{health.ArgError: reason})
++	})
++}
++
++// latestError returns a function that takes errors without waiting and has
++// report called when the reason changes, one call at a time. The last call is
++// always for the last reason, or "" if there is none any more. At first there
++// is none.
++func latestError(report func(reason string)) func(error) {
++	var mu sync.Mutex
++	var last, reported string
++	var busy bool
++	return func(err error) {
++		mu.Lock()
++		defer mu.Unlock()
++		last = ""
++		if err != nil {
++			last = err.Error()
++		}
++		if busy || last == reported {
++			return
++		}
++		busy = true
++		// Not here: a dial must not wait for the health tracker's lock.
++		go func() {
++			mu.Lock()
++			defer mu.Unlock()
++			for last != reported {
++				now := last
++				mu.Unlock()
++				report(now)
++				mu.Lock()
++				reported = now
++			}
++			busy = false
++		}()
++	}
++}
+--- /dev/null
++++ b/cmd/tailscaled/tunnel_only_test.go
+@@ -0,0 +1,59 @@
++package main
++
++import (
++	"errors"
++	"slices"
++	"testing"
++	"testing/synctest"
++
++	"tailscale.com/net/tsdial"
++	"tailscale.com/tsd"
++)
++
++func TestSetTunnelOnly(t *testing.T) {
++	for goos, want := range map[string]bool{"darwin": true, "windows": true, "linux": false, "android": false} {
++		g := &tsdial.ExitGuard{}
++		setTunnelOnly(g, t.Logf, tsd.NewSystem(), goos)
++		if g.TunnelOnly != want || (g.OnTunnel != nil) != want {
++			t.Errorf("%s: TunnelOnly %v, want %v", goos, g.TunnelOnly, want)
++		}
++	}
++	// Without the service's gate, as for the proxy accounts.
++	t.Setenv("TS_EXIT_GUARD", "1")
++	t.Setenv("TS_EXIT_GATE", "")
++	if g, err := newExitGuard(t.Logf, tsd.NewSystem()); err != nil || g == nil || g.TunnelOnly {
++		t.Errorf("without the service: %+v, %v", g, err)
++	}
++}
++
++func TestLatestError(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		var got []string
++		hold := make(chan struct{})
++		f := latestError(func(reason string) {
++			got = append(got, reason)
++			<-hold
++		})
++		f(nil) // as it was
++		synctest.Wait()
++		if len(got) != 0 {
++			t.Fatalf("reported %q before anything happened", got)
++		}
++		f(errors.New("one"))
++		synctest.Wait()
++		// While that is being reported, a dial does not wait, and only the
++		// last state counts.
++		f(errors.New("two"))
++		f(errors.New("three"))
++		f(nil)
++		close(hold)
++		synctest.Wait()
++		f(nil)
++		f(errors.New("four"))
++		f(errors.New("four"))
++		synctest.Wait()
++		if want := []string{"one", "", "four"}; !slices.Equal(got, want) {
++			t.Errorf("reported %q, want %q", got, want)
++		}
++	})
++}
+--- a/net/tsdial/exit_guard.go
++++ b/net/tsdial/exit_guard.go
+@@ -91,6 +91,15 @@
+ 	// block, and the backend waits for it. Set before use. TailSocks
+ 	// desktop; see cmd/tailscaled/exit_gate.go.
+ 	Gate func(selected, allowLAN bool)
++
++	// TunnelOnly keeps what is dialed into a kernel TUN inside it; see
++	// tunnel_only.go. Set before use. TailSocks desktop.
++	TunnelOnly bool
++
++	// OnTunnel, if non-nil, is called at each such dial: with the reason if
++	// the TUN's interface cannot be used, and with nil if it can. It must not
++	// block. Set before use.
++	OnTunnel func(error)
+ 
+ 	// SearchDomains lets Go add the system's search domains to a public name
+ 	// also where the longer name may be asked directly; see
+@@ -293,6 +302,7 @@
+ 	ip netip.Addr
+ 
+ 	withoutAllow bool // see WithoutAllow
++	unbound      bool // see trackUnbound
+ }
+ 
+ // directPacketConn is a directConn over UDP. It stays a net.PacketConn: the Go
+@@ -387,7 +397,7 @@
+ 	var refused []*directConn
+ 	g.mu.Lock()
+ 	for dc := range g.direct {
+-		if g.refusalWithAllow(dc.ip, dc.withoutAllow) != nil {
++		if dc.refused() {
+ 			refused = append(refused, dc)
+ 			delete(g.direct, dc)
+ 		}
+--- a/net/tsdial/tsdial.go
++++ b/net/tsdial/tsdial.go
+@@ -83,6 +83,8 @@
+ 	ExitGuard *ExitGuard
+ 
+ 	exitPath atomic.Pointer[func() ExitPath] // TailSocks: or nil; see exit_path.go
++
++	tunnelSys tunnelSystem // TailSocks desktop: nil except in tests; see tunnel_only.go
+ 
+ 	peerClientOnce sync.Once
+ 	peerClient     *http.Client
+@@ -643,6 +645,12 @@
+ 			return d.NetstackDialUDP(ctx, ipp)
+ 		}
+ 		return d.NetstackDialTCP(ctx, ipp)
++	}
++
++	// TailSocks desktop: what is meant for a kernel TUN does not leave
++	// without it; see tunnel_only.go.
++	if d.tunnelOnly() && d.ExitGuard.isRouted(ipp.Addr()) {
++		return d.dialRouted(ctx, network, ipp)
+ 	}
+ 
+ 	// TailSocks: what follows leaves on the device's own network, unless a
+@@ -763,7 +771,7 @@
+ 			return nil, err
+ 		}
+ 	}
+-	return d.getPeerDialer().DialContext(ctx, network, addr)
++	return d.dialPeer(ctx, network, addr, ipp) // TailSocks desktop: see tunnel_only.go
+ }
+ 
+ // getPeerDialer returns the *net.Dialer to use to dial peers (e.g. for peerapi,
+--- /dev/null
++++ b/net/tsdial/tunnel_only.go
+@@ -0,0 +1,304 @@
++package tsdial
++
++// TailSocks desktop: with the kill switch of the TUN service on macOS and
++// Windows, what tailscaled itself dials into the tunnel must not leave
++// without it.
++//
++// The service's block lets out everything that tailscaled sends, since the
++// system cannot tell its service traffic from the rest. Upstream dials "into
++// the tunnel" with an ordinary socket and counts on the system's routes. One
++// that is not there, or that belongs to another VPN, sent it out directly. On
++// Linux the block refuses sockets without tailscaled's mark, so nothing here
++// is used there.
++//
++// So such a socket gets two things before it connects: the tunnel's interface
++// (IP_BOUND_IF, IP_UNICAST_IF) and the tunnel's own address as its source. If
++// either is missing there is no connection. By the source address the block
++// recognizes the socket and checks again:
++//   - pf on macOS looks at every packet,
++//   - the Windows Filtering Platform looks when a flow starts, not when a
++//     route changes later. After that it depends on Windows' strong host
++//     sends, which allow only the routes of the source address's interface.
++//
++// All of it applies only while ExitGuard.TunnelOnly is set and an exit node is
++// selected or it is not known that none is. Before that, dials are upstream's,
++// but they are kept track of and closed when an exit node is selected.
++// docs/TUN.md has the list of tailscaled's sockets and what is left open.
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"net"
++	"net/netip"
++	"slices"
++	"strings"
++	"syscall"
++
++	"tailscale.com/net/tsaddr"
++)
++
++// ErrTunnelOnly is in every refusal of this file.
++var ErrTunnelOnly = errors.New("blocked by the exit node kill switch: this connection may only use the tunnel")
++
++// tunnelIface is what a dial needs to know of the tunnel's interface. It is
++// looked up for every dial: the number may change, also under the same name.
++type tunnelIface struct {
++	index int
++	addrs []netip.Addr
++}
++
++// tunnelSystem is the system, or a stand-in in a test.
++type tunnelSystem interface {
++	// tunnel looks the tunnel's interface up. name is the Dialer's.
++	tunnel(name string) (tunnelIface, error)
++	// own returns the addresses of all of this computer's interfaces.
++	own() ([]netip.Addr, error)
++	// bind ties a socket that is not bound or connected yet to the interface.
++	bind(c syscall.RawConn, v6 bool, index int) error
++}
++
++// defaultTunnelSystem is nil where the block needs no help. If TunnelOnly is
++// set there anyway, dials are refused.
++var defaultTunnelSystem tunnelSystem
++
++func (d *Dialer) tunnelSystem() tunnelSystem {
++	if d.tunnelSys != nil {
++		return d.tunnelSys
++	}
++	return defaultTunnelSystem
++}
++
++// tunnelOnly reports whether this file has a say at all. Userspace networking
++// has no kernel TUN to bind to.
++func (d *Dialer) tunnelOnly() bool {
++	return d.ExitGuard != nil && d.ExitGuard.TunnelOnly && d.UseNetstackForIP == nil
++}
++
++// ownAddresses is own on both systems.
++func ownAddresses() (out []netip.Addr, err error) {
++	addrs, err := net.InterfaceAddrs()
++	if err != nil {
++		return nil, err
++	}
++	return ipsOf(addrs), nil
++}
++
++func ipsOf(addrs []net.Addr) (out []netip.Addr) {
++	for _, a := range addrs {
++		if n, ok := a.(*net.IPNet); ok {
++			if ip, ok := netip.AddrFromSlice(n.IP); ok {
++				out = append(out, ip.Unmap())
++			}
++		}
++	}
++	return out
++}
++
++// source returns the tunnel's address to dial ip from: one of the same
++// family, a Tailscale address if there is one, and never a link-local one.
++func (t tunnelIface) source(ip netip.Addr) (src netip.Addr, ok bool) {
++	for _, a := range t.addrs {
++		if a.Is4() != ip.Is4() || !a.IsGlobalUnicast() {
++			continue
++		}
++		if tsaddr.IsTailscaleIP(a) {
++			return a, true
++		}
++		if !ok {
++			src, ok = a, true
++		}
++	}
++	return src, ok
++}
++
++// dialRouted is dialOneUser for an address that the network map leads into
++// the tunnel.
++func (d *Dialer) dialRouted(ctx context.Context, network string, ipp netip.AddrPort) (net.Conn, error) {
++	g, ip := d.ExitGuard, ipp.Addr().Unmap()
++	plain := func() (net.Conn, error) { return d.dialOneUserDirect(ctx, network, ipp) }
++	if g.AllowsDial(ctx, ip) {
++		return plain()
++	}
++	return d.dialForTunnel(ctx, network, ipp, plain, func() (net.Conn, error) {
++		var into, known bool
++		if routes := d.routes.Load(); routes != nil {
++			into, known = routes.Lookup(ip)
++		}
++		switch {
++		case into:
++			return d.dialTunnel(ctx, network, ipp)
++		case known:
++			// A local network that the router was told to leave alone. The
++			// routes are not asked again: they may have changed.
++			c, err := d.SystemDial(ctx, network, ipp.String())
++			if err != nil || g.refusalWithAllow(ip, isWithoutAllow(ctx)) != nil {
++				// Virtual machines' networks are open without "allow LAN
++				// access" too, so nothing would ever end this one.
++				return c, err
++			}
++			return g.trackCtx(ctx, c, ip)
++		}
++		// The system has not been given the map's route yet, or not any
++		// more. A direct connection is right only for an allowed local
++		// network, and only if no device or subnet router has the address.
++		if in, mapKnown := g.whose(ip); in || !mapKnown || tsaddr.IsTailscaleIP(ip) {
++			return nil, fmt.Errorf("%w: the system was not given a route to %v yet", ErrTunnelOnly, ip)
++		}
++		if err := g.checkDirectCtx(ctx, ip); err != nil {
++			return nil, err
++		}
++		c, err := d.SystemDial(ctx, network, ipp.String())
++		if err != nil {
++			return nil, err
++		}
++		return g.trackCtx(ctx, c, ip)
++	})
++}
++
++// dialPeer is the last step of dialPeerAPI. A peer is always in the tunnel,
++// whatever the routes say.
++func (d *Dialer) dialPeer(ctx context.Context, network, addr string, ipp netip.AddrPort) (net.Conn, error) {
++	plain := func() (net.Conn, error) {
++		return d.getPeerDialer().DialContext(ctx, network, addr)
++	}
++	if !d.tunnelOnly() {
++		return plain()
++	}
++	return d.dialForTunnel(ctx, network, ipp, plain, func() (net.Conn, error) {
++		return d.dialTunnel(ctx, network, ipp)
++	})
++}
++
++// dialForTunnel dials something that is meant for the tunnel: with enforced
++// while an exit node is selected, otherwise with plain, as upstream does.
++// This computer itself is not in the tunnel.
++func (d *Dialer) dialForTunnel(ctx context.Context, network string, ipp netip.AddrPort, plain, enforced func() (net.Conn, error)) (net.Conn, error) {
++	g, ip := d.ExitGuard, ipp.Addr().Unmap()
++	if ip.IsLoopback() || ip.IsUnspecified() {
++		return plain()
++	}
++	var own []netip.Addr
++	var err error
++	sys := d.tunnelSystem()
++	if sys != nil {
++		own, err = sys.own()
++	}
++	isOwn := slices.Contains(own, ip.WithZone(""))
++	if !g.Enforcing() {
++		c, err := plain()
++		if err != nil || isOwn {
++			return c, err
++		}
++		return g.trackUnbound(c, ip)
++	}
++	if sys == nil {
++		return nil, fmt.Errorf("%w: not supported on this system", ErrTunnelOnly)
++	}
++	if err != nil {
++		return nil, fmt.Errorf("%w: this computer's addresses cannot be read: %w", ErrTunnelOnly, err)
++	}
++	if isOwn {
++		// From the address to itself. If it is taken away before the socket
++		// is bound, there is no connection, and not one to somebody else.
++		nd := *d.getPeerDialer()
++		nd.LocalAddr = localAddr(network, ip)
++		return nd.DialContext(ctx, network, netip.AddrPortFrom(ip, ipp.Port()).String())
++	}
++	return enforced()
++}
++
++func localAddr(network string, ip netip.Addr) net.Addr {
++	if strings.HasPrefix(network, "udp") {
++		return net.UDPAddrFromAddrPort(netip.AddrPortFrom(ip, 0))
++	}
++	return net.TCPAddrFromAddrPort(netip.AddrPortFrom(ip, 0))
++}
++
++// dialTunnel dials ipp with a socket of the tunnel, or not at all.
++func (d *Dialer) dialTunnel(ctx context.Context, network string, ipp netip.AddrPort) (net.Conn, error) {
++	// Without this, an IPv4 address inside an IPv6 one could get the option
++	// of the wrong family.
++	ip := ipp.Addr().Unmap()
++	nd, err := d.tunnelDialer(network, ip)
++	if err != nil {
++		return nil, err
++	}
++	return nd.DialContext(ctx, network, netip.AddrPortFrom(ip, ipp.Port()).String())
++}
++
++// tunnelDialer returns the dialer for one connection to ip.
++func (d *Dialer) tunnelDialer(network string, ip netip.Addr) (*net.Dialer, error) {
++	sys := d.tunnelSystem()
++	if sys == nil {
++		return nil, fmt.Errorf("%w: not supported on this system", ErrTunnelOnly)
++	}
++	name := d.TUNName()
++	t, err := sys.tunnel(name)
++	if err == nil && (t.index <= 0 || len(t.addrs) == 0) {
++		err = errors.New("it has no number or no address")
++	}
++	if err != nil {
++		err = fmt.Errorf("%w, and its interface %q cannot be used: %w", ErrTunnelOnly, name, err)
++	}
++	if f := d.ExitGuard.OnTunnel; f != nil {
++		f(err)
++	}
++	if err != nil {
++		return nil, err
++	}
++	src, ok := t.source(ip)
++	if !ok {
++		return nil, fmt.Errorf("%w, and it has no address to reach %v from", ErrTunnelOnly, ip)
++	}
++	nd := *d.getPeerDialer()
++	nd.ControlContext = nil // it would replace Control
++	nd.LocalAddr = localAddr(network, src)
++	// Control runs after the socket is made and before it is bound to src.
++	nd.Control = func(_, _ string, c syscall.RawConn) error {
++		if err := sys.bind(c, ip.Is6(), t.index); err != nil {
++			return fmt.Errorf("%w, and the socket cannot be bound to its interface %q: %w", ErrTunnelOnly, name, err)
++		}
++		// The number may have passed to another interface in between.
++		now, err := sys.tunnel(name)
++		if err != nil || now.index != t.index || !slices.Contains(now.addrs, src) {
++			return fmt.Errorf("%w, and its interface %q has just changed (%v)", ErrTunnelOnly, name, err)
++		}
++		return nil
++	}
++	return &nd, nil
++}
++
++// trackUnbound is trackCtx for a connection that is meant for the tunnel and
++// was opened without dialTunnel, while no exit node was selected. Once one
++// is, it must not go on.
++func (g *ExitGuard) trackUnbound(c net.Conn, ip netip.Addr) (net.Conn, error) {
++	dc := &directConn{Conn: c, g: g, ip: ip, unbound: true}
++	g.mu.Lock()
++	if g.direct == nil {
++		g.direct = make(map[*directConn]struct{})
++	}
++	g.direct[dc] = struct{}{}
++	g.mu.Unlock()
++	// As in trackCtx: SetPrefs changes the state before it looks at the
++	// connections, so one of the two sees the other.
++	if g.Enforcing() {
++		g.mu.Lock()
++		delete(g.direct, dc)
++		g.mu.Unlock()
++		dc.abort()
++		return nil, fmt.Errorf("%w: an exit node was selected while it was opened", ErrTunnelOnly)
++	}
++	if pc, ok := c.(net.PacketConn); ok {
++		return directPacketConn{dc, pc}, nil
++	}
++	return dc, nil
++}
++
++// refused reports whether dc may no longer go on.
++func (dc *directConn) refused() bool {
++	if dc.unbound {
++		return dc.g.Enforcing()
++	}
++	return dc.g.refusalWithAllow(dc.ip, dc.withoutAllow) != nil
++}
+--- /dev/null
++++ b/net/tsdial/tunnel_only_darwin.go
+@@ -0,0 +1,58 @@
++//go:build darwin && !ios && !ts_macext
++
++package tsdial
++
++import (
++	"fmt"
++	"net"
++	"net/netip"
++	"syscall"
++
++	"golang.org/x/sys/unix"
++)
++
++func init() { defaultTunnelSystem = darwinTunnel{} }
++
++// darwinTunnel is the tailscaled that opens its own utun, not the official
++// apps' extensions: upstream binds those itself.
++type darwinTunnel struct{}
++
++func (darwinTunnel) own() ([]netip.Addr, error) { return ownAddresses() }
++
++func (darwinTunnel) tunnel(name string) (t tunnelIface, err error) {
++	iface, err := net.InterfaceByName(name)
++	if err != nil {
++		return t, err
++	}
++	if iface.Flags&net.FlagUp == 0 {
++		return t, fmt.Errorf("%s is down", name)
++	}
++	addrs, err := iface.Addrs()
++	if err != nil {
++		return t, err
++	}
++	return tunnelIface{index: iface.Index, addrs: ipsOf(addrs)}, nil
++}
++
++// bind sets IP_BOUND_IF or IPV6_BOUND_IF and reads it back. What the kernel
++// does without a route on that interface, or after the interface is gone, is
++// not documented (NOT CONFIRMED). That is why pf looks at the source address.
++func (darwinTunnel) bind(c syscall.RawConn, v6 bool, index int) error {
++	level, opt := unix.IPPROTO_IP, unix.IP_BOUND_IF
++	if v6 {
++		level, opt = unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF
++	}
++	var got int
++	var err error
++	if cerr := c.Control(func(fd uintptr) {
++		if err = unix.SetsockoptInt(int(fd), level, opt, index); err == nil {
++			got, err = unix.GetsockoptInt(int(fd), level, opt)
++		}
++	}); cerr != nil {
++		return cerr
++	}
++	if err == nil && got != index {
++		err = fmt.Errorf("the socket is bound to interface %d instead of %d", got, index)
++	}
++	return err
++}
+--- /dev/null
++++ b/net/tsdial/tunnel_only_real_test.go
+@@ -0,0 +1,132 @@
++//go:build windows || (darwin && !ios && !ts_macext)
++
++package tsdial
++
++import (
++	"context"
++	"net"
++	"net/netip"
++	"os"
++	"runtime"
++	"strings"
++	"syscall"
++	"testing"
++	"time"
++)
++
++// TestTunnelBindRealSocket only uses loopback: the system takes both options,
++// each with the number in its own byte order.
++func TestTunnelBindRealSocket(t *testing.T) {
++	ifaces, err := net.Interfaces()
++	if err != nil {
++		t.Fatal(err)
++	}
++	var index int
++	for _, i := range ifaces {
++		if i.Flags&net.FlagLoopback != 0 {
++			index = i.Index
++		}
++	}
++	if index == 0 {
++		t.Fatal("no loopback interface")
++	}
++	for _, tt := range []struct {
++		network, addr string
++		v6            bool
++	}{{"udp4", "127.0.0.1:0", false}, {"udp6", "[::1]:0", true}} {
++		bind := func(index int) error {
++			lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
++				return defaultTunnelSystem.bind(c, tt.v6, index)
++			}}
++			c, err := lc.ListenPacket(t.Context(), tt.network, tt.addr)
++			if err == nil {
++				c.Close()
++			}
++			return err
++		}
++		if err := bind(index); err != nil {
++			t.Errorf("%s: %v", tt.network, err)
++		}
++		// No system documents an error here, so it is only logged.
++		t.Logf("%s with a number that no interface has: %v", tt.network, bind(1<<20+7))
++	}
++}
++
++// vmTunnel takes an ordinary interface of the test VM for the tunnel. Its
++// sockets are bound for real.
++type vmTunnel struct {
++	tunnelSystem
++	name string
++}
++
++func (v vmTunnel) tunnel(string) (t tunnelIface, err error) {
++	i, err := net.InterfaceByName(v.name)
++	if err != nil {
++		return t, err
++	}
++	addrs, err := i.Addrs()
++	return tunnelIface{i.Index, ipsOf(addrs)}, err
++}
++
++// TestVMTunnelSockets runs only in a disposable VM with its marker file. It
++// changes nothing. docs/TUN-TESTS.md of the desktop app says how to set it up:
++//
++//	TAILSOCKS_VM_PEER   IP:PORT of a TCP listener and a UDP echo outside the
++//	                    VM, reached directly and not through the interface below
++//	TAILSOCKS_VM_TUNNEL an interface with an address and without that route
++func TestVMTunnelSockets(t *testing.T) {
++	peer, name := os.Getenv("TAILSOCKS_VM_PEER"), os.Getenv("TAILSOCKS_VM_TUNNEL")
++	if peer == "" || name == "" {
++		t.Skip("NOT CHECKED: only in a disposable VM, see docs/TUN-TESTS.md")
++	}
++	marker := "/etc/tailsocks-disposable-vm"
++	if runtime.GOOS == "windows" {
++		marker = `C:\ProgramData\TailSocksS2\disposable-vm.txt`
++	}
++	if b, err := os.ReadFile(marker); err != nil || strings.TrimSpace(string(b)) != "tailsocks-s2-disposable-vm" {
++		t.Fatalf("this is not the disposable VM: %s", marker)
++	}
++	if _, err := os.Lstat("/var/tmp/tailsocks-s3"); err == nil {
++		t.Fatal("this VM is logged in to a real tailnet: use a new one")
++	}
++	d := &Dialer{ExitGuard: &ExitGuard{TunnelOnly: true}, tunnelSys: vmTunnel{defaultTunnelSystem, name}}
++	ipp := netip.MustParseAddrPort(peer)
++	// reaches needs an answer, so a lost packet is no success. The peer's
++	// capture must also be empty: an answer to another address is lost too.
++	reaches := func(network string, dial func(context.Context, string) (net.Conn, error)) error {
++		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
++		defer cancel()
++		c, err := dial(ctx, network)
++		if err != nil || network == "tcp" {
++			if c != nil {
++				c.Close()
++			}
++			return err
++		}
++		defer c.Close()
++		c.SetDeadline(time.Now().Add(4 * time.Second))
++		if _, err := c.Write([]byte("tailsocks")); err != nil {
++			return err
++		}
++		_, err = c.Read(make([]byte, 16))
++		return err
++	}
++	plain := func(ctx context.Context, network string) (net.Conn, error) {
++		return new(net.Dialer).DialContext(ctx, network, peer)
++	}
++	for _, network := range []string{"tcp", "udp"} {
++		if err := reaches(network, plain); err != nil {
++			t.Fatalf("CONTROL, %s without binding does not reach the peer: %v", network, err)
++		}
++		err := reaches(network, func(ctx context.Context, network string) (net.Conn, error) {
++			return d.dialTunnel(ctx, network, ipp)
++		})
++		if err == nil {
++			t.Errorf("%s: a socket of the tunnel reached the peer without it", network)
++		}
++		t.Logf("%s in the tunnel: %v", network, err)
++		if err := reaches(network, plain); err != nil {
++			t.Fatalf("CONTROL afterwards, %s: %v", network, err)
++		}
++	}
++}
+--- /dev/null
++++ b/net/tsdial/tunnel_only_test.go
+@@ -0,0 +1,296 @@
++package tsdial
++
++import (
++	"context"
++	"errors"
++	"net"
++	"net/netip"
++	"strings"
++	"syscall"
++	"testing"
++)
++
++var errTunnelTest = errors.New("stopped before it connects")
++
++// fakeTunnel is a tunnelSystem. Nothing in these tests connects: every socket
++// is stopped by its Control function.
++type fakeTunnel struct {
++	iface    tunnelIface
++	err      error
++	ownAddrs []netip.Addr
++	ownErr   error
++	bindErr  error
++	binds    []string       // "v4 to 7"
++	changeTo *tunnelIface   // what the interface is after bind
++	did      func(s string) // or nil
++}
++
++func (f *fakeTunnel) tunnel(string) (tunnelIface, error) { return f.iface, f.err }
++func (f *fakeTunnel) own() ([]netip.Addr, error)         { return f.ownAddrs, f.ownErr }
++func (f *fakeTunnel) bind(_ syscall.RawConn, v6 bool, index int) error {
++	family := "v4"
++	if v6 {
++		family = "v6"
++	}
++	if index != f.iface.index {
++		family = "WRONG NUMBER " + family
++	}
++	f.binds = append(f.binds, family)
++	if f.did != nil {
++		f.did("tunnel " + family)
++	}
++	if f.changeTo != nil {
++		f.iface = *f.changeTo
++	}
++	return f.bindErr
++}
++
++func ips(list ...string) (out []netip.Addr) {
++	for _, s := range list {
++		out = append(out, netip.MustParseAddr(s))
++	}
++	return out
++}
++
++func prefixes(list ...string) (out []netip.Prefix) {
++	for _, s := range list {
++		out = append(out, netip.MustParsePrefix(s))
++	}
++	return out
++}
++
++func newTunnelDialer(g *ExitGuard, f *fakeTunnel, did func(string)) *Dialer {
++	f.did, f.bindErr = did, errTunnelTest
++	d := &Dialer{ExitGuard: g, tunnelSys: f, tunName: "utun842"}
++	d.peerDialerOnce.Do(func() {
++		d.peerDialer = &net.Dialer{Control: func(string, string, syscall.RawConn) error {
++			did("plain")
++			return errTunnelTest
++		}}
++	})
++	return d
++}
++
++func TestTunnelOnly(t *testing.T) {
++	all := []string{"0.0.0.0/0", "::/0", "100.64.0.0/10", "fd7a:115c:a1e0::/48"}
++	home := []string{"192.168.7.0/24"}
++	both := []string{"100.64.0.5", "fd7a:115c:a1e0::5"}
++	for _, tt := range []struct {
++		name          string
++		off           bool // TunnelOnly is not set
++		netstack      bool // userspace networking
++		noExitNode    bool
++		allowLAN      bool
++		routes, local []string // nil is a router that was never configured
++		tailnet       bool     // the address is a device's or behind a subnet router
++		own           []string
++		ifaceErr      error
++		addrs         []string // the tunnel's
++		peerAPI       bool
++		network       string // default tcp
++		dial          string
++		want          string // what was done, or "refused"
++	}{
++		{name: "the internet", routes: all, addrs: both, dial: "192.0.2.1:443", want: "tunnel v4"},
++		{name: "the internet over IPv6", routes: all, addrs: both, dial: "[2001:db8::1]:443", want: "tunnel v6"},
++		{name: "IPv4 inside IPv6", routes: all, addrs: both, dial: "[::ffff:192.0.2.1]:443", want: "tunnel v4"},
++		{name: "DNS over UDP", routes: all, addrs: both, network: "udp4", dial: "192.0.2.1:53", want: "tunnel v4"},
++		{name: "MagicDNS", routes: all, addrs: both, network: "udp4", dial: "100.100.100.100:53", want: "tunnel v4"},
++		{name: "a device", routes: all, addrs: both, tailnet: true, dial: "100.64.0.9:80", want: "tunnel v4"},
++		{name: "the LAN without LAN access", routes: all, addrs: both, dial: "192.168.7.1:443", want: "tunnel v4"},
++		{name: "the peerAPI", routes: all, addrs: both, peerAPI: true, dial: "100.64.0.9:80", want: "tunnel v4"},
++		{name: "the peerAPI without any route", addrs: both, peerAPI: true, dial: "[fd7a:115c:a1e0::9]:80", want: "tunnel v6"},
++
++		// No way out when something is missing.
++		{name: "no interface", routes: all, ifaceErr: errors.New("gone"), dial: "192.0.2.1:443", want: "refused"},
++		{name: "no address", routes: all, dial: "192.0.2.1:443", want: "refused"},
++		{name: "an IPv4-only tunnel", routes: all, addrs: both[:1], dial: "[2001:db8::1]:443", want: "refused"},
++		{name: "an IPv6-only tunnel", routes: all, addrs: both[1:], dial: "192.0.2.1:443", want: "refused"},
++		{name: "only a link-local address", routes: all, addrs: []string{"fe80::1"}, dial: "[2001:db8::1]:443", want: "refused"},
++		{name: "the peerAPI without an interface", routes: all, ifaceErr: errors.New("gone"), peerAPI: true, dial: "100.64.0.9:80", want: "refused"},
++		{name: "the system has no routes yet", addrs: both, dial: "192.0.2.1:443", want: "refused"},
++		{name: "not this route yet", routes: all[2:], addrs: both, dial: "192.0.2.1:443", want: "refused"},
++		{name: "not this device's route yet", routes: all[3:], addrs: both, tailnet: true, dial: "100.64.0.9:80", want: "refused"},
++		{name: "a subnet that looks like the LAN, without its route", routes: all[2:], addrs: both, allowLAN: true, tailnet: true, dial: "192.168.9.1:80", want: "refused"},
++
++		// CONTROL: what is not in the tunnel works as before.
++		{name: "loopback", routes: all, addrs: both, ifaceErr: errors.New("gone"), dial: "127.0.0.1:80", want: "plain"},
++		{name: "IPv6 loopback", routes: all, addrs: both, ifaceErr: errors.New("gone"), dial: "[::1]:80", want: "plain"},
++		{name: "this node", routes: all, addrs: both, own: both, dial: "100.64.0.5:80", want: "plain"},
++		{name: "this node's peerAPI", routes: all, addrs: both, own: both, peerAPI: true, dial: "100.64.0.5:80", want: "plain"},
++		{name: "this computer's LAN address", routes: all, addrs: both, own: []string{"192.168.7.2"}, dial: "192.168.7.2:80", want: "plain"},
++		{name: "the allowed LAN", allowLAN: true, routes: all, local: home, addrs: both, dial: "192.168.7.1:443", want: "system"},
++		{name: "a network of virtual machines", routes: all, local: home, addrs: both, dial: "192.168.7.1:443", want: "system"},
++		{name: "the allowed LAN before the routes", allowLAN: true, routes: all[2:], addrs: both, dial: "192.168.7.1:443", want: "system"},
++
++		// CONTROL: the leak without this file, and where it does not apply.
++		{name: "off", off: true, routes: all, addrs: both, dial: "192.0.2.1:443", want: "plain"},
++		{name: "off, the route is not there yet", off: true, routes: all[2:], addrs: both, dial: "192.0.2.1:443", want: "system"},
++		{name: "off, the peerAPI", off: true, routes: all, addrs: both, peerAPI: true, dial: "100.64.0.9:80", want: "plain"},
++		{name: "no exit node", noExitNode: true, routes: all[2:], ifaceErr: errors.New("gone"), dial: "100.64.0.9:80", want: "plain"},
++		{name: "no exit node, the peerAPI", noExitNode: true, routes: all[2:], ifaceErr: errors.New("gone"), peerAPI: true, dial: "100.64.0.9:80", want: "plain"},
++		{name: "userspace networking", netstack: true, addrs: both, dial: "192.0.2.1:443", want: "netstack"},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			var done []string
++			did := func(s string) { done = append(done, s) }
++			g := &ExitGuard{TunnelOnly: !tt.off}
++			g.SetPrefs(!tt.noExitNode, tt.allowLAN)
++			g.SetRoutes(func(netip.Addr) bool { return true }, func() bool { return true })
++			g.SetTailnet(func(netip.Addr) (bool, bool) { return tt.tailnet, true })
++			f := &fakeTunnel{iface: tunnelIface{7, ips(tt.addrs...)}, err: tt.ifaceErr, ownAddrs: ips(tt.own...)}
++			d := newTunnelDialer(g, f, did)
++			d.SetSystemDialerForTest(func(context.Context, string, string) (net.Conn, error) {
++				did("system")
++				return nil, errTunnelTest
++			})
++			if tt.netstack {
++				d.UseNetstackForIP = func(netip.Addr) bool { return true }
++				netstack := func(context.Context, netip.AddrPort) (net.Conn, error) {
++					did("netstack")
++					return nil, errTunnelTest
++				}
++				d.NetstackDialTCP, d.NetstackDialUDP = netstack, netstack
++			}
++			d.SetRoutes(prefixes(tt.routes...), prefixes(tt.local...))
++
++			var c net.Conn
++			var err error
++			network := tt.network
++			if network == "" {
++				network = "tcp"
++			}
++			if tt.peerAPI {
++				c, err = d.dialPeerAPI(t.Context(), network, tt.dial)
++			} else {
++				c, err = d.dialOneUser(t.Context(), network, netip.MustParseAddrPort(tt.dial))
++			}
++			if c != nil || err == nil {
++				t.Fatalf("connection %v, error %v; want only the error", c, err)
++			}
++			got := strings.Join(done, ", ")
++			if tt.want == "refused" {
++				if got != "" || !errors.Is(err, ErrTunnelOnly) && !errors.Is(err, ErrExitGuard) {
++					t.Errorf("did %q, error %v; want nothing done and a refusal", got, err)
++				}
++				return
++			}
++			if got != tt.want || !errors.Is(err, errTunnelTest) {
++				t.Errorf("did %q, error %v; want %q", got, err, tt.want)
++			}
++		})
++	}
++}
++
++// What the block recognizes the socket by, and the number's last check.
++func TestTunnelDialer(t *testing.T) {
++	iface := tunnelIface{7, ips("fe80::1", "10.1.1.1", "100.64.0.5", "fd7a:115c:a1e0::5")}
++	for _, tt := range []struct{ network, to, src string }{
++		{"tcp", "192.0.2.1", "100.64.0.5:0"},
++		{"tcp6", "2001:db8::1", "[fd7a:115c:a1e0::5]:0"},
++		{"udp4", "192.0.2.1", "100.64.0.5:0"},
++		{"udp6", "2001:db8::1", "[fd7a:115c:a1e0::5]:0"},
++	} {
++		f := &fakeTunnel{iface: iface}
++		d := &Dialer{ExitGuard: &ExitGuard{TunnelOnly: true}, tunnelSys: f}
++		nd, err := d.tunnelDialer(tt.network, netip.MustParseAddr(tt.to))
++		if err != nil {
++			t.Fatal(err)
++		}
++		if nd.LocalAddr == nil || nd.LocalAddr.String() != tt.src || nd.LocalAddr.Network() != tt.network[:3] {
++			t.Errorf("%s to %s: from %v, want %s", tt.network, tt.to, nd.LocalAddr, tt.src)
++		}
++		if d.getPeerDialer().LocalAddr != nil || d.getPeerDialer().Control != nil {
++			t.Fatal("the dialer that others use was changed")
++		}
++		if err := nd.Control("", "", nil); err != nil {
++			t.Errorf("CONTROL, nothing changed: %v", err)
++		}
++		for name, now := range map[string]tunnelIface{
++			"another number":               {8, iface.addrs},
++			"the address is not there":     {7, iface.addrs[:1]},
++			"another one with that number": {7, ips("192.168.1.5")},
++		} {
++			f.iface, f.changeTo = iface, &now
++			if err := nd.Control("", "", nil); !errors.Is(err, ErrTunnelOnly) {
++				t.Errorf("%s: error %v, want a refusal", name, err)
++			}
++		}
++		f.iface, f.changeTo, f.bindErr = iface, nil, errTunnelTest
++		if err := nd.Control("", "", nil); !errors.Is(err, errTunnelTest) || !errors.Is(err, ErrTunnelOnly) {
++			t.Errorf("the socket cannot be bound: error %v", err)
++		}
++	}
++	for _, sys := range []tunnelSystem{&fakeTunnel{err: errTunnelTest}, &fakeTunnel{iface: iface}} {
++		var told error
++		calls := 0
++		d := &Dialer{tunnelSys: sys, ExitGuard: &ExitGuard{TunnelOnly: true, OnTunnel: func(err error) { told = err; calls++ }}}
++		_, err := d.tunnelDialer("tcp", netip.MustParseAddr("192.0.2.1"))
++		if calls != 1 || (told == nil) != (err == nil) {
++			t.Errorf("error %v, told %v in %d calls", err, told, calls)
++		}
++	}
++}
++
++// This computer's addresses are not known: not a direct dial to one of them.
++func TestTunnelOnlyOwnUnknown(t *testing.T) {
++	var done []string
++	g := &ExitGuard{TunnelOnly: true}
++	g.SetPrefs(true, false)
++	g.SetRoutes(func(netip.Addr) bool { return true }, func() bool { return true })
++	d := newTunnelDialer(g, &fakeTunnel{ownErr: errTunnelTest}, func(s string) { done = append(done, s) })
++	d.SetRoutes(prefixes("0.0.0.0/0"), nil)
++	_, err := d.dialOneUser(t.Context(), "tcp", netip.MustParseAddrPort("192.0.2.1:443"))
++	if !errors.Is(err, ErrTunnelOnly) || !errors.Is(err, errTunnelTest) || len(done) > 0 {
++		t.Errorf("did %q, error %v", done, err)
++	}
++}
++
++// A connection into the tunnel from before an exit node was selected has no
++// binding, so it ends when one is. It is kept while none is.
++func TestTunnelOnlyEndsEarlierConnections(t *testing.T) {
++	g := &ExitGuard{TunnelOnly: true}
++	g.SetPrefs(false, false)
++	g.SetRoutes(func(netip.Addr) bool { return true }, func() bool { return true })
++	d := &Dialer{ExitGuard: g, tunnelSys: &fakeTunnel{ownAddrs: ips("100.64.0.5")}}
++	dial := func(to string, selected bool) (net.Conn, net.Conn, error) {
++		near, far := tcpPair(t)
++		c, err := d.dialForTunnel(t.Context(), "tcp", netip.MustParseAddrPort(to), func() (net.Conn, error) {
++			if selected {
++				g.SetPrefs(true, false) // while it is being opened
++			}
++			return near, nil
++		}, func() (net.Conn, error) {
++			return nil, errTunnelTest
++		})
++		return c, far, err
++	}
++	_, peer, err := dial("100.64.0.9:80", false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	_, own, err := dial("100.64.0.5:80", false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	g.SetPrefs(false, true)
++	if ended, _ := closed(peer); ended {
++		t.Error("CONTROL: closed though no exit node is selected")
++	}
++	g.SetPrefs(true, false)
++	if ended, _ := closed(peer); !ended {
++		t.Error("the connection goes on without a binding")
++	}
++	if ended, _ := closed(own); ended {
++		t.Error("a connection to this computer was closed")
++	}
++	if n := g.numTracked(); n != 0 {
++		t.Errorf("%d connections are still tracked", n)
++	}
++
++	g.SetPrefs(false, false)
++	c, far, err := dial("100.64.0.9:80", true)
++	if ended, _ := closed(far); c != nil || !errors.Is(err, ErrTunnelOnly) || !ended {
++		t.Errorf("selected while it was being opened: %v, %v, closed: %v", c, err, ended)
++	}
++}
+--- /dev/null
++++ b/net/tsdial/tunnel_only_windows.go
+@@ -0,0 +1,94 @@
++package tsdial
++
++import (
++	"errors"
++	"fmt"
++	"math/bits"
++	"net/netip"
++	"syscall"
++
++	"golang.org/x/sys/windows"
++	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
++	"tailscale.com/tsconst"
++)
++
++func init() { defaultTunnelSystem = windowsTunnel{} }
++
++type windowsTunnel struct{}
++
++func (windowsTunnel) own() ([]netip.Addr, error) { return ownAddresses() }
++
++// tunnel finds our adapter by its fixed GUID, as the TUN service does for its
++// filters. Its name could be changed or taken by another adapter.
++func (windowsTunnel) tunnel(string) (t tunnelIface, err error) {
++	guid, err := windows.GUIDFromString(tsconst.OwnWintunGUID)
++	if err != nil {
++		return t, err
++	}
++	luid, err := winipcfg.LUIDFromGUID(&guid)
++	if err != nil {
++		return t, err
++	}
++	iface, err := luid.Interface()
++	if err != nil {
++		return t, err
++	}
++	if iface.OperStatus != winipcfg.IfOperStatusUp {
++		return t, errors.New("the adapter is not up")
++	}
++	t.index = int(iface.InterfaceIndex)
++	rows, err := winipcfg.GetUnicastIPAddressTable(windows.AF_UNSPEC)
++	if err != nil {
++		return t, err
++	}
++	for i := range rows {
++		// An address that is still being checked cannot be bound.
++		if rows[i].InterfaceLUID == luid && rows[i].DadState == winipcfg.DadStatePreferred {
++			t.addrs = append(t.addrs, rows[i].Address.Addr().Unmap().WithZone(""))
++		}
++	}
++	checked := map[winipcfg.AddressFamily]bool{}
++	for _, a := range t.addrs {
++		family := winipcfg.AddressFamily(windows.AF_INET)
++		if a.Is6() {
++			family = windows.AF_INET6
++		}
++		if checked[family] {
++			continue
++		}
++		checked[family] = true
++		row, err := luid.IPInterface(family)
++		if err != nil {
++			return t, fmt.Errorf("its settings cannot be read: %w", err)
++		}
++		// With weak host sends, our source address could leave through any
++		// adapter. They are off by default, and tailscaled does not turn them on.
++		// If they are turned on after the connection is made, nothing notices.
++		if row.WeakHostSend {
++			return t, errors.New(`"weakhostsend" is enabled for the adapter, so Windows may send its traffic through another one; disable it with netsh`)
++		}
++	}
++	return t, nil
++}
++
++// unicastIF is IP_UNICAST_IF and IPV6_UNICAST_IF. Microsoft says that they
++// choose the interface for sending, not that they forbid the others (NOT
++// CONFIRMED). What keeps the socket in the tunnel is its source address:
++// with strong host sends Windows uses only that interface's routes.
++const unicastIF = 31
++
++func (windowsTunnel) bind(c syscall.RawConn, v6 bool, index int) error {
++	level, value := windows.IPPROTO_IPV6, index
++	if !v6 {
++		// Only IPv4 wants the number in network byte order. Windows on every
++		// processor that Go supports is little-endian.
++		level, value = windows.IPPROTO_IP, int(bits.ReverseBytes32(uint32(index)))
++	}
++	var err error
++	if cerr := c.Control(func(fd uintptr) {
++		err = windows.SetsockoptInt(windows.Handle(fd), level, unicastIF, value)
++	}); cerr != nil {
++		return cerr
++	}
++	return err
++}

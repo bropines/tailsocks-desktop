@@ -1,0 +1,22 @@
+# Messages start with "aweb-". They are about the pages of Tailscale's website.
+aweb-title = Tailscale の Web サイト
+aweb-intro = 一部の操作は Tailscale の Web サイトでのみ可能です。クリックすると、ブラウザーでページが開きます。
+aweb-account = 正しい tailnet かどうか、そちらで確認してください。ブラウザーには、このプロファイルではなく独自のログインがあります。
+aweb-billing = 請求とプラン
+aweb-billing-info = プラン、請求書、支払い情報。
+aweb-identity = ID プロバイダー
+aweb-identity-info = tailnet へのログイン方法（Google、Microsoft、GitHub、Okta など）。
+aweb-policy = Tailscale のポリシーエディター
+aweb-policy-info = ルール、グループ、タグ用の Tailscale 独自のエディターです。TailSocks は、そこで保存する内容を確認しません。ポリシーはここの「ポリシー」でも編集できます。
+aweb-lock = Tailnet Lock
+aweb-lock-info = Tailnet Lock では、新しいデバイスは信頼するデバイスによる署名が必要です。
+aweb-apps = アプリ連携
+aweb-apps-info = Slack や GitHub など、他のサービスとの連携。
+aweb-general = 全般設定
+aweb-general-info = tailnet の全般設定。
+aweb-dns = tailnet の名前
+aweb-dns-info = .ts.net で終わる名前は、Web サイトでのみ変更できます。
+aweb-owner = 所有権の移譲
+aweb-owner-info = オーナーのロールを他の人に付与できるのは、Web サイトのみです。
+aweb-update = Tailscale の Web サイトでアップデート
+aweb-update-info = API ではデバイスを更新できません。これはブラウザーでデバイスのページを開きます。リンクにはデバイスのアドレスが含まれます。「アップデートを開始」は、そのデバイスで自動アップデートがオンで、オンラインであり、Mac ではない場合にそこにあります。

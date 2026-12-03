@@ -1,0 +1,65 @@
+# Messages start with "updates-".
+updates-title = 新版本
+updates-on-launch = 啟動時檢查新版本
+updates-on-launch-not-here-short = 此 TailSocks 不會，只能用按鈕檢查
+updates-on-launch-not-here = 這個 TailSocks 在啟動時不會檢查：它有自己的資料夾、啟動時無法讀取設定，或已有另一個在執行。你隨時可以用按鈕檢查。
+updates-kill-switch-short = 因 kill switch 而只能用按鈕檢查
+updates-kill-switch = 當某個帳號開啟了 kill switch，TailSocks 在啟動時不會檢查，因為這個詢問會繞過出口節點。只有在你按下按鈕時才會這麼做。
+updates-betas = Beta 版本
+updates-betas-hint = Beta 是下一個版本在正式發布前推出的測試版本。其中可能有些功能無法運作。若要回復，請關閉此項，並在下一個穩定版推出後安裝它。
+updates-privacy = TailSocks 會詢問 GitHub (api.github.com)。GitHub 因此會看到這台電腦的 IP 位址，若有代理則是代理的位址。這個詢問不會經過帳號的出口節點，除非該代理就是帳號自己的代理。不會下載或安裝任何東西。
+updates-route = 連到 GitHub 的路徑
+updates-route-hint = 自動：先用 TailSocks 啟動時的代理變數，再用系統代理（macOS、Windows、GNOME，能讀取時）。不支援代理腳本（PAC）。無法使用的路徑絕不會改為直接詢問。
+updates-route-direct = 不使用代理
+updates-route-proxy = 透過代理 { $proxy }
+updates-route-bad = 連到 GitHub 的路徑無法使用，不會詢問任何內容：{ $reason }
+updates-route-used = 目前使用
+updates-route-proxy-env = 透過代理 { $proxy }（來自變數）
+updates-route-proxy-system = 透過代理 { $proxy }（來自系統）
+updates-route-proxy-account = 透過代理 { $proxy }（帳號的）
+updates-route-proxy-custom = 透過代理 { $proxy }（你的位址）
+updates-route-system-none = 系統沒有用於 GitHub 的代理：不使用代理
+updates-way-auto = 自動
+updates-way-system = 系統代理
+updates-way-account = 透過帳號
+updates-way-direct = 不使用代理
+updates-way-custom = 自訂位址
+updates-route-account = 帳號
+updates-route-account-hint = 使用該帳號的 HTTP 連接埠。帳號必須已開啟，其代理不能設有密碼。
+updates-route-no-accounts = 沒有帳號
+updates-route-address = 位址
+updates-route-address-hint = 帶主機與連接埠的 http://、https://、socks5:// 或 socks5h://，例如 socks5h://127.0.0.1:1080。
+updates-route-unknown = 不知道是否使用代理：{ $reason }
+updates-check = 立即檢查
+updates-checking = 正在詢問 GitHub…
+updates-new = 新版本：{ $version }
+updates-new-beta = 新的 Beta 版本：{ $version }
+updates-current = 沒有更新的正式版。
+updates-current-betas = 沒有更新的正式版或 Beta 版。
+# GitHub says the same if it does not show the repository at all.
+updates-none = GitHub 沒有顯示 TailSocks 的任何版本。
+updates-none-stable = GitHub 沒有顯示 TailSocks 的任何穩定版。
+updates-limited = GitHub 暫時不再回應來自這個位址的詢問。請稍後再試。
+updates-limited-until = { $minutes ->
+        [one] GitHub 暫時不再回應來自這個位址的詢問。請在 { $minutes } 分鐘後再試。
+       *[other] GitHub 暫時不再回應來自這個位址的詢問。請在 { $minutes } 分鐘後再試。
+    }
+updates-refused = GitHub 沒有回應這個詢問。其狀態為 { $status }。
+updates-broken = GitHub 的回應無法理解，因此不知道是否有新版本。
+updates-failed = 無法連到 GitHub，因此不知道是否有新版本。
+updates-unknown = 檢查失敗，因此不知道是否有新版本。
+updates-unknown-short = 不知道是否有
+updates-details = 新內容
+updates-release = 關於新版本
+updates-later = 稍後
+updates-no-notes = 這個版本沒有說明。
+updates-page-hint = 版本的頁面會在你的瀏覽器中開啟。請從那裡自行下載並安裝新版本。
+updates-page = 開啟頁面
+updates-skip = 略過這個版本
+updates-close = 關閉
+updates-skipped = 啟動時不會提供這個版本
+updates-unskip = 再次提供
+updates-stop-line = 在取代程式檔案之前請先執行
+updates-stop = 停止並結束
+updates-stop-hint = 單純結束會讓帳號和背景程式繼續執行，並繼續佔用舊檔案。這會停止所有東西。接著請取代檔案並啟動新版本：你自己沒有關閉的帳號會再次啟動。
+updates-stop-offline = 沒有與背景程式的連線，就無法停止任何東西，帳號可能仍在執行。請先修復連線。

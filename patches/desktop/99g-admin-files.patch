@@ -1,0 +1,207 @@
+--- a/cmd/tailscaled/syspolicy.go
++++ b/cmd/tailscaled/syspolicy.go
+@@ -8,8 +8,6 @@
+ import (
+ 	"flag"
+ 	"log"
+-	"os"
+-	"path/filepath"
+ 	"runtime"
+ 
+ 	"tailscale.com/tsconst"
+@@ -21,8 +19,8 @@
+ var syspolicyFile string
+ 
+ // defaultSyspolicyFile returns the platform-specific default path for the
+-// --syspolicy-file flag. On Windows it sits next to the rest of Tailscale's
+-// machine state under %ProgramData%\Tailscale. On every other platform
++// --syspolicy-file flag. On Windows it is in %ProgramFiles%\TailSocks, see
++// [tsconst.AdminFile]. On every other platform
+ // (Linux, the BSDs, illumos/Solaris, and tailscaled-without-the-GUI on
+ // macOS) it uses /etc/tailscale, which is where admin-provided
+ // configuration is conventionally placed.
+@@ -31,21 +29,18 @@
+ // HKLM registry-based platform store on a per-key basis (with the registry
+ // providing fallback values for keys the file does not set), because rsop
+ // merges later-registered same-scope sources over earlier ones.
+-func defaultSyspolicyFile() string {
+-	if runtime.GOOS == "windows" {
+-		if pd := os.Getenv("ProgramData"); pd != "" {
+-			return filepath.Join(pd, tsconst.OwnName, "syspolicy.json")
+-		}
+-		return ""
++func defaultSyspolicyFile(goos string) string {
++	if goos == "windows" {
++		return tsconst.AdminFile("syspolicy.json")
+ 	}
+-	if runtime.GOOS == "darwin" {
++	if goos == "darwin" {
+ 		return "/etc/tailsocks/syspolicy.json"
+ 	}
+ 	return "/etc/tailscale/syspolicy.json"
+ }
+ 
+ func init() {
+-	flag.StringVar(&syspolicyFile, "syspolicy-file", defaultSyspolicyFile(),
++	flag.StringVar(&syspolicyFile, "syspolicy-file", defaultSyspolicyFile(runtime.GOOS),
+ 		"path to a JSON syspolicy file applied as a device-scope policy source; empty disables")
+ 	loadSyspolicy.Set(func() {
+ 		if syspolicyFile == "" {
+--- /dev/null
++++ b/cmd/tailscaled/tailsocks_syspolicy_test.go
+@@ -0,0 +1,28 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_syspolicy
++
++package main
++
++import (
++	"path/filepath"
++	"testing"
++
++	"tailscale.com/tsconst"
++)
++
++// Another user can put files in ProgramData, and a policy can also set the
++// control server.
++func TestSyspolicyFileOnWindows(t *testing.T) {
++	programs := t.TempDir()
++	t.Setenv("ProgramData", t.TempDir())
++	for dir, want := range map[string]string{
++		programs: filepath.Join(programs, tsconst.OwnName, "syspolicy.json"), "": "", "programs": "",
++	} {
++		t.Setenv("ProgramFiles", dir)
++		if got := defaultSyspolicyFile("windows"); got != want {
++			t.Errorf("with ProgramFiles=%q it is %q, want %q", dir, got, want)
++		}
++	}
++}
+--- a/envknob/envknob.go
++++ b/envknob/envknob.go
+@@ -557,7 +557,8 @@
+ // environment variables to a running service in a way similar to modifying
+ // /etc/default/tailscaled on Linux.
+ //
+-// On Windows, you use %ProgramData%\Tailscale\tailscaled-env.txt instead.
++// On Windows, you use %ProgramFiles%\TailSocks\tailscaled-env.txt instead, see
++// [tsconst.AdminFile].
+ //
+ // On macOS, use one of:
+ //
+@@ -596,7 +597,7 @@
+ 		return applyKeyValueEnv(f)
+ 	}
+ 
+-	names := getPlatformEnvFiles()
++	names := getPlatformEnvFiles(runtime.GOOS)
+ 	if len(names) == 0 {
+ 		return nil
+ 	}
+@@ -625,11 +626,11 @@
+ // getPlatformEnvFiles returns a list of paths to the current platform's
+ // optional tailscaled-env.txt file. It returns an empty list if none is
+ // defined for the platform.
+-func getPlatformEnvFiles() []string {
+-	switch runtime.GOOS {
++func getPlatformEnvFiles(goos string) []string {
++	switch goos {
+ 	case "windows":
+-		return []string{
+-			filepath.Join(os.Getenv("ProgramData"), tsconst.OwnName, "tailscaled-env.txt"),
++		if f := tsconst.AdminFile("tailscaled-env.txt"); f != "" {
++			return []string{f}
+ 		}
+ 	case "linux":
+ 		if buildfeatures.HasSynology && distro.Get() == distro.Synology {
+--- /dev/null
++++ b/envknob/tailsocks_envfile_test.go
+@@ -0,0 +1,60 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package envknob
++
++import (
++	"os"
++	"path/filepath"
++	"runtime"
++	"slices"
++	"testing"
++
++	"tailscale.com/tsconst"
++)
++
++// Another user can put files in ProgramData, so none of them is read.
++func TestEnvFileOnWindows(t *testing.T) {
++	programs, data := t.TempDir(), t.TempDir()
++	t.Setenv("ProgramFiles", programs)
++	t.Setenv("ProgramData", data)
++	want := []string{filepath.Join(programs, tsconst.OwnName, "tailscaled-env.txt")}
++	if got := getPlatformEnvFiles("windows"); !slices.Equal(got, want) {
++		t.Errorf("the files are %q, want %q", got, want)
++	}
++	for _, dir := range []string{"", "programs"} {
++		t.Setenv("ProgramFiles", dir)
++		if got := getPlatformEnvFiles("windows"); len(got) != 0 {
++			t.Errorf("with ProgramFiles=%q the files are %q", dir, got)
++		}
++	}
++}
++
++// The same with files, only on Windows. The one of the administrator is the
++// control.
++func TestEnvFileIsRead(t *testing.T) {
++	if runtime.GOOS != "windows" {
++		t.Skip("NOT CHECKED: this is not Windows")
++	}
++	programs, data := t.TempDir(), t.TempDir()
++	t.Setenv("ProgramFiles", programs)
++	t.Setenv("ProgramData", data)
++	t.Setenv("TS_DEBUG_ENV_FILE", "")
++	const name = "TS_TEST_TAILSOCKS_ENV_FILE"
++	defer Setenv(name, "")
++	for _, f := range []struct{ dir, text, want string }{{data, "another user", ""}, {programs, "administrator", "administrator"}} {
++		dir := filepath.Join(f.dir, tsconst.OwnName)
++		if err := os.Mkdir(dir, 0o700); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.WriteFile(filepath.Join(dir, "tailscaled-env.txt"), []byte(name+"="+f.text), 0o600); err != nil {
++			t.Fatal(err)
++		}
++		if err := ApplyDiskConfig(); err != nil {
++			t.Error(err)
++		}
++		if got := os.Getenv(name); got != f.want {
++			t.Errorf("after the file in %s the value is %q, want %q", f.dir, got, f.want)
++		}
++	}
++}
+--- /dev/null
++++ b/tsconst/adminfile.go
+@@ -0,0 +1,24 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package tsconst
++
++import (
++	"os"
++	"path/filepath"
++)
++
++// AdminFile is where an administrator of a Windows computer puts a file that
++// tailscaled reads, or "" if that is not known. TailSocks Desktop: it is in
++// Program Files, where other users can change nothing. Every user may make
++// folders in ProgramData, and in proxy mode nothing makes or protects
++// TailSocks's own one there. So another user could put a file there that
++// changes the tailscaled of this one, such as its control server or the exit
++// node kill switch.
++func AdminFile(name string) string {
++	dir := os.Getenv("ProgramFiles")
++	if !filepath.IsAbs(dir) {
++		return "" // not something in the current folder
++	}
++	return filepath.Join(dir, OwnName, name)
++}

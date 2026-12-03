@@ -1,0 +1,4652 @@
+--- a/cmd/tailscaled/android_loopback.go
++++ b/cmd/tailscaled/android_loopback.go
+@@ -177,6 +177,9 @@
+ 	} else {
+ 		a = reachForMode(ns.ProcessLocalIPs, logf, os.Getenv("TS_TAILNET_REACH_FILE"), ownUDPRelays, ht)
+ 		ns.EndClosedFlows(logf, a.allow, a.closes)
++		if ns.ProcessLocalIPs {
++			guardHost(ns, a, ht) // see lan_host.go
++		}
+ 	}
+ 	ns.GuardLoopback(a.allow)
+ 	// The proxies ask the same policy about their own port: see proxy_reach.go.
+--- /dev/null
++++ b/cmd/tailscaled/lan_host.go
+@@ -0,0 +1,74 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_netstack
++
++package main
++
++// TailSocks Desktop: what the policy of desktop_reach.go says about the
++// proxies at addresses of the local network, see lan_proxy.go.
++
++import (
++	"errors"
++	"net/netip"
++	"slices"
++	"sync"
++
++	"tailscale.com/health"
++	"tailscale.com/net/lanaddr"
++	"tailscale.com/types/ipproto"
++	"tailscale.com/wgengine/netstack"
++)
++
++// guardHost closes the ports of all accounts' proxies, and their UDP ports,
++// also at the addresses of this computer itself. There the proxies refuse what
++// comes from this computer as well, but it should not even connect to them.
++// Every account's daemon does this, whether its own proxies are open or not.
++//
++// A daemon with a TUN does not have the policy, and the proxies' own check
++// must do there (lanaddr.CheckClient).
++func guardHost(ns *netstack.Impl, a *loopbackAllow, ht *health.Tracker) {
++	ns.GuardHost(func(proto ipproto.Proto, dst netip.AddrPort) bool {
++		return a.refusesHost(proto, dst, lanaddr.Read)
++	})
++	known := func() error {
++		if p := a.current(); p.failsafe != "" {
++			return errors.New(p.failsafe)
++		}
++		return nil
++	}
++	proxyPolicyKnown.Store(&known)
++	closed := a.closedOrUnknown
++	proxyClosed.Store(&closed)
++	route := ns.RouteTo
++	proxyRoute.Store(&route)
++	proxyHealth.Store(ht)
++}
++
++// closedOrUnknown returns which ports are closed by name, in either mode. As
++// long as that is not known, it is all of them. The folder of the UDP ports is
++// only read if it matters: this is asked for each flow to another network.
++func (a *loopbackAllow) closedOrUnknown() func(proto ipproto.Proto, port uint16) bool {
++	p := a.current()
++	relays := sync.OnceValues(a.relays.closedPorts)
++	return func(proto ipproto.Proto, port uint16) bool {
++		if p.failsafe != "" || slices.Contains(p.closed, reachPort{proto, port}) {
++			return true
++		}
++		if proto != ipproto.UDP {
++			return false
++		}
++		ports, err := relays()
++		return err != nil || ports[port]
++	}
++}
++
++// refusesHost reports whether a peer must not reach dst, which is not one of
++// the node's addresses. The addresses are only read for a closed port.
++func (a *loopbackAllow) refusesHost(proto ipproto.Proto, dst netip.AddrPort, read func() ([]lanaddr.Interface, error)) bool {
++	if !a.closedOrUnknown()(proto, dst.Port()) {
++		return false
++	}
++	ifaces, err := read()
++	return err != nil || lanaddr.Owns(ifaces, dst.Addr())
++}
+--- /dev/null
++++ b/cmd/tailscaled/lan_http.go
+@@ -0,0 +1,45 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_outboundproxy
++
++package main
++
++// TailSocks Desktop: how long clients of lan_proxy.go can keep a connection to
++// the HTTP proxy without the password. There is no limit on how often they
++// try it, and none on what clients with the password do.
++
++import (
++	"net/http"
++	"time"
++)
++
++// lanHeaderTimeout is handshakeTimeout of net/socks5 for the HTTP proxy: until
++// then a client needs no password. It is also how long a client without it has
++// to take the answer and to send the rest of its request.
++const lanHeaderTimeout = 10 * time.Second
++
++// newLANHTTP returns the server for clients of the local network. net/http
++// would answer "OPTIONS *" without the handler, and so without the password.
++func newLANHTTP(h http.Handler) *http.Server {
++	return &http.Server{
++		Handler:                      h,
++		ConnContext:                  httpConnContext,
++		ReadHeaderTimeout:            lanHeaderTimeout,
++		DisableGeneralOptionsHandler: true,
++	}
++}
++
++// lanRefused ends the connection of a client of the local network after the
++// answer that it needs the password. net/http would wait for its next request,
++// or for the rest of this one, for as long as the client likes.
++func lanRefused(w http.ResponseWriter, r *http.Request) {
++	if !proxyFromLAN(r.Context()) {
++		return
++	}
++	w.Header().Set("Connection", "close")
++	// They only fail if the connection has already ended.
++	c, end := http.NewResponseController(w), time.Now().Add(lanHeaderTimeout)
++	c.SetReadDeadline(end)
++	c.SetWriteDeadline(end)
++}
+--- /dev/null
++++ b/cmd/tailscaled/lan_http_test.go
+@@ -0,0 +1,420 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_outboundproxy && !ts_omit_netstack
++
++package main
++
++import (
++	"bufio"
++	"context"
++	"fmt"
++	"io"
++	"net"
++	"net/http"
++	"net/netip"
++	"strings"
++	"testing"
++	"testing/synctest"
++	"time"
++
++	"tailscale.com/net/netmon"
++	"tailscale.com/net/tsdial"
++)
++
++// lanPipe is one end of a net.Pipe with other addresses. These tests have a
++// fake clock and no sockets.
++type lanPipe struct {
++	net.Conn
++	local, remote string
++}
++
++func (c lanPipe) LocalAddr() net.Addr {
++	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(c.local))
++}
++
++func (c lanPipe) RemoteAddr() net.Addr {
++	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(c.remote))
++}
++
++type pipeListener chan net.Conn
++
++func (l pipeListener) Accept() (net.Conn, error) {
++	if c, ok := <-l; ok {
++		return c, nil
++	}
++	return nil, net.ErrClosed
++}
++func (l pipeListener) Close() error   { return nil }
++func (l pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
++
++// lanHTTPTest has the HTTP proxy as tailscaled sets it up, and a site.
++type lanHTTPTest struct {
++	t          *testing.T
++	local, lan pipeListener
++	clients    []net.Conn
++}
++
++const (
++	lanGood = "Proxy-Authorization: Basic c29tZW9uZTpzZWNyZXQ=\r\n" // someone:secret
++	lanBad  = "Proxy-Authorization: Basic c29tZW9uZTp3cm9uZw==\r\n"
++	lanLong = 10 * lanHeaderTimeout
++)
++
++// testLANHTTP runs f with a fake clock.
++func testLANHTTP(t *testing.T, name string, f func(h *lanHTTPTest)) {
++	t.Run(name, func(t *testing.T) {
++		t.Setenv("TS_SOCKS5_USER", "someone")
++		t.Setenv("TS_SOCKS5_PASS", "secret")
++		synctest.Test(t, func(t *testing.T) {
++			newLANTest(t, lanConfig{})
++			site := make(pipeListener)
++			d := tsdial.NewDialer(netmon.NewStatic())
++			d.UseNetstackForIP = func(netip.Addr) bool { return true }
++			d.NetstackDialTCP = func(context.Context, netip.AddrPort) (net.Conn, error) {
++				a, b := net.Pipe()
++				site <- b
++				return lanPipe{a, "10.0.0.1:1", "192.0.2.7:80"}, nil
++			}
++			d.NetstackDialUDP = d.NetstackDialTCP
++			h := &lanHTTPTest{t, make(pipeListener), make(pipeListener), nil}
++			local, lan := newHTTPProxy(t.Logf, fakeListener{addr: "127.0.0.1:41002"}, d)
++			web := &http.Server{Handler: http.HandlerFunc(lanSite)}
++			go web.Serve(site)
++			go local.Serve(h.local)
++			go lan.Serve(h.lan)
++			defer func() { // also after a Fatal
++				for _, c := range h.clients {
++					c.Close()
++				}
++				for _, ln := range []pipeListener{site, h.local, h.lan} {
++					close(ln)
++				}
++				for _, s := range []*http.Server{web, local, lan} {
++					s.Close()
++				}
++				time.Sleep(time.Hour) // until what waits for a timer has ended
++			}()
++			f(h)
++		})
++	})
++}
++
++// lanSite answers slowly, as the path says.
++func lanSite(w http.ResponseWriter, r *http.Request) {
++	switch {
++	case r.Header.Get("Upgrade") == "websocket":
++		c, buf, err := w.(http.Hijacker).Hijack()
++		if err != nil {
++			panic(err)
++		}
++		defer c.Close()
++		io.WriteString(c, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
++		io.Copy(c, buf)
++	case r.URL.Path == "/download":
++		for range 3 {
++			io.WriteString(w, "part ")
++			w.(http.Flusher).Flush()
++			time.Sleep(lanLong)
++		}
++	default:
++		b, err := io.ReadAll(r.Body)
++		fmt.Fprintf(w, "got %q, %v", b, err)
++	}
++}
++
++// pipe connects to ln, from the local network or from here.
++func (h *lanHTTPTest) pipe(lan bool) (net.Conn, *bufio.Reader) {
++	a, b := net.Pipe()
++	h.clients = append(h.clients, a)
++	if lan {
++		h.lan <- lanPipe{b, "192.168.1.5:41002", "192.168.1.9:50000"}
++	} else {
++		h.local <- lanPipe{b, "127.0.0.1:41002", "127.0.0.1:50000"}
++	}
++	return a, bufio.NewReader(a)
++}
++
++// answer reads one answer.
++func (h *lanHTTPTest) answer(br *bufio.Reader, method string) (status int, body string) {
++	h.t.Helper()
++	res, err := http.ReadResponse(br, &http.Request{Method: method})
++	if err != nil {
++		h.t.Fatal(err)
++	}
++	if method == "CONNECT" || res.StatusCode == http.StatusSwitchingProtocols {
++		return res.StatusCode, ""
++	}
++	b, err := io.ReadAll(res.Body)
++	if err != nil {
++		h.t.Fatal(err)
++	}
++	return res.StatusCode, string(b)
++}
++
++// Without the password, a client of the network cannot keep its connection,
++// whatever it sends or does not read. Every program here still can.
++func TestLANHTTPWithoutPassword(t *testing.T) {
++	const post = "POST http://192.0.2.7/ HTTP/1.1\r\nHost: x\r\n"
++	const get = "GET http://192.0.2.7/ HTTP/1.1\r\nHost: x\r\n"
++	for _, tt := range []struct {
++		name, send string
++		drip       bool // and then sends more, again and again
++		deaf       bool // it does not read
++	}{
++		{name: "nothing"},
++		{name: "half a header", send: "GET http://192.0.2.7/ HT"},
++		{name: "a slow header", send: "GET http://192.0.2.7/ HTTP/1.1\r\nX: ", drip: true},
++		{name: "idle after the answer", send: get + "\r\n"},
++		{name: "idle after a wrong password", send: get + lanBad + "\r\n"},
++		{name: "keep-alive", send: get + "Connection: keep-alive\r\nProxy-Connection: keep-alive\r\n\r\n"},
++		{name: "keep-alive with HTTP/1.0", send: "GET http://192.0.2.7/ HTTP/1.0\r\nConnection: keep-alive\r\n\r\n"},
++		{name: "it does not read the answer", send: get + "\r\n", deaf: true},
++		{name: "an unfinished body", send: post + "Content-Length: 100\r\n\r\nabc"},
++		{name: "a slow body", send: post + "Content-Length: 100000\r\n\r\nabc", drip: true},
++		{name: "a long body", send: post + "Content-Length: 10000000000\r\n\r\nabc", drip: true},
++		{name: "an unfinished chunk", send: post + "Transfer-Encoding: chunked\r\n\r\n10000\r\nabc", drip: true},
++		{name: "it waits for 100 Continue", send: post + "Expect: 100-continue\r\nContent-Length: 100\r\n\r\n"},
++		{name: "OPTIONS *", send: "OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n"},
++		{name: "OPTIONS * with a slow body", send: "OPTIONS * HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nabc", drip: true},
++		{name: "CONNECT", send: "CONNECT 192.0.2.7:443 HTTP/1.1\r\nHost: x\r\n\r\n", drip: true},
++	} {
++		testLANHTTP(t, tt.name, func(h *lanHTTPTest) {
++			c, br := h.pipe(true)
++			ended := make(chan struct{})
++			var got []byte
++			go func() {
++				defer close(ended)
++				if !tt.deaf {
++					got, _ = io.ReadAll(br)
++					return
++				}
++				time.Sleep(lanLong)
++				c.SetReadDeadline(time.Now().Add(time.Second))
++				_, err := c.Read(make([]byte, 1))
++				if ne, ok := err.(net.Error); err == nil || ok && ne.Timeout() {
++					h.t.Errorf("it is still there: %v", err)
++				}
++			}()
++			go func() {
++				_, err := io.WriteString(c, tt.send)
++				for tt.drip && err == nil {
++					time.Sleep(time.Second)
++					_, err = io.WriteString(c, "a")
++				}
++			}()
++			time.Sleep(3 * lanHeaderTimeout)
++			synctest.Wait()
++			select {
++			case <-ended:
++				if complete := strings.Contains(tt.send, "\r\n\r\n"); complete != strings.Contains(string(got), " 407 ") {
++					h.t.Errorf("it got %q", got)
++				}
++			default:
++				if !tt.deaf {
++					h.t.Errorf("the connection is still open")
++				}
++			}
++			if tt.deaf {
++				<-ended
++			}
++			c.Close()
++			<-ended
++		})
++	}
++
++	// The right password before does not change that, and trying has no limit.
++	testLANHTTP(t, "the password only at first", func(h *lanHTTPTest) {
++		c, br := h.pipe(true)
++		io.WriteString(c, get+lanGood+"\r\n")
++		if status, _ := h.answer(br, "GET"); status != 200 {
++			h.t.Errorf("with it: %d", status)
++		}
++		io.WriteString(c, get+"\r\n")
++		if status, _ := h.answer(br, "GET"); status != 407 {
++			h.t.Errorf("without it: %d", status)
++		}
++		c.SetReadDeadline(time.Now().Add(lanLong))
++		if b, err := io.ReadAll(br); len(b) > 0 || err != nil {
++			h.t.Errorf("and then: %q, %v", b, err)
++		}
++	})
++	testLANHTTP(t, "no limit on trying", func(h *lanHTTPTest) {
++		for n := range 101 {
++			c, br := h.pipe(true)
++			auth, want := lanBad, 407
++			if n == 100 {
++				auth, want = lanGood, 200
++			}
++			io.WriteString(c, get+auth+"\r\n")
++			if status, _ := h.answer(br, "GET"); status != want {
++				h.t.Fatalf("attempt %d: %d", n+1, status)
++			}
++			c.Close()
++		}
++	})
++
++	testLANHTTP(t, "from here", func(h *lanHTTPTest) {
++		c, br := h.pipe(false)
++		io.WriteString(c, "GET http://192.0.2.7/ HT")
++		time.Sleep(lanLong)
++		io.WriteString(c, "TP/1.1\r\nHost: x\r\n\r\n")
++		if status, _ := h.answer(br, "GET"); status != 407 {
++			h.t.Errorf("without the password: %d", status)
++		}
++		time.Sleep(lanLong)
++		go func() {
++			io.WriteString(c, post+"Content-Length: 4\r\n\r\nab")
++			time.Sleep(lanLong)
++			io.WriteString(c, "cd")
++		}()
++		if status, _ := h.answer(br, "POST"); status != 407 {
++			h.t.Errorf("with a slow body: %d", status)
++		}
++		io.WriteString(c, "OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")
++		if status, _ := h.answer(br, "OPTIONS"); status != 200 {
++			h.t.Errorf("OPTIONS *: %d", status)
++		}
++		time.Sleep(lanLong)
++		io.WriteString(c, get+lanGood+"\r\n")
++		if status, body := h.answer(br, "GET"); status != 200 || !strings.HasPrefix(body, "got ") {
++			h.t.Errorf("with the password, on the same connection: %d %q", status, body)
++		}
++	})
++}
++
++// With the password nothing is limited, for both kinds of clients.
++func TestLANHTTPWithPassword(t *testing.T) {
++	for _, lan := range []bool{true, false} {
++		run := func(name string, f func(h *lanHTTPTest, c net.Conn, br *bufio.Reader)) {
++			testLANHTTP(t, fmt.Sprintf("%s, lan %v", name, lan), func(h *lanHTTPTest) {
++				c, br := h.pipe(lan)
++				f(h, c, br)
++			})
++		}
++		// Each must come back after a long time.
++		echo := func(h *lanHTTPTest, c net.Conn, br *bufio.Reader) {
++			for _, text := range []string{"hello", "again"} {
++				time.Sleep(lanLong)
++				go io.WriteString(c, text)
++				b := make([]byte, len(text))
++				if _, err := io.ReadFull(br, b); err != nil || string(b) != text {
++					h.t.Errorf("after a long time: %q, %v", b, err)
++				}
++			}
++		}
++		for name, header := range map[string]string{
++			"Content-Length": "Content-Length: 4\r\n\r\n%s%s",
++			"chunked":        "Transfer-Encoding: chunked\r\n\r\n2\r\n%s\r\n2\r\n%s\r\n0\r\n\r\n",
++		} {
++			run("an upload, "+name, func(h *lanHTTPTest, c net.Conn, br *bufio.Reader) {
++				first, rest, _ := strings.Cut(fmt.Sprintf(header, "ab", "cd"), "ab")
++				go func() {
++					io.WriteString(c, "POST http://192.0.2.7/ HTTP/1.1\r\nHost: x\r\n"+lanGood+first+"a")
++					time.Sleep(lanLong)
++					io.WriteString(c, "b"+rest)
++				}()
++				if status, body := h.answer(br, "POST"); status != 200 || body != `got "abcd", <nil>` {
++					h.t.Errorf("%d %q", status, body)
++				}
++			})
++		}
++		run("a download", func(h *lanHTTPTest, c net.Conn, br *bufio.Reader) {
++			began := time.Now()
++			io.WriteString(c, "GET http://192.0.2.7/download HTTP/1.1\r\nHost: x\r\n"+lanGood+"\r\n")
++			if status, body := h.answer(br, "GET"); status != 200 || body != "part part part " {
++				h.t.Errorf("%d %q", status, body)
++			}
++			if took := time.Since(began); took < 3*lanLong {
++				h.t.Errorf("CONTROL: it took only %v", took)
++			}
++		})
++		run("CONNECT", func(h *lanHTTPTest, c net.Conn, br *bufio.Reader) {
++			io.WriteString(c, "CONNECT 192.0.2.7:80 HTTP/1.1\r\nHost: x\r\n"+lanGood+"\r\n")
++			if status, _ := h.answer(br, "CONNECT"); status != 200 {
++				h.t.Fatalf("CONNECT: %d", status)
++			}
++			time.Sleep(lanLong)
++			io.WriteString(c, "GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
++			if status, _ := h.answer(br, "GET"); status != 101 {
++				h.t.Fatalf("in the tunnel: %d", status)
++			}
++			echo(h, c, br)
++		})
++		run("a WebSocket", func(h *lanHTTPTest, c net.Conn, br *bufio.Reader) {
++			io.WriteString(c, "GET http://192.0.2.7/ HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"+lanGood+"\r\n")
++			if status, _ := h.answer(br, "GET"); status != 101 {
++				h.t.Fatalf("upgrade: %d", status)
++			}
++			echo(h, c, br)
++		})
++		run("a kept connection", func(h *lanHTTPTest, c net.Conn, br *bufio.Reader) {
++			for range 3 {
++				io.WriteString(c, "GET http://192.0.2.7/ HTTP/1.1\r\nHost: x\r\n"+lanGood+"\r\n")
++				if status, body := h.answer(br, "GET"); status != 200 || body != `got "", <nil>` {
++					h.t.Errorf("%d %q", status, body)
++				}
++				time.Sleep(lanLong)
++			}
++		})
++	}
++}
++
++// The SOCKS5 proxy, as tailscaled sets it up, asks lan_proxy.go for the UDP
++// port of a client of the network. The client's connection came to 127.0.0.1
++// here, where nothing is open to the network, so it gets none. Without
++// UDPListen it would get one, also only on 127.0.0.1.
++func TestLANSOCKSUsesUDPListen(t *testing.T) {
++	t.Setenv("TS_SOCKS5_USER", "someone")
++	t.Setenv("TS_SOCKS5_PASS", "secret")
++	l := newLANTest(t, lanConfig{})
++	l.p.look(true)
++	for remote, want := range map[string]byte{"192.168.1.9:50000": 1, "127.0.0.1:50000": 0} {
++		s := newSOCKSProxy(t.Logf, fakeListener{addr: "127.0.0.1:41001"}, tsdial.NewDialer(netmon.NewStatic()))
++		ln := make(pipeListener)
++		go s.Serve(ln)
++		c, b := net.Pipe()
++		ln <- lanPipe{b, "127.0.0.1:41001", remote}
++		c.SetDeadline(time.Now().Add(lanWait))
++		answer := func(send string, n int) []byte {
++			t.Helper()
++			go io.WriteString(c, send)
++			got := make([]byte, n)
++			if _, err := io.ReadFull(c, got); err != nil {
++				t.Fatal(err)
++			}
++			return got
++		}
++		answer("\x05\x01\x02", 2)
++		if got := answer("\x01\x07someone\x06secret", 2); got[1] != 0 {
++			t.Errorf("%s: the password is refused", remote)
++		}
++		if got := answer("\x05\x03\x00\x01\x00\x00\x00\x00\x00\x00", 2); got[1] != want {
++			t.Errorf("%s: UDP ASSOCIATE answered %d, not %d", remote, got[1], want)
++		}
++		c.Close()
++		close(ln)
++	}
++}
++
++// TS_HTTP_PROXY_AUTH=0 (Android's switch, shared patch 41) leaves the local
++// HTTP proxy without the password. The local network must still give it:
++// parseLANConfig opens it only with one.
++func TestLANHTTPKeepsPasswordWithoutLocalAuth(t *testing.T) {
++	t.Setenv("TS_HTTP_PROXY_AUTH", "0")
++	const get = "GET http://192.0.2.7/ HTTP/1.1\r\nHost: x\r\n\r\n"
++	testLANHTTP(t, "here, without a password", func(h *lanHTTPTest) {
++		c, br := h.pipe(false)
++		io.WriteString(c, get)
++		if status, _ := h.answer(br, "GET"); status != http.StatusOK {
++			h.t.Errorf("CONTROL: the local proxy answers %d without a password", status)
++		}
++	})
++	testLANHTTP(t, "from the network, without a password", func(h *lanHTTPTest) {
++		c, br := h.pipe(true)
++		io.WriteString(c, get)
++		if status, _ := h.answer(br, "GET"); status != http.StatusProxyAuthRequired {
++			h.t.Errorf("the local network gets %d without a password, want %d", status, http.StatusProxyAuthRequired)
++		}
++	})
++}
+--- /dev/null
++++ b/cmd/tailscaled/lan_proxy.go
+@@ -0,0 +1,716 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_outboundproxy
++
++package main
++
++// TailSocks Desktop: the proxies at addresses of the local network.
++//
++// The proxies always listen on 127.0.0.1. With TS_LAN_PROXY they also listen,
++// on the same ports, at the addresses that the user chose, and never at any
++// other one or at all of them. Without a password tailscaled does not start
++// with it. --socks5-server and --outbound-http-proxy-listen take only loopback
++// addresses, so there is no other way to open a proxy.
++//
++// An address is open only while all of this is certain:
++//
++//   - It is on the interface that the user chose, and that is an interface of
++//     a local network; see net/lanaddr. The socket is bound to the interface.
++//   - The policy that closes TailSocks's ports to the tailnets can be read
++//     (desktop_reach.go), and so can the list of this computer's nodes.
++//
++// This is looked at when the network changes, and for each connection. If
++// something of it is not so any more, the address is closed, its connections
++// end, and the reason is in the state (serveLANProxy) and in a health warning.
++// It never opens another address or port instead. After sleep, open addresses
++// stay open if the chosen interface, address, kind, policy, and other chosen
++// addresses on that interface are still the same; otherwise they close with
++// the reason (see lan_sleep.go). With "return", which the user chooses, closed
++// addresses also open again by themselves.
++//
++// Who may connect is up to lanaddr.CheckClient. It refuses every client with
++// an address of this computer. So nothing that any tailscaled here passes on
++// gets in, without having to know that daemon or its policy. The daemons of
++// the accounts refuse it as well, see guardHost.
++//
++// Where a client may connect to is up to checkTarget.
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"net"
++	"net/http"
++	"net/netip"
++	"os"
++	"slices"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"tailscale.com/health"
++	"tailscale.com/ipn/localapi"
++	"tailscale.com/net/lanaddr"
++	"tailscale.com/net/netmon"
++	"tailscale.com/net/proxymux"
++	"tailscale.com/net/tsdial"
++	"tailscale.com/types/ipproto"
++	"tailscale.com/types/key"
++	"tailscale.com/types/logger"
++	"tailscale.com/types/nettype"
++)
++
++// lanRetry is how often a closed address is looked at again with "return". A
++// port can also become free without a change of the network.
++const lanRetry = 30 * time.Second
++
++// lanConfig is TS_LAN_PROXY as JSON.
++type lanConfig struct {
++	Addresses []lanaddr.Address `json:"addresses"`
++	// Return opens an address again when it is back.
++	Return bool `json:"return,omitempty"`
++	// ThisComputer lets clients reach this computer's own programs, but never
++	// the ports of TailSocks.
++	ThisComputer bool `json:"this_computer,omitempty"`
++	// Nodes is a file with the node keys of all accounts here. Each line begins
++	// with one; what follows it is the layer's.
++	Nodes string `json:"nodes"`
++	// Clocks is what the layer has read when the user chose the addresses, or
++	// right before it asked what is open. An older layer sends none.
++	Clocks lanaddr.Clocks `json:"clocks,omitempty"`
++}
++
++// parseLANConfig returns nil if s is empty.
++func parseLANConfig(s, password string) (*lanConfig, error) {
++	if s == "" {
++		return nil, nil
++	}
++	if password == "" {
++		return nil, errors.New("the proxies are opened to the local network only with a password (TS_SOCKS5_PASS)")
++	}
++	dec := json.NewDecoder(strings.NewReader(s))
++	dec.DisallowUnknownFields() // it could be one that closes something
++	cfg := new(lanConfig)
++	if err := dec.Decode(cfg); err != nil {
++		return nil, fmt.Errorf("TS_LAN_PROXY: %w", err)
++	}
++	if len(cfg.Addresses) == 0 || cfg.Nodes == "" {
++		return nil, errors.New("TS_LAN_PROXY names no address or no nodes")
++	}
++	for i, a := range cfg.Addresses {
++		if err := lanaddr.CheckAddr(a.Addr); err != nil {
++			return nil, fmt.Errorf("TS_LAN_PROXY: %v: %w", a.Addr, err)
++		}
++		if a.Interface == "" || slices.ContainsFunc(cfg.Addresses[:i], func(b lanaddr.Address) bool { return a.Addr == b.Addr }) {
++			return nil, fmt.Errorf("TS_LAN_PROXY: %v has no interface or is there twice", a.Addr)
++		}
++	}
++	return cfg, nil
++}
++
++var errProxyNotLoopback = errors.New("it takes only a loopback address such as 127.0.0.1. " +
++	"Only TS_LAN_PROXY opens the proxies at addresses of the local network, and only with a password")
++
++// listenLoopback is net.Listen for TCP, but only on loopback.
++func listenLoopback(addr string) (net.Listener, error) {
++	host, _, err := net.SplitHostPort(addr)
++	if err != nil {
++		return nil, err
++	}
++	if host != "localhost" {
++		if ip, err := netip.ParseAddr(host); err != nil || !ip.Unmap().IsLoopback() {
++			return nil, fmt.Errorf("%q: %w", addr, errProxyNotLoopback)
++		}
++	}
++	ln, err := net.Listen("tcp", addr)
++	if err == nil && !listenerOnLoopback(ln.Addr()) { // what localhost means here
++		ln.Close()
++		return nil, fmt.Errorf("%q is %v: %w", addr, ln.Addr(), errProxyNotLoopback)
++	}
++	return ln, err
++}
++
++type proxyLANKey struct{} // of true, for a client that is not this computer
++
++func proxyFromLAN(ctx context.Context) bool {
++	lan, _ := ctx.Value(proxyLANKey{}).(bool)
++	return lan
++}
++
++// connFromLAN reports whether conn is of a client that is not this computer.
++// It is, unless both its addresses are certainly loopback ones.
++func connFromLAN(conn net.Conn) bool {
++	return !addrIsLoopback(conn.LocalAddr()) || !addrIsLoopback(conn.RemoteAddr())
++}
++
++// Why an address is closed. The layer knows these.
++const (
++	lanClosedStarting  = "starting"  // not looked at yet
++	lanClosedAddress   = "address"   // it is not there, or somewhere else
++	lanClosedInterface = "interface" // it is not certain that this is a local network
++	lanClosedNetwork   = "network"   // another address of the interface is gone
++	lanClosedSleep     = "sleep"
++	lanClosedPolicy    = "policy" // the policy cannot be read
++	lanClosedPort      = "port"   // the port cannot be opened there
++	lanClosedUnknown   = "unknown"
++)
++
++type lanProblem struct {
++	code string
++	err  error
++}
++
++// lanProxy is open in the daemon with TS_LAN_PROXY, and otherwise nil.
++var ownLANProxy atomic.Pointer[lanProxy]
++
++type lanProxy struct {
++	logf   logger.Logf
++	refuse logger.Logf // for what any device there can cause
++	cfg    *lanConfig
++
++	socks, http uint16                             // 0 is none
++	serve       func(socksLn, httpLn net.Listener) // either can be nil; must not wait
++
++	// These are replaced in tests.
++	read    func() ([]lanaddr.Interface, error)
++	kindOf  func(lanaddr.Interface) (lanaddr.Kind, error)
++	listen  func(ctx context.Context, i lanaddr.Interface, ip netip.Addr, port uint16) (net.Listener, error)
++	udp     func(ctx context.Context, i lanaddr.Interface, ip netip.Addr, kindOf func(lanaddr.Interface) (lanaddr.Kind, error)) (net.PacketConn, error)
++	sleep   *lanSleep
++	known   func() error // why the policy is not known, or nil
++	changed func()       // after each change of the state, without mu
++
++	mu    sync.Mutex
++	at    []*lanAt
++	retry *time.Timer
++}
++
++// lanAt is one of the addresses that the user chose.
++type lanAt struct {
++	lanaddr.Address
++	open *lanOpen // nil while it is closed, for the reason why
++	why  lanProblem
++}
++
++// lanOpen is an address while it is open.
++type lanOpen struct {
++	at    *lanAt
++	iface lanaddr.Interface
++	lns   []net.Listener
++	conns map[*lanConn]struct{}
++}
++
++func newLANProxy(logf logger.Logf, cfg *lanConfig, socks, http uint16, serve func(socksLn, httpLn net.Listener)) *lanProxy {
++	p := &lanProxy{
++		logf: logf, refuse: logger.RateLimitedFn(logf, time.Minute, 3, 20),
++		cfg: cfg, socks: socks, http: http, serve: serve,
++		read: lanaddr.Read, kindOf: lanaddr.KindOf, listen: lanaddr.Listen,
++		udp: lanaddr.ListenUDP, sleep: newLANSleep(cfg),
++		known: lanPolicyKnown, changed: lanHealth,
++	}
++	for _, a := range cfg.Addresses {
++		p.at = append(p.at, &lanAt{Address: a, why: lanProblem{lanClosedStarting, errors.New("it was not opened yet")}})
++	}
++	return p
++}
++
++// start opens the addresses. Without a monitor nobody would say that the
++// network has changed, so nothing is opened.
++func (p *lanProxy) start(m *netmon.Monitor) {
++	if m == nil {
++		p.closeAll(lanProblem{lanClosedUnknown, errors.New("changes of the network cannot be noticed")})
++		return
++	}
++	m.RegisterChangeCallback(func(d *netmon.ChangeDelta) { p.networkChanged(d.TimeJumped()) })
++	p.look(true)
++}
++
++func (p *lanProxy) networkChanged(slept bool) {
++	p.look(p.cfg.Return)
++}
++
++// look closes what must not be open, and opens the rest if mayOpen is set.
++func (p *lanProxy) look(mayOpen bool) {
++	ifaces, readErr := p.read()
++	slept := p.sleep.problem() // after what is read
++	p.checkWith(ifaces, readErr, slept, mayOpen)
++}
++
++func (p *lanProxy) checkWith(ifaces []lanaddr.Interface, readErr error, slept lanProblem, mayOpen bool) {
++	p.mu.Lock()
++	changed := false
++	lost := map[string]bool{} // interfaces that lost one of their addresses
++	for _, at := range p.at {
++		iface, why := p.problem(at, ifaces, readErr, true)
++		// Keep an open address open over sleep only when checks confirm the
++		// same chosen interface and address; otherwise close with the reason.
++		if why.code == "" && slept.code != "" && (at.open == nil || slept.code != lanClosedSleep) {
++			why = slept
++		}
++		switch {
++		case why.code != "":
++			if at.open != nil && why.code == lanClosedAddress {
++				lost[at.Interface] = true
++			}
++			changed = p.closeLocked(at, why) || changed
++		case at.open == nil && mayOpen:
++			p.openLocked(at, iface)
++			changed = true
++		}
++	}
++	if !p.cfg.Return {
++		for _, at := range p.at {
++			if at.open != nil && lost[at.Interface] {
++				why := fmt.Errorf("another address of %s is gone, so it can be in another network now", at.Interface)
++				changed = p.closeLocked(at, lanProblem{lanClosedNetwork, why}) || changed
++			}
++		}
++	}
++	p.retryLocked()
++	p.mu.Unlock()
++	if changed {
++		p.changed()
++	}
++}
++
++// retryLocked looks again later, if an address may then open by itself.
++func (p *lanProxy) retryLocked() {
++	if p.retry != nil {
++		p.retry.Stop()
++		p.retry = nil
++	}
++	if p.cfg.Return && slices.ContainsFunc(p.at, func(at *lanAt) bool { return at.open == nil }) {
++		p.retry = time.AfterFunc(lanRetry, func() { p.look(true) })
++	}
++}
++
++// problem returns why at must not be open now, or the interface it is on. An
++// interface does not change what it is while it has the same index, so kind
++// can be left out for a connection.
++func (p *lanProxy) problem(at *lanAt, ifaces []lanaddr.Interface, readErr error, kind bool) (lanaddr.Interface, lanProblem) {
++	if readErr != nil {
++		return lanaddr.Interface{}, lanProblem{lanClosedUnknown, fmt.Errorf("this computer's addresses cannot be read: %w", readErr)}
++	}
++	iface, err := lanaddr.Find(ifaces, at.Address)
++	if err != nil {
++		return iface, lanProblem{lanClosedAddress, err}
++	}
++	if at.open != nil && at.open.iface.Index != iface.Index {
++		return iface, lanProblem{lanClosedAddress, fmt.Errorf("%s is another interface now, with the same name", at.Interface)}
++	}
++	if kind {
++		if _, err := p.kindOf(iface); err != nil {
++			return iface, lanProblem{lanClosedInterface, err}
++		}
++	}
++	if err := p.known(); err != nil {
++		return iface, lanProblem{lanClosedPolicy, fmt.Errorf("it is not known what must stay closed to the tailnet: %w", err)}
++	}
++	return iface, lanProblem{}
++}
++
++func (p *lanProxy) openLocked(at *lanAt, iface lanaddr.Interface) {
++	o := &lanOpen{at: at, iface: iface, conns: map[*lanConn]struct{}{}}
++	ports := []uint16{p.socks, p.http}
++	if p.socks == p.http {
++		ports = ports[:1]
++	}
++	var lns []net.Listener // like ports, nil for 0
++	for _, port := range ports {
++		if port == 0 {
++			lns = append(lns, nil)
++			continue
++		}
++		ln, err := p.listen(context.Background(), iface, at.Addr, port)
++		if err != nil {
++			for _, ln := range o.lns {
++				ln.Close()
++			}
++			at.why = lanProblem{lanClosedPort, fmt.Errorf("port %d cannot be opened there: %w", port, err)}
++			p.logf("%v stays closed: %v", at.Address, at.why.err)
++			return
++		}
++		o.lns = append(o.lns, ln)
++		lns = append(lns, &lanListener{ln, p, o})
++	}
++	at.open, at.why = o, lanProblem{}
++	p.logf("the proxies are open to the local network at %v, with the password, ports %v", at.Address, ports)
++	if len(lns) == 1 {
++		if lns[0] != nil {
++			p.serve(proxymux.SplitSOCKSAndHTTP(lns[0]))
++		}
++		return
++	}
++	p.serve(lns[0], lns[1])
++}
++
++// closeLocked reports whether that changed something.
++func (p *lanProxy) closeLocked(at *lanAt, why lanProblem) bool {
++	o := at.open
++	if o == nil {
++		// The first reason stays, unless it could open by itself.
++		if !p.cfg.Return && at.why.code != lanClosedStarting || at.why.code == why.code {
++			return false
++		}
++		at.why = why
++		return true
++	}
++	at.open, at.why = nil, why
++	for _, ln := range o.lns {
++		ln.Close()
++	}
++	for c := range o.conns {
++		c.Conn.Close()
++	}
++	p.logf("closed the proxies to the local network at %v, and %d connection(s): %v", at.Address, len(o.conns), why.err)
++	o.conns = nil
++	return true
++}
++
++func (p *lanProxy) closeAll(why lanProblem) {
++	p.mu.Lock()
++	changed := false
++	for _, at := range p.at {
++		changed = p.closeLocked(at, why) || changed
++	}
++	p.mu.Unlock()
++	if changed {
++		p.changed()
++	}
++}
++
++// admit returns conn, which came to o, if it may connect.
++func (p *lanProxy) admit(o *lanOpen, conn net.Conn) (net.Conn, error) {
++	local, err1 := netip.ParseAddrPort(conn.LocalAddr().String())
++	remote, err2 := netip.ParseAddrPort(conn.RemoteAddr().String())
++	if err := errors.Join(err1, err2); err != nil {
++		return nil, err
++	}
++	if local.Addr().Unmap() != o.at.Addr {
++		return nil, fmt.Errorf("it came to %v", local.Addr())
++	}
++	ifaces, readErr := p.read()
++	p.checkSleepWith(ifaces, readErr) // after what is read
++	p.mu.Lock()
++	if o.at.open != o {
++		err := error(net.ErrClosed)
++		if o.at.why.err != nil {
++			err = o.at.why.err
++		}
++		p.mu.Unlock()
++		return nil, err
++	}
++	_, why := p.problem(o.at, ifaces, readErr, false)
++	p.mu.Unlock()
++	if why.code != "" {
++		p.look(false) // the same for the other addresses
++		return nil, why.err
++	}
++	if err := lanaddr.CheckClient(ifaces, o.iface, remote.Addr(), p.kindOf); err != nil {
++		return nil, err
++	}
++	c := &lanConn{conn, p, o}
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	if o.at.open != o {
++		return nil, net.ErrClosed
++	}
++	o.conns[c] = struct{}{}
++	return c, nil
++}
++
++// lanListener accepts only what admit returns. Nothing is read from or sent to
++// the others.
++type lanListener struct {
++	net.Listener
++	p *lanProxy
++	o *lanOpen
++}
++
++func (l *lanListener) Accept() (net.Conn, error) {
++	for {
++		conn, err := l.Listener.Accept()
++		if err != nil {
++			return nil, err
++		}
++		c, err := l.p.admit(l.o, conn)
++		if err == nil {
++			return c, nil
++		}
++		l.p.refuse("refused a connection from %v to %v: %v", conn.RemoteAddr(), conn.LocalAddr(), err)
++		if tcp, ok := conn.(*net.TCPConn); ok {
++			tcp.SetLinger(0) // a reset says no
++		}
++		conn.Close()
++	}
++}
++
++type lanConn struct {
++	net.Conn
++	p *lanProxy
++	o *lanOpen
++}
++
++func (c *lanConn) Close() error {
++	c.p.mu.Lock()
++	delete(c.o.conns, c)
++	c.p.mu.Unlock()
++	return c.Conn.Close()
++}
++
++// CloseRead and CloseWrite are for [nettype.HalfCloser].
++func (c *lanConn) CloseRead() error {
++	if hc, ok := c.Conn.(nettype.HalfCloser); ok {
++		return hc.CloseRead()
++	}
++	return nil
++}
++
++func (c *lanConn) CloseWrite() error {
++	if hc, ok := c.Conn.(nettype.HalfCloser); ok {
++		return hc.CloseWrite()
++	}
++	return nil
++}
++
++// proxyUDPListen is the SOCKS5 server's UDPListen.
++func proxyUDPListen(client net.Conn) (net.PacketConn, error) {
++	if !connFromLAN(client) {
++		host, _, err := net.SplitHostPort(client.LocalAddr().String())
++		if err != nil {
++			return nil, err
++		}
++		return net.ListenPacket("udp", net.JoinHostPort(host, "0"))
++	}
++	p := ownLANProxy.Load()
++	if p == nil {
++		return nil, net.ErrClosed
++	}
++	return p.listenUDP(client)
++}
++
++// listenUDP opens a port for a client of one of the addresses. It ends with
++// the client's connection, so also when the address is closed.
++func (p *lanProxy) listenUDP(client net.Conn) (net.PacketConn, error) {
++	local, err := netip.ParseAddrPort(client.LocalAddr().String())
++	if err != nil {
++		return nil, err
++	}
++	p.checkSleep()
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	var whyErr error
++	for _, at := range p.at {
++		if at.Addr == local.Addr().Unmap() {
++			if at.open != nil {
++				return p.udp(context.Background(), at.open.iface, at.Addr, p.kindOf)
++			}
++			whyErr = at.why.err
++		}
++	}
++	if p.sleep.active() && whyErr != nil {
++		return nil, fmt.Errorf("%w: %w", whyErr, net.ErrClosed)
++	}
++	return nil, net.ErrClosed
++}
++
++// What checkTarget refuses.
++var (
++	errLANHere  = errors.New("devices of the local network cannot reach this computer itself through its proxy")
++	errLANPorts = errors.New("devices of the local network cannot reach TailSocks's own ports through a proxy")
++	errLANNode  = errors.New("this is another account of TailSocks on this computer. Devices of the local network cannot reach it through a proxy")
++)
++
++// lanDial returns dial for clients of the local network.
++func lanDial(dial proxyDialFunc) proxyDialFunc {
++	return func(ctx context.Context, network, addr string) (net.Conn, error) {
++		p := ownLANProxy.Load()
++		if p == nil {
++			return nil, net.ErrClosed
++		}
++		return dial(tsdial.WithDialCheck(ctx, p.checkTarget), network, addr)
++	}
++}
++
++// checkTarget returns why a client of the local network may not connect there.
++// ipp is what a name was resolved to. Besides loopback and the addresses of
++// this computer's interfaces, these lead to its programs:
++//
++//   - this node's own addresses in the tailnet, and those of its services.
++//     netstack passes them on to localhost;
++//   - 100.100.100.100, where Taildrive and MagicDNS are;
++//   - the node of another account here, if that is in the same tailnet, and
++//     whatever it is a router for. Its exit node leads out again;
++//   - multicast and broadcast.
++//
++// With ThisComputer only loopback and the interfaces are open, and no port of
++// TailSocks: it could lead into another account's tailnet.
++func (p *lanProxy) checkTarget(network string, ipp netip.AddrPort) error {
++	ip := ipp.Addr().Unmap().WithZone("")
++	route := proxyRoute.Load()
++	if route == nil {
++		return errors.New("it is not known which addresses lead to this computer")
++	}
++	node, bits, self, ok := (*route)(ip)
++	if self {
++		return errLANHere
++	}
++	if ok && bits > 0 {
++		nodes, err := readLANNodes(p.cfg.Nodes)
++		if err != nil {
++			return err
++		}
++		if slices.Contains(nodes, node) {
++			return errLANNode
++		}
++	}
++	ifaces, err := p.read()
++	if err != nil {
++		return fmt.Errorf("this computer's addresses cannot be read: %w", err)
++	}
++	if !lanaddr.Owns(ifaces, ip) {
++		return nil
++	}
++	if !p.cfg.ThisComputer || !ip.IsLoopback() && !lanaddr.Has(ifaces, ip) {
++		return errLANHere
++	}
++	proto, own := ipproto.TCP, ipp.Port() == p.socks || ipp.Port() == p.http
++	if strings.HasPrefix(network, "udp") {
++		proto, own = ipproto.UDP, false
++	}
++	closed := proxyClosed.Load()
++	if own || closed == nil || p.known() != nil || (*closed)()(proto, ipp.Port()) {
++		return errLANPorts
++	}
++	return nil
++}
++
++// readLANNodes reads lanConfig.Nodes. A line that cannot be read is an error:
++// it may be the node that is asked about.
++func readLANNodes(file string) (nodes []key.NodePublic, err error) {
++	b, err := os.ReadFile(file)
++	// On Windows the file may be unreadable while the layer replaces it.
++	for try := 0; err != nil && try < 3; try++ {
++		time.Sleep(10 * time.Millisecond)
++		b, err = os.ReadFile(file)
++	}
++	if err != nil {
++		return nil, fmt.Errorf("the nodes of this computer are not known: %w", err)
++	}
++	for line := range bytes.Lines(b) {
++		fields := bytes.Fields(line)
++		if len(fields) == 0 {
++			continue
++		}
++		var k key.NodePublic
++		if err := k.UnmarshalText(fields[0]); err != nil {
++			return nil, fmt.Errorf("the nodes of this computer are not known: %s: %w", file, err)
++		}
++		nodes = append(nodes, k)
++	}
++	return nodes, nil
++}
++
++// lanPolicyKnown is lanProxy.known.
++func lanPolicyKnown() error {
++	known := proxyPolicyKnown.Load()
++	if known == nil {
++		return errors.New("this tailscaled has no such policy")
++	}
++	if err := (*known)(); err != nil {
++		return err
++	}
++	if p := ownLANProxy.Load(); p != nil {
++		_, err := readLANNodes(p.cfg.Nodes)
++		return err
++	}
++	return nil
++}
++
++// lanState is what serveLANProxy answers.
++type lanState struct {
++	Addresses []lanStateAt `json:"addresses"`
++	// SleepChecked is checksSleep. The layer relies on it, see openLAN there.
++	SleepChecked bool `json:"sleep_checked,omitempty"`
++}
++
++type lanStateAt struct {
++	lanaddr.Address
++	Open   bool   `json:"open"`
++	Closed string `json:"closed,omitempty"` // a code such as lanClosedAddress
++	Reason string `json:"reason,omitempty"`
++}
++
++func (p *lanProxy) state() lanState {
++	s := lanState{Addresses: []lanStateAt{}}
++	if p == nil {
++		return s
++	}
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	for _, at := range p.at {
++		a := lanStateAt{Address: at.Address, Open: at.open != nil, Closed: at.why.code}
++		if at.why.err != nil {
++			a.Reason = at.why.err.Error()
++		}
++		s.Addresses = append(s.Addresses, a)
++	}
++	return s
++}
++
++func init() {
++	localapi.Register("tailsocks-lan-proxy", serveLANProxy)
++}
++
++func serveLANProxy(h *localapi.Handler, w http.ResponseWriter, r *http.Request) {
++	if !h.PermitRead {
++		http.Error(w, "access denied", http.StatusForbidden)
++		return
++	}
++	w.Header().Set("Content-Type", "application/json")
++	json.NewEncoder(w).Encode(ownLANProxy.Load().answer())
++}
++
++// answer is the state after a check for sleep.
++func (p *lanProxy) answer() lanState {
++	if p == nil {
++		return p.state()
++	}
++	p.checkSleep()
++	s := p.state()
++	s.SleepChecked = p.checksSleep()
++	return s
++}
++
++var lanWarnable = health.Register(&health.Warnable{
++	Code:     "tailsocks-lan-proxy",
++	Title:    "Proxies closed to the local network",
++	Severity: health.SeverityMedium,
++	Text: func(a health.Args) string {
++		return "The proxies should be open to the local network, but they are closed there. " +
++			"They still work on this computer. The reason: " + a[health.ArgError]
++	},
++})
++
++// lanHealth is lanProxy.changed.
++func lanHealth() {
++	ht := proxyHealth.Load()
++	if ht == nil {
++		return
++	}
++	var why []string
++	for _, a := range ownLANProxy.Load().state().Addresses {
++		if !a.Open {
++			why = append(why, fmt.Sprintf("%v: %s", a.Address, a.Reason))
++		}
++	}
++	if len(why) == 0 {
++		ht.SetHealthy(lanWarnable)
++		return
++	}
++	ht.SetUnhealthy(lanWarnable, health.Args{health.ArgError: strings.Join(why, "; ")})
++}
+--- /dev/null
++++ b/cmd/tailscaled/lan_proxy_test.go
+@@ -0,0 +1,909 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_outboundproxy && !ts_omit_netstack
++
++package main
++
++import (
++	"bufio"
++	"context"
++	"errors"
++	"fmt"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"net/netip"
++	"net/url"
++	"os"
++	"path/filepath"
++	"slices"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"tailscale.com/health"
++	"tailscale.com/net/lanaddr"
++	"tailscale.com/net/netmon"
++	"tailscale.com/net/tsdial"
++	"tailscale.com/net/tstun"
++	"tailscale.com/proxymap"
++	"tailscale.com/types/ipproto"
++	"tailscale.com/types/key"
++	"tailscale.com/util/eventbus/eventbustest"
++	"tailscale.com/wgengine"
++	"tailscale.com/wgengine/magicsock"
++	"tailscale.com/wgengine/netstack"
++)
++
++func TestLANConfig(t *testing.T) {
++	const good = `{"addresses":[{"interface":"en0","address":"192.168.1.5"},{"interface":"en0","address":"fd12::5"}],"nodes":"/x"}`
++	if cfg, err := parseLANConfig("", ""); cfg != nil || err != nil {
++		t.Errorf("without it: %v, %v", cfg, err)
++	}
++	if cfg, err := parseLANConfig(good, "secret"); err != nil || len(cfg.Addresses) != 2 || cfg.Return || cfg.ThisComputer {
++		t.Errorf("the control: %v, %v", cfg, err)
++	}
++	if _, err := parseLANConfig(good, ""); err == nil || !strings.Contains(err.Error(), "only with a password") {
++		t.Errorf("without a password: %v", err)
++	}
++	for _, bad := range []string{
++		"x", "{}", `{"addresses":[],"nodes":"/x"}`, strings.Replace(good, `,"nodes":"/x"`, "", 1),
++		strings.Replace(good, `"nodes"`, `"unknown":1,"nodes"`, 1),
++		strings.Replace(good, "192.168.1.5", "0.0.0.0", 1),
++		strings.Replace(good, "192.168.1.5", "127.0.0.1", 1),
++		strings.Replace(good, "192.168.1.5", "100.64.0.1", 1),
++		strings.Replace(good, "192.168.1.5", "8.8.8.8", 1),
++		strings.Replace(good, "192.168.1.5", "::", 1),
++		strings.Replace(good, "fd12::5", "192.168.1.5", 1),
++		strings.Replace(good, `"en0"`, `""`, 1),
++	} {
++		if cfg, err := parseLANConfig(bad, "secret"); err == nil {
++			t.Errorf("%s is taken as %v", bad, cfg)
++		}
++	}
++}
++
++func TestListenLoopback(t *testing.T) {
++	for _, addr := range []string{"127.0.0.1:0", "localhost:0"} {
++		ln, err := listenLoopback(addr)
++		if err != nil {
++			t.Errorf("%s: %v", addr, err)
++			continue
++		}
++		ln.Close()
++	}
++	for _, addr := range []string{":0", "0.0.0.0:0", "[::]:0", "192.168.1.5:0", "[::ffff:0.0.0.0]:0", "example.com:0", "0:0"} {
++		if ln, err := listenLoopback(addr); !errors.Is(err, errProxyNotLoopback) {
++			t.Errorf("%s: %v, %v", addr, ln, err)
++		}
++	}
++}
++
++// lanTest is a lanProxy in a network that does not exist. Its listeners are on
++// 127.0.0.1, and their connections say that they are from that network.
++type lanTest struct {
++	t *testing.T
++	p *lanProxy
++
++	mu       sync.Mutex
++	ifaces   []lanaddr.Interface
++	kindErr  error
++	known    error
++	busy     uint16
++	client   string                  // where the next connections are from
++	lns      map[string]net.Listener // by address and port
++	served   [][2]net.Listener
++	changes  int
++	nodes    string // the file
++	routes   map[netip.Addr]lanRoute
++	closed   []uint16
++	logs     []string
++	readErr  error
++	udp      []string // where ports were opened
++	onServed func(socks, http net.Listener)
++}
++
++type lanRoute struct {
++	node key.NodePublic
++	bits int
++	self bool
++}
++
++var (
++	lanV4 = lanaddr.Address{Interface: "en0", Addr: netip.MustParseAddr("192.168.1.5")}
++	lanV6 = lanaddr.Address{Interface: "en0", Addr: netip.MustParseAddr("fd12::5")}
++	lanBr = lanaddr.Address{Interface: "bridge100", Addr: netip.MustParseAddr("192.168.64.1")}
++)
++
++func newLANTest(t *testing.T, cfg lanConfig) *lanTest {
++	l := &lanTest{t: t, lns: map[string]net.Listener{}, client: "192.168.1.9", routes: map[netip.Addr]lanRoute{}}
++	l.nodes = filepath.Join(t.TempDir(), "nodes")
++	l.home()
++	if err := os.WriteFile(l.nodes, nil, 0o600); err != nil {
++		t.Fatal(err)
++	}
++	cfg.Nodes = l.nodes
++	if cfg.Addresses == nil {
++		cfg.Addresses = []lanaddr.Address{lanV4}
++	}
++	logf := func(format string, args ...any) {
++		l.mu.Lock()
++		defer l.mu.Unlock()
++		l.logs = append(l.logs, fmt.Sprintf(format, args...))
++	}
++	l.p = newLANProxy(logf, &cfg, 41001, 41002, func(socksLn, httpLn net.Listener) {
++		l.mu.Lock()
++		l.served = append(l.served, [2]net.Listener{socksLn, httpLn})
++		on := l.onServed
++		l.mu.Unlock()
++		if on != nil {
++			on(socksLn, httpLn)
++		}
++	})
++	l.p.refuse = logf
++	l.p.read = func() ([]lanaddr.Interface, error) {
++		l.mu.Lock()
++		defer l.mu.Unlock()
++		return slices.Clone(l.ifaces), l.readErr
++	}
++	l.p.kindOf = func(lanaddr.Interface) (lanaddr.Kind, error) {
++		l.mu.Lock()
++		defer l.mu.Unlock()
++		return lanaddr.Physical, l.kindErr
++	}
++	l.p.known = func() error {
++		l.mu.Lock()
++		defer l.mu.Unlock()
++		return l.known
++	}
++	l.p.listen = l.listen
++	l.p.udp = func(_ context.Context, i lanaddr.Interface, ip netip.Addr, _ func(lanaddr.Interface) (lanaddr.Kind, error)) (net.PacketConn, error) {
++		l.set(func() { l.udp = append(l.udp, i.Name+" "+ip.String()) })
++		return net.ListenPacket("udp4", "127.0.0.1:0")
++	}
++	l.p.changed = func() {
++		l.p.state() // without its lock
++		l.mu.Lock()
++		l.changes++
++		l.mu.Unlock()
++	}
++	route := func(ip netip.Addr) (key.NodePublic, int, bool, bool) {
++		r, ok := l.routes[ip]
++		return r.node, r.bits, r.self, ok
++	}
++	closed := func() func(ipproto.Proto, uint16) bool {
++		return func(_ ipproto.Proto, port uint16) bool { return slices.Contains(l.closed, port) }
++	}
++	proxyRoute.Store(&route)
++	proxyClosed.Store(&closed)
++	ownLANProxy.Store(l.p)
++	t.Cleanup(func() {
++		l.p.closeAll(lanProblem{lanClosedUnknown, errors.New("the test ends")})
++		l.p.mu.Lock()
++		if l.p.retry != nil {
++			l.p.retry.Stop()
++		}
++		l.p.mu.Unlock()
++		proxyRoute.Store(nil)
++		proxyClosed.Store(nil)
++		ownLANProxy.Store(nil)
++	})
++	return l
++}
++
++func (l *lanTest) set(f func()) {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	f()
++}
++
++func lanIface(name string, index int, addrs ...string) lanaddr.Interface {
++	i := lanaddr.Interface{Name: name, Index: index, Up: true}
++	for _, a := range addrs {
++		i.Addrs = append(i.Addrs, netip.MustParsePrefix(a))
++	}
++	return i
++}
++
++// home puts this computer into the network where its addresses are.
++func (l *lanTest) home() {
++	l.ifaces = []lanaddr.Interface{
++		lanIface("en0", 4, "192.168.1.5/24", "fd12::5/64"),
++		lanIface("bridge100", 7, "192.168.64.1/24"),
++		lanIface("utun3", 9, "100.64.0.1/32", "10.8.0.2/24"),
++	}
++}
++
++func (l *lanTest) listen(_ context.Context, i lanaddr.Interface, ip netip.Addr, port uint16) (net.Listener, error) {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if port == l.busy {
++		return nil, errors.New("it is in use")
++	}
++	ln, err := net.Listen("tcp4", "127.0.0.1:0")
++	if err != nil {
++		return nil, err
++	}
++	l.lns[netip.AddrPortFrom(ip, port).String()] = ln
++	return &lanTestListener{ln, l, netip.AddrPortFrom(ip, port)}, nil
++}
++
++type lanTestListener struct {
++	net.Listener
++	l  *lanTest
++	at netip.AddrPort
++}
++
++func (ln *lanTestListener) Accept() (net.Conn, error) {
++	c, err := ln.Listener.Accept()
++	if err != nil {
++		return nil, err
++	}
++	ln.l.mu.Lock()
++	defer ln.l.mu.Unlock()
++	from := netip.AddrPortFrom(netip.MustParseAddr(ln.l.client), 50000)
++	return &lanTestConn{c, ln.at, from}, nil
++}
++
++type lanTestConn struct {
++	net.Conn
++	local, remote netip.AddrPort
++}
++
++func (c *lanTestConn) LocalAddr() net.Addr  { return net.TCPAddrFromAddrPort(c.local) }
++func (c *lanTestConn) RemoteAddr() net.Addr { return net.TCPAddrFromAddrPort(c.remote) }
++func (c *lanTestConn) CloseRead() error     { return c.Conn.(*net.TCPConn).CloseRead() }
++func (c *lanTestConn) CloseWrite() error    { return c.Conn.(*net.TCPConn).CloseWrite() }
++
++// dial connects to a port of at as client, or returns nil if that is closed.
++func (l *lanTest) dial(at lanaddr.Address, port uint16, client string) net.Conn {
++	l.t.Helper()
++	l.mu.Lock()
++	l.client = client
++	ln := l.lns[netip.AddrPortFrom(at.Addr, port).String()]
++	l.mu.Unlock()
++	if ln == nil {
++		return nil
++	}
++	c, err := net.Dial("tcp4", ln.Addr().String())
++	if err != nil {
++		return nil
++	}
++	l.t.Cleanup(func() { c.Close() })
++	return c
++}
++
++// want checks which addresses are open, and why the others are not.
++func (l *lanTest) want(what string, want ...string) {
++	l.t.Helper()
++	var got []string
++	for _, a := range l.p.state().Addresses {
++		if a.Open != (a.Closed == "") || a.Open != (a.Reason == "") {
++			l.t.Errorf("%s: %+v", what, a)
++		}
++		got = append(got, a.Closed)
++	}
++	if !slices.Equal(got, want) {
++		l.t.Errorf("%s: closed because of %q, not %q", what, got, want)
++	}
++}
++
++// accepted reports whether a connection from client is served.
++func (l *lanTest) accepted(at lanaddr.Address, client string) bool {
++	l.t.Helper()
++	l.mu.Lock()
++	var ln net.Listener
++	if n := len(l.served); n > 0 {
++		ln = l.served[n-1][0]
++	}
++	l.mu.Unlock()
++	c := l.dial(at, 41001, client)
++	if c == nil || ln == nil {
++		return false
++	}
++	got := make(chan net.Conn, 1)
++	go func() {
++		if c, err := ln.Accept(); err == nil {
++			got <- c
++		}
++	}()
++	b := make([]byte, 1)
++	ended := make(chan struct{})
++	go func() { c.Read(b); close(ended) }()
++	select {
++	case s := <-got:
++		s.Close()
++		return true
++	case <-ended:
++		// Wake the goroutine above, as a client that is let in.
++		if c := l.dial(at, 41001, "192.168.1.200"); c != nil {
++			select {
++			case s := <-got:
++				s.Close()
++			case <-time.After(5 * time.Second):
++			}
++		}
++		return false
++	case <-time.After(5 * time.Second):
++		l.t.Fatalf("a connection from %s is neither accepted nor refused", client)
++		return false
++	}
++}
++
++// Only clients of the network get in. What any tailscaled on this computer
++// passes on comes from an address of this computer: the first block is that.
++func TestLANClients(t *testing.T) {
++	l := newLANTest(t, lanConfig{})
++	l.p.look(true)
++	l.want("at home", "")
++	for _, from := range []string{
++		"192.168.1.5", "10.8.0.2", "192.168.64.1", "127.0.0.1", "::ffff:192.168.1.5", "fd12::5",
++		"100.64.0.1", "100.64.0.9", "fd7a:115c:a1e0::9", "::ffff:100.64.0.9",
++	} {
++		if l.accepted(lanV4, from) {
++			t.Errorf("%s got in", from)
++		}
++	}
++	if !l.accepted(lanV4, "192.168.1.9") { // the control
++		t.Error("a device of the network did not get in")
++	}
++}
++
++// When the address goes away or moves, it is closed and its connections end.
++// It stays closed when it is back, unless the user wanted otherwise. Nothing
++// else is ever opened.
++func TestLANAddressGoes(t *testing.T) {
++	gone := func(l *lanTest) {
++		l.ifaces = []lanaddr.Interface{lanIface("en0", 4, "192.168.77.5/24"), lanIface("bridge100", 7, "192.168.64.1/24")}
++	}
++	for _, ret := range []bool{false, true} {
++		for what, change := range map[string]func(l *lanTest){
++			"gone":                 gone,
++			"on another one":       func(l *lanTest) { l.ifaces[0].Name = "en5" },
++			"also on a VPN":        func(l *lanTest) { l.ifaces[2].Addrs = append(l.ifaces[2].Addrs, l.ifaces[0].Addrs[0]) },
++			"another, same name":   func(l *lanTest) { l.ifaces[0].Index = 44 },
++			"the interface is off": func(l *lanTest) { l.ifaces[0].Up = false },
++		} {
++			l := newLANTest(t, lanConfig{Return: ret, Addresses: []lanaddr.Address{lanV4, lanBr}})
++			l.p.look(true)
++			l.want(what, "", "")
++			c := l.dial(lanV4, 41001, "192.168.1.9")
++			sc, err := l.served[0][0].Accept()
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer sc.Close()
++
++			l.set(func() { change(l) })
++			l.p.networkChanged(false)
++			l.want(what, lanClosedAddress, "")
++			c.SetReadDeadline(time.Now().Add(5 * time.Second))
++			if _, err := c.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
++				t.Errorf("%s: the connection goes on: %v", what, err)
++			}
++			if c := l.dial(lanV4, 41001, "192.168.1.9"); c != nil {
++				t.Errorf("%s: the port is still open", what)
++			}
++
++			l.set(l.home)
++			l.p.networkChanged(false)
++			back := lanClosedAddress
++			if ret {
++				back = ""
++			}
++			l.want(what+", and back", back, "")
++			for addr := range l.lns {
++				if !strings.HasPrefix(addr, "192.168.1.5:") && !strings.HasPrefix(addr, "192.168.64.1:") {
++					t.Errorf("%s: %s was opened", what, addr)
++				}
++			}
++			l.p.closeAll(lanProblem{lanClosedUnknown, errors.New("next")})
++		}
++	}
++}
++
++// Nothing has to say that the network changed: a connection finds it out.
++func TestLANAskedForEachConnection(t *testing.T) {
++	for what, tt := range map[string]struct {
++		change func(l *lanTest)
++		why    string
++	}{
++		"address": {func(l *lanTest) { l.ifaces[0].Addrs = nil }, lanClosedAddress},
++		"policy":  {func(l *lanTest) { l.known = errors.New("no file") }, lanClosedPolicy},
++		"unknown": {func(l *lanTest) { l.readErr = errors.New("no answer") }, lanClosedUnknown},
++		"control": {func(l *lanTest) {}, ""},
++	} {
++		l := newLANTest(t, lanConfig{})
++		l.p.look(true)
++		l.set(func() { tt.change(l) })
++		c := l.dial(lanV4, 41001, "192.168.1.9")
++		accepted := make(chan error, 1)
++		go func() { _, err := l.served[0][0].Accept(); accepted <- err }()
++		select {
++		case err := <-accepted:
++			if (err == nil) != (tt.why == "") {
++				t.Errorf("%s: %v", what, err)
++			}
++		case <-time.After(5 * time.Second):
++			t.Errorf("%s: neither accepted nor closed", what)
++		}
++		c.Close()
++		l.want(what, tt.why)
++	}
++}
++
++// Another address of the same interface going away means that this may be
++// another network. Sleep may have the same reason.
++func TestLANNetworkAndSleep(t *testing.T) {
++	for _, ret := range []bool{false, true} {
++		both := []lanaddr.Address{lanV4, lanV6, lanBr}
++		l := newLANTest(t, lanConfig{Return: ret, Addresses: both})
++		l.p.look(true)
++		l.want("at home", "", "", "")
++		l.set(func() { l.ifaces[0].Addrs = l.ifaces[0].Addrs[:1] }) // without IPv6
++		l.p.networkChanged(false)
++		if ret {
++			l.want("one address goes", "", lanClosedAddress, "")
++		} else {
++			l.want("one address goes", lanClosedNetwork, lanClosedAddress, "")
++		}
++
++		l = newLANTest(t, lanConfig{Return: ret})
++		l.p.look(true)
++		l.p.networkChanged(true)
++		l.want("sleep, same network", "")
++
++		l.set(func() { l.ifaces[0].Index++ }) // different interface with the same name
++		l.p.networkChanged(true)
++		l.want("sleep, other interface", lanClosedAddress)
++		l.p.networkChanged(false)
++		l.p.look(false)
++		l.want("later", lanClosedAddress) // the first reason stays
++	}
++}
++
++// If anything is not known at the start, nothing is opened, and the reason is
++// there. A port that is in use is not replaced, and not even one of the two
++// proxies is then open.
++func TestLANStaysClosed(t *testing.T) {
++	for what, tt := range map[string]struct {
++		change func(l *lanTest)
++		why    string
++	}{
++		"policy":    {func(l *lanTest) { l.known = errors.New("no file") }, lanClosedPolicy},
++		"interface": {func(l *lanTest) { l.kindErr = lanaddr.ErrNotLocal }, lanClosedInterface},
++		"addresses": {func(l *lanTest) { l.readErr = errors.New("no answer") }, lanClosedUnknown},
++		"port":      {func(l *lanTest) { l.busy = 41002 }, lanClosedPort},
++		"elsewhere": {func(l *lanTest) { l.ifaces = l.ifaces[1:] }, lanClosedAddress},
++		"control":   {func(l *lanTest) {}, ""},
++	} {
++		l := newLANTest(t, lanConfig{})
++		l.set(func() { tt.change(l) })
++		l.p.look(true)
++		l.want(what, tt.why)
++		c := l.dial(lanV4, 41001, "192.168.1.9")
++		if (c != nil) != (tt.why == "") {
++			t.Errorf("%s: the SOCKS5 port is open: %v", what, c != nil)
++		}
++		if l.changes == 0 {
++			t.Errorf("%s: nobody was told", what)
++		}
++	}
++
++	l := newLANTest(t, lanConfig{})
++	l.p.start(nil) // nothing would say that the network has changed
++	l.want("without a monitor", lanClosedUnknown)
++	l = newLANTest(t, lanConfig{})
++	l.p.start(netmon.NewStatic()) // the control
++	l.want("with a monitor", "")
++}
++
++// What a client of the network may connect to. The controls are the same
++// targets with ThisComputer, and the ones that are not this computer.
++func TestLANTargets(t *testing.T) {
++	own, other := key.NewNode().Public(), key.NewNode().Public()
++	ip := netip.MustParseAddr
++	for _, allowed := range []bool{false, true} {
++		l := newLANTest(t, lanConfig{ThisComputer: allowed})
++		if err := os.WriteFile(l.nodes, []byte("\n"+own.String()+" 0123456789ab\n"), 0o600); err != nil {
++			t.Fatal(err)
++		}
++		l.closed = []uint16{41003}
++		l.routes = map[netip.Addr]lanRoute{
++			ip("100.64.0.1"): {self: true}, ip("100.100.100.100"): {self: true},
++			ip("100.64.0.20"): {node: own, bits: 32}, ip("10.50.0.1"): {node: own, bits: 24},
++			ip("100.64.0.30"): {node: other, bits: 32}, ip("1.1.1.1"): {node: own, bits: 0},
++		}
++		for _, tt := range []struct {
++			network, to string
++			err         error // without ThisComputer
++			allowed     error // with it
++		}{
++			{"tcp", "127.0.0.1:80", errLANHere, nil},
++			{"tcp", "127.8.8.8:80", errLANHere, nil},
++			{"tcp", "[::1]:80", errLANHere, nil},
++			{"tcp", "[::ffff:127.0.0.1]:80", errLANHere, nil},
++			{"tcp", "192.168.1.5:22", errLANHere, nil},
++			{"tcp", "[::ffff:192.168.1.5]:22", errLANHere, nil},
++			{"tcp", "[fd12::5%en0]:22", errLANHere, nil},
++			{"tcp", "192.168.64.1:22", errLANHere, nil},
++			{"tcp", "10.8.0.2:22", errLANHere, nil}, // of a VPN
++			{"udp", "127.0.0.1:53", errLANHere, nil},
++			// These are never opened.
++			{"tcp", "0.0.0.0:80", errLANHere, errLANHere},
++			{"tcp", "[::]:80", errLANHere, errLANHere},
++			{"tcp", "100.64.0.1:80", errLANHere, errLANHere},
++			{"tcp", "100.100.100.100:8080", errLANHere, errLANHere},
++			{"udp", "224.0.0.251:5353", errLANHere, errLANHere},
++			{"udp", "255.255.255.255:9", errLANHere, errLANHere},
++			{"udp", "192.168.1.255:9", errLANHere, errLANHere},
++			{"tcp", "127.0.0.1:41001", errLANHere, errLANPorts}, // our proxies
++			{"tcp", "127.0.0.1:41002", errLANHere, errLANPorts},
++			{"tcp", "192.168.1.5:41003", errLANHere, errLANPorts}, // another account's
++			{"tcp", "100.64.0.20:80", errLANNode, errLANNode},
++			{"tcp", "10.50.0.1:80", errLANNode, errLANNode}, // a subnet behind it
++			// And these always are.
++			{"tcp", "1.1.1.1:443", nil, nil}, // through its exit node
++			{"tcp", "100.64.0.30:80", nil, nil},
++			{"tcp", "192.168.1.6:80", nil, nil},
++			{"tcp", "8.8.8.8:443", nil, nil},
++			{"udp", "8.8.8.8:53", nil, nil},
++		} {
++			want := tt.err
++			if allowed {
++				want = tt.allowed
++			}
++			if err := l.p.checkTarget(tt.network, netip.MustParseAddrPort(tt.to)); !errors.Is(err, want) || (want == nil) != (err == nil) {
++				t.Errorf("allowed %v: %s %s: %v, not %v", allowed, tt.network, tt.to, err, want)
++			}
++		}
++
++		// Unknown is refused: a node list that is damaged or missing, the
++		// routes, the policy and the addresses.
++		peer := netip.MustParseAddrPort("100.64.0.30:80")
++		for what, breakIt := range map[string]func() error{
++			"damaged": func() error { return os.WriteFile(l.nodes, []byte("nodekey:12\n"), 0o600) },
++			"missing": func() error { return os.Remove(l.nodes) },
++		} {
++			if err := breakIt(); err != nil {
++				t.Fatal(err)
++			}
++			if l.p.checkTarget("tcp", peer) == nil {
++				t.Errorf("%s: a peer can be reached", what)
++			}
++			if err := os.WriteFile(l.nodes, nil, 0o600); err != nil {
++				t.Fatal(err)
++			}
++		}
++		l.set(func() { l.known = errors.New("no file") })
++		if l.p.checkTarget("tcp", netip.MustParseAddrPort("127.0.0.1:80")) == nil {
++			t.Error("without the policy, localhost can be reached")
++		}
++		l.set(func() { l.readErr = errors.New("no answer") })
++		if l.p.checkTarget("tcp", netip.MustParseAddrPort("8.8.8.8:80")) == nil {
++			t.Error("without the addresses, something can be reached")
++		}
++		proxyRoute.Store(nil)
++		if l.p.checkTarget("tcp", netip.MustParseAddrPort("8.8.8.8:80")) == nil {
++			t.Error("without the routes, something can be reached")
++		}
++	}
++}
++
++// Both proxies, as they run: a client of the network does not reach this
++// computer by any name for it, not even over a connection that was kept for a
++// program here. A program here does, while the address is open.
++func TestLANProxiesEndToEnd(t *testing.T) {
++	const user, pass = "someone", "secret"
++	t.Setenv("TS_SOCKS5_USER", user)
++	t.Setenv("TS_SOCKS5_PASS", pass)
++	var forwarded []string
++	var mu sync.Mutex
++	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		mu.Lock()
++		forwarded = append(forwarded, r.Header.Values("X-Forwarded-For")...)
++		mu.Unlock()
++		io.WriteString(w, "THIS COMPUTER")
++	}))
++	defer srv.Close()
++	port := srv.Listener.Addr().(*net.TCPAddr).Port
++
++	for _, allowed := range []bool{false, true} {
++		l := newLANTest(t, lanConfig{ThisComputer: allowed})
++		d := tsdial.NewDialer(netmon.NewStatic())
++		d.Logf = func(string, ...any) {}
++		httpLn, _ := net.Listen("tcp4", "127.0.0.1:0")
++		socksLn, _ := net.Listen("tcp4", "127.0.0.1:0")
++		defer httpLn.Close()
++		defer socksLn.Close()
++		quiet := func(string, ...any) {}
++		hs, lanHTTP := newHTTPProxy(quiet, httpLn, d)
++		defer hs.Close()
++		defer lanHTTP.Close()
++		ss := newSOCKSProxy(quiet, socksLn, d)
++		go hs.Serve(httpLn)
++		go ss.Serve(socksLn)
++		l.onServed = func(socksLn, httpLn net.Listener) {
++			go ss.Serve(socksLn)
++			go lanHTTP.Serve(httpLn)
++		}
++		l.p.look(true)
++		l.want("end to end", "")
++
++		local := func(ln net.Listener) func() net.Conn {
++			return func() net.Conn {
++				c, err := net.Dial("tcp4", ln.Addr().String())
++				if err != nil {
++					t.Fatal(err)
++				}
++				return c
++			}
++		}
++		lan := func(port uint16) func() net.Conn {
++			return func() net.Conn { return l.dial(lanV4, port, "192.168.1.9") }
++		}
++		hosts := []string{"127.0.0.1", "localhost", "LocalHost.", "[::ffff:127.0.0.1]"}
++		for _, host := range hosts {
++			target := fmt.Sprintf("%s:%d", host, port)
++			for _, tt := range []struct {
++				name  string
++				proxy func(dial func() net.Conn, target, pass string) string
++				here  func() net.Conn
++				there func() net.Conn
++			}{
++				{"HTTP", lanViaHTTP, local(httpLn), lan(41002)},
++				{"CONNECT", lanViaConnect, local(httpLn), lan(41002)},
++				{"SOCKS5", lanViaSOCKS, local(socksLn), lan(41001)},
++			} {
++				// First here, so that HTTP has a kept connection to it.
++				if got := tt.proxy(tt.here, target, pass); !strings.Contains(got, "THIS COMPUTER") {
++					t.Errorf("allowed %v, %s %s: a program here got %q", allowed, tt.name, target, got)
++				}
++				got := tt.proxy(tt.there, target, pass)
++				if strings.Contains(got, "THIS COMPUTER") != allowed {
++					t.Errorf("allowed %v, %s %s: a device of the network got %q", allowed, tt.name, target, got)
++				}
++				if got := tt.proxy(tt.there, target, "wrong"); strings.Contains(got, "THIS COMPUTER") || got == "" {
++					t.Errorf("%s %s: with a wrong password it got %q", tt.name, target, got)
++				}
++			}
++		}
++		mu.Lock()
++		if slices.Contains(forwarded, "192.168.1.9") {
++			t.Error("a site learned the address of the client in its network")
++		}
++		if !slices.Contains(forwarded, "127.0.0.1") {
++			t.Errorf("the control: programs here are as before, %q", forwarded)
++		}
++		mu.Unlock()
++
++		l.p.closeAll(lanProblem{lanClosedSleep, errors.New("asleep")})
++		if l.dial(lanV4, 41001, "192.168.1.9") != nil || l.dial(lanV4, 41002, "192.168.1.9") != nil {
++			t.Error("closed, and a port is still open")
++		}
++		if got := lanViaHTTP(local(httpLn), fmt.Sprintf("127.0.0.1:%d", port), pass); !strings.Contains(got, "THIS COMPUTER") {
++			t.Errorf("closed to the network, and a program here got %q", got)
++		}
++	}
++}
++
++const lanWait = 10 * time.Second
++
++func lanViaHTTP(dial func() net.Conn, target, pass string) string {
++	tr := &http.Transport{
++		Proxy:             http.ProxyURL(&url.URL{Scheme: "http", Host: "proxy", User: url.UserPassword("someone", pass)}),
++		DialContext:       func(context.Context, string, string) (net.Conn, error) { return dial(), nil },
++		DisableKeepAlives: true,
++	}
++	res, err := (&http.Client{Transport: tr, Timeout: lanWait}).Get("http://" + target + "/")
++	if err != nil {
++		return err.Error()
++	}
++	defer res.Body.Close()
++	b, _ := io.ReadAll(res.Body)
++	return res.Status + " " + string(b)
++}
++
++func lanViaConnect(dial func() net.Conn, target, pass string) string {
++	c := dial()
++	defer c.Close()
++	c.SetDeadline(time.Now().Add(lanWait))
++	req := &http.Request{Method: "CONNECT", URL: &url.URL{Opaque: target}, Host: target, Header: http.Header{}}
++	req.SetBasicAuth("someone", pass)
++	fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Authorization: %s\r\n\r\n", target, target, req.Header.Get("Authorization"))
++	br := bufio.NewReader(c)
++	res, err := http.ReadResponse(br, req)
++	if err != nil {
++		return err.Error()
++	}
++	if res.StatusCode != http.StatusOK {
++		return res.Status
++	}
++	return lanGet(c, br)
++}
++
++func lanViaSOCKS(dial func() net.Conn, target, pass string) string {
++	c := dial()
++	defer c.Close()
++	c.SetDeadline(time.Now().Add(lanWait))
++	host, port, err := net.SplitHostPort(target)
++	if err != nil {
++		return err.Error()
++	}
++	p, err := net.LookupPort("tcp", port)
++	if err != nil {
++		return err.Error()
++	}
++	auth := append([]byte{5, 1, 2, 1, 7}, "someone"...)
++	auth = append(append(auth, byte(len(pass))), pass...)
++	c.Write(auth)
++	br := bufio.NewReader(c)
++	b := make([]byte, 4)
++	if _, err := io.ReadFull(br, b); err != nil {
++		return err.Error()
++	}
++	if b[3] != 0 {
++		return "wrong password"
++	}
++	// As a name, whatever it is, so that it must be resolved.
++	req := append([]byte{5, 1, 0, 3, byte(len(host))}, host...)
++	c.Write(append(req, byte(p>>8), byte(p)))
++	if _, err := io.ReadFull(br, b); err != nil {
++		return err.Error()
++	}
++	if b[1] != 0 {
++		return fmt.Sprintf("SOCKS5 error %d", b[1])
++	}
++	rest := 4 + 2
++	if b[3] == 4 {
++		rest = 16 + 2
++	}
++	if _, err := io.CopyN(io.Discard, br, int64(rest)); err != nil {
++		return err.Error()
++	}
++	return lanGet(c, br)
++}
++
++func lanGet(c net.Conn, br *bufio.Reader) string {
++	io.WriteString(c, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
++	b, _ := io.ReadAll(br)
++	return string(b)
++}
++
++// Only the address's own clients get a UDP port, and only while it is open.
++func TestLANUDPListen(t *testing.T) {
++	l := newLANTest(t, lanConfig{})
++	from := func(local string) net.Conn {
++		return &lanTestConn{nil, netip.MustParseAddrPort(local), netip.MustParseAddrPort("192.168.1.9:50000")}
++	}
++	l.p.look(true)
++	if pc, err := proxyUDPListen(from("192.168.1.5:41001")); err != nil {
++		t.Errorf("open: %v", err)
++	} else {
++		pc.Close()
++	}
++	if _, err := proxyUDPListen(from("192.168.64.1:41001")); !errors.Is(err, net.ErrClosed) {
++		t.Errorf("another address: %v", err)
++	}
++	l.set(func() { l.ifaces = l.ifaces[1:] }) // lanV4 is gone after sleep
++	l.p.networkChanged(true)
++	if _, err := proxyUDPListen(from("192.168.1.5:41001")); !errors.Is(err, net.ErrClosed) {
++		t.Errorf("closed: %v", err)
++	}
++	if want := []string{"en0 192.168.1.5"}; !slices.Equal(l.udp, want) {
++		t.Errorf("ports were opened at %q, not %q", l.udp, want)
++	}
++	pc, err := proxyUDPListen(fakeConn{addr: "127.0.0.1:2"}) // a program here
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !addrIsLoopback(pc.LocalAddr()) {
++		t.Errorf("a program here got %v", pc.LocalAddr())
++	}
++	pc.Close()
++}
++
++// guardLoopback makes netstack itself ask that. 127.0.0.1 stands for the
++// addresses of this computer here: it is one on every computer, and netstack
++// does not pass it on to localhost. With a TUN nothing is asked.
++func TestGuardLoopbackGuardsHost(t *testing.T) {
++	ht := health.NewTracker(eventbustest.NewBus(t))
++	ht.SetIPNState("Running", true)
++	file := filepath.Join(t.TempDir(), "policy")
++	if err := os.WriteFile(file, []byte("mode default\nclose tcp 41001\n"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("TS_TAILNET_REACH_FILE", file)
++	clear := func() {
++		proxyTailnetReach.Store(nil)
++		proxyPeerBehind.Store(nil)
++		proxyOwnAddr.Store(nil)
++		proxyUDPOpen.Store(nil)
++		proxyPolicyKnown.Store(nil)
++		proxyClosed.Store(nil)
++		proxyRoute.Store(nil)
++		proxyHealth.Store(nil)
++	}
++	t.Cleanup(clear)
++	quiet := func(string, ...any) {}
++	src := netip.MustParseAddrPort("100.64.0.9:1234")
++	for _, netstackOnly := range []bool{true, false} {
++		clear()
++		ns, err := netstack.Create(quiet, new(tstun.Wrapper), struct{ wgengine.Engine }{}, new(magicsock.Conn),
++			new(tsdial.Dialer), nil, new(proxymap.Mapper)) // opens nothing
++		if err != nil {
++			t.Fatal(err)
++		}
++		ns.ProcessLocalIPs = netstackOnly
++		guardLoopback(quiet, ns, ht)
++		for dst, want := range map[string]bool{
++			"127.0.0.1:41001": netstackOnly,
++			"127.0.0.1:41002": false,
++			"192.0.2.1:41001": false,
++		} {
++			if h, refused := ns.GetTCPHandlerForFlow(src, netip.MustParseAddrPort(dst)); h != nil || refused != want {
++				t.Errorf("netstack only: %v, TCP to %s: refused = %v", netstackOnly, dst, refused)
++			}
++		}
++		if known := proxyPolicyKnown.Load() != nil && proxyClosed.Load() != nil && proxyRoute.Load() != nil &&
++			proxyHealth.Load() == ht; known != netstackOnly {
++			t.Errorf("netstack only: %v, but the proxies can ask: %v", netstackOnly, known)
++		}
++		ns.Close()
++	}
++}
++
++// The daemons of all accounts refuse what they would pass on to the ports of
++// TailSocks at any address of this computer. Other ports and hosts stay.
++func TestLANRefusesHost(t *testing.T) {
++	ht := health.NewTracker(eventbustest.NewBus(t))
++	ht.SetIPNState("Running", true)
++	file := filepath.Join(t.TempDir(), "policy")
++	relays := filepath.Join(t.TempDir(), "one.")
++	if err := os.WriteFile(relays+"41009", nil, 0o600); err != nil {
++		t.Fatal(err)
++	}
++	read := func() ([]lanaddr.Interface, error) {
++		return []lanaddr.Interface{lanIface("en0", 4, "192.168.1.5/24", "fd12::5/64")}, nil
++	}
++	for _, mode := range []string{"default", "strict"} {
++		if err := os.WriteFile(file, []byte("mode "+mode+"\nclose tcp 41001\n"), 0o600); err != nil {
++			t.Fatal(err)
++		}
++		a := newDesktopReach(func(string, ...any) {}, file, &udpRelays{prefix: relays}, ht)
++		for _, tt := range []struct {
++			proto ipproto.Proto
++			dst   string
++			want  bool
++		}{
++			{ipproto.TCP, "192.168.1.5:41001", true},
++			{ipproto.TCP, "[fd12::5]:41001", true},
++			{ipproto.UDP, "192.168.1.5:41009", true},
++			{ipproto.TCP, "192.168.1.5:22", false},
++			{ipproto.UDP, "192.168.1.5:41001", false},
++			{ipproto.TCP, "192.168.1.6:41001", false},
++			{ipproto.TCP, "8.8.8.8:41001", false},
++		} {
++			if got := a.refusesHost(tt.proto, netip.MustParseAddrPort(tt.dst), read); got != tt.want {
++				t.Errorf("%s: %v %s: refused = %v", mode, tt.proto, tt.dst, got)
++			}
++		}
++		if !a.refusesHost(ipproto.TCP, netip.MustParseAddrPort("192.168.1.6:41001"),
++			func() ([]lanaddr.Interface, error) { return nil, errors.New("no answer") }) {
++			t.Error("without the addresses it is not refused")
++		}
++		if err := os.Remove(file); err != nil {
++			t.Fatal(err)
++		}
++		a.expire()
++		if !a.refusesHost(ipproto.TCP, netip.MustParseAddrPort("192.168.1.5:22"), read) {
++			t.Error("without the policy it is not refused")
++		}
++		if a.refusesHost(ipproto.TCP, netip.MustParseAddrPort("192.168.1.6:22"), read) {
++			t.Error("without the policy another computer is refused")
++		}
++	}
++}
+--- /dev/null
++++ b/cmd/tailscaled/lan_sleep.go
+@@ -0,0 +1,103 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_outboundproxy
++
++package main
++
++// TailSocks Desktop: sleep, for lan_proxy.go.
++//
++// After sleep, addresses stay open if checks still confirm the same chosen
++// interface and address, and close with the reason if not certain. netmon
++// notices network changes only up to 15 seconds later, and not a short sleep.
++// So the clocks are also compared before anything opens, for each new
++// connection and each UDP port, and before the state is told. What they do not
++// notice is in lanaddr.Clocks. Connections that are already open end once any
++// of this closes their address.
++
++import (
++	"errors"
++	"fmt"
++	"sync"
++
++	"tailscale.com/net/lanaddr"
++)
++
++// lanSlept is the problem after sleep.
++func lanSlept(err error) lanProblem {
++	why := errors.New("this computer was asleep, so it can be in another network now, with the same address")
++	if err != nil {
++		why = fmt.Errorf("%w (%w)", why, err)
++	}
++	return lanProblem{lanClosedSleep, why}
++}
++
++// lanSleep notices sleep since the layer has read the clocks. Without them it
++// never finds a problem, and then only netmon does: the layer is older.
++type lanSleep struct {
++	read func() (lanaddr.Clocks, error) // replaced in tests
++
++	mu   sync.Mutex
++	last lanaddr.Clocks // when they last agreed
++}
++
++func newLANSleep(cfg *lanConfig) *lanSleep {
++	s := &lanSleep{read: lanaddr.ReadClocks}
++	if !cfg.Return { // then sleep does not matter
++		s.last = cfg.Clocks
++	}
++	return s
++}
++
++func (s *lanSleep) active() bool {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.last != nil
++}
++
++// problem returns none if this computer has certainly not slept, as far as
++// the clocks show.
++func (s *lanSleep) problem() lanProblem {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.last == nil {
++		return lanProblem{}
++	}
++	now, err := s.read()
++	if err == nil {
++		err = s.last.Agree(now)
++	}
++	switch {
++	case errors.Is(err, lanaddr.ErrSlept):
++		s.last = now
++		return lanSlept(err)
++	case err != nil:
++		return lanProblem{lanClosedUnknown, fmt.Errorf("it is not known whether this computer was asleep: %w", err)}
++	}
++	// What the wall clock may be off by grows with the time since then. So a
++	// short sleep that only it shows would be missed after a long time.
++	s.last = now
++	return lanProblem{}
++}
++
++// checkSleep closes what is not certain to be in the same network after sleep.
++func (p *lanProxy) checkSleep() {
++	if !p.sleep.active() {
++		return
++	}
++	ifaces, readErr := p.read()
++	p.checkSleepWith(ifaces, readErr)
++}
++
++func (p *lanProxy) checkSleepWith(ifaces []lanaddr.Interface, readErr error) {
++	if !p.sleep.active() {
++		return
++	}
++	if slept := p.sleep.problem(); slept.code != "" {
++		p.checkWith(ifaces, readErr, slept, false)
++	}
++}
++
++// checksSleep says that "open" in the state also means that there was no sleep
++// since the layer has read the clocks, or that it does not matter.
++func (p *lanProxy) checksSleep() bool { return p.cfg.Return || p.cfg.Clocks != nil }
+--- /dev/null
++++ b/cmd/tailscaled/lan_sleep_test.go
+@@ -0,0 +1,203 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_outboundproxy && !ts_omit_netstack
++
++package main
++
++import (
++	"errors"
++	"net"
++	"net/netip"
++	"os"
++	"slices"
++	"strings"
++	"testing"
++	"time"
++
++	"tailscale.com/net/lanaddr"
++)
++
++// lanClocks are fake ones: awake, with sleep, and the wall clock.
++type lanClocks struct {
++	now lanaddr.Clocks
++	err error
++}
++
++func (c *lanClocks) read() (lanaddr.Clocks, error) { return slices.Clone(c.now), c.err }
++
++func (c *lanClocks) goOn(awake, sleep time.Duration) {
++	c.now = lanaddr.Clocks{c.now[0] + awake, c.now[1] + awake + sleep, c.now[2] + awake + sleep}
++}
++
++func newLANSleepTest(t *testing.T, cfg lanConfig) (*lanTest, *lanClocks) {
++	c := &lanClocks{now: lanaddr.Clocks{time.Hour, 2 * time.Hour, 3 * time.Hour}}
++	cfg.Addresses = []lanaddr.Address{lanV4, lanBr}
++	l := newLANTest(t, cfg)
++	l.p.sleep.read = c.read
++	return l, c
++}
++
++// Nobody has told that this computer was asleep. Each of these stays open if
++// the chosen interface and address stayed the same, and closes with the reason
++// otherwise (other interface, gone address, or unreadable clocks). Without sleep,
++// and with "return" or an older layer, all of it goes on.
++func TestLANNoticesSleep(t *testing.T) {
++	before := lanaddr.Clocks{time.Hour, 2 * time.Hour, 3 * time.Hour}
++	checks := map[string]func(l *lanTest) (refused bool){
++		"a connection": func(l *lanTest) bool {
++			c := l.dial(lanV4, 41001, "192.168.1.9")
++			if c == nil {
++				l.t.Fatal("there is no listener")
++			}
++			defer c.Close()
++			got := make(chan error, 1)
++			go func() { _, err := l.served[0][0].Accept(); got <- err }()
++			select {
++			case err := <-got:
++				return err != nil
++			case <-time.After(5 * time.Second):
++				l.t.Fatal("neither accepted nor closed")
++				return false
++			}
++		},
++		"a UDP port": func(l *lanTest) bool {
++			pc, err := proxyUDPListen(&lanTestConn{nil, netip.MustParseAddrPort("192.168.1.5:41001"), netip.MustParseAddrPort("192.168.1.9:50000")})
++			if err == nil {
++				pc.Close()
++			}
++			return err != nil && len(l.udp) == 0 && (strings.Contains(err.Error(), "asleep") || strings.Contains(err.Error(), "another interface"))
++		},
++		"the state": func(l *lanTest) bool {
++			s := l.p.answer()
++			return !s.Addresses[0].Open && !s.Addresses[1].Open
++		},
++		"a look": func(l *lanTest) bool { l.p.look(false); return l.p.at[0].open == nil },
++	}
++	for name, check := range checks {
++		for _, tt := range []struct {
++			what      string
++			cfg       lanConfig
++			sleep     time.Duration
++			err       error
++			moveIface bool
++			why       string
++		}{
++			{"asleep, same network", lanConfig{Clocks: before}, 2 * time.Second, nil, false, ""},
++			{"asleep, other interface", lanConfig{Clocks: before}, 2 * time.Second, nil, true, lanClosedAddress},
++			{"the clocks cannot be read", lanConfig{Clocks: before}, 0, errors.New("no clock, asleep"), false, lanClosedUnknown},
++			{"CONTROL: awake", lanConfig{Clocks: before}, 0, nil, false, ""},
++			{"with return", lanConfig{Clocks: before, Return: true}, time.Hour, nil, false, ""},
++			{"an older layer", lanConfig{}, time.Hour, nil, false, ""},
++		} {
++			l, c := newLANSleepTest(t, tt.cfg)
++			l.p.look(true)
++			l.want("at first", "", "")
++			c.goOn(time.Hour, tt.sleep)
++			c.err = tt.err
++			if tt.moveIface {
++				l.set(func() {
++					l.ifaces[0].Index++
++					l.ifaces[1].Index++
++				})
++			}
++			if refused := check(l); refused != (tt.why != "") {
++				t.Errorf("%s, %s: refused: %v", name, tt.what, refused)
++			}
++			l.want(name+", "+tt.what, tt.why, tt.why)
++			if open := l.dial(lanBr, 41002, "192.168.64.9") != nil; open != (tt.why == "") {
++				t.Errorf("%s, %s: the other address is open: %v", name, tt.what, open)
++			}
++			if tt.why != "" {
++				c.err = nil
++				l.p.look(true)
++				if tt.why == lanClosedAddress {
++					l.want("later", tt.why, tt.why)
++				}
++			}
++			l.p.closeAll(lanProblem{lanClosedUnknown, errors.New("next")})
++		}
++	}
++}
++
++// The time since the layer has read the clocks counts too: nothing is opened
++// if this computer was asleep on the way here, not even for a moment.
++func TestLANSleepBeforeOpening(t *testing.T) {
++	before := lanaddr.Clocks{time.Hour, 2 * time.Hour, 3 * time.Hour}
++	for _, tt := range []struct {
++		what string
++		cfg  lanConfig
++		why  string
++	}{
++		{"asleep", lanConfig{Clocks: before}, lanClosedSleep},
++		{"with return", lanConfig{Clocks: before, Return: true}, ""},
++		{"an older layer", lanConfig{}, ""},
++		{"clocks of something else", lanConfig{Clocks: before[:1]}, lanClosedUnknown},
++		{"no clocks in the list", lanConfig{Clocks: lanaddr.Clocks{}}, lanClosedUnknown},
++	} {
++		l, c := newLANSleepTest(t, tt.cfg)
++		c.goOn(time.Second, 5*time.Second)
++		l.p.look(true)
++		l.want(tt.what, tt.why, tt.why)
++		if (len(l.lns) == 0) != (tt.why != "") {
++			t.Errorf("%s: %d ports were opened", tt.what, len(l.lns))
++		}
++	}
++}
++
++// The wall clock can be a little off for as long as it runs. A short sleep
++// that only it shows is still noticed after that.
++func TestLANSleepLongRun(t *testing.T) {
++	l, c := newLANSleepTest(t, lanConfig{Clocks: lanaddr.Clocks{time.Hour, 2 * time.Hour, 3 * time.Hour}})
++	l.p.look(true)
++	for range 1000 {
++		c.goOn(time.Hour, 0)
++		c.now[2] += 500 * time.Millisecond
++		l.p.answer()
++	}
++	l.want("after a thousand hours", "", "")
++	c.goOn(time.Minute, 0)
++	c.now[2] += 5 * time.Second
++	l.p.answer()
++	l.want("asleep", lanClosedSleep, lanClosedSleep)
++}
++
++// "open" only means that there was no sleep if that was checked.
++func TestLANSleepChecked(t *testing.T) {
++	for _, tt := range []struct {
++		cfg  lanConfig
++		want bool
++	}{
++		{lanConfig{Clocks: lanaddr.Clocks{time.Hour, 2 * time.Hour, 3 * time.Hour}}, true},
++		{lanConfig{Return: true}, true},
++		{lanConfig{}, false},
++	} {
++		l, _ := newLANSleepTest(t, tt.cfg)
++		l.p.look(true)
++		if s := l.p.answer(); s.SleepChecked != tt.want || !s.Addresses[0].Open {
++			t.Errorf("%+v: %+v", tt.cfg, s)
++		}
++	}
++	if s := (*lanProxy)(nil).answer(); s.SleepChecked || len(s.Addresses) != 0 {
++		t.Errorf("without TS_LAN_PROXY: %+v", s)
++	}
++}
++
++// The clocks come from TS_LAN_PROXY, and an older layer sends none.
++func TestLANConfigClocks(t *testing.T) {
++	const start = `{"addresses":[{"interface":"en0","address":"192.168.1.5"}],"nodes":"/x"`
++	for s, want := range map[string]lanaddr.Clocks{start + `}`: nil, start + `,"clocks":[1,2,3]}`: {1, 2, 3}} {
++		cfg, err := parseLANConfig(s, "secret")
++		if err != nil || !slices.Equal(cfg.Clocks, want) || (cfg.Clocks == nil) != (want == nil) {
++			t.Errorf("%s: %+v, %v", s, cfg, err)
++			continue
++		}
++		p := newLANProxy(t.Logf, cfg, 1, 2, func(net.Listener, net.Listener) { t.Error("served") })
++		if !slices.Equal(p.sleep.last, want) {
++			t.Errorf("%s: it starts from %v", s, p.sleep.last)
++		}
++	}
++	if os.Getenv("TS_LAN_PROXY") != "" {
++		t.Error("the test's own environment has it")
++	}
++}
+--- a/cmd/tailscaled/proxy.go
++++ b/cmd/tailscaled/proxy.go
+@@ -49,6 +49,12 @@ func registerOutboundProxyFlags() {
+ func outboundProxyListen() proxyStartFunc {
+ 	socksAddr, httpAddr := args.socksAddr, args.httpProxyAddr
+ 
++	// TailSocks desktop: see lan_proxy.go. Not envknob: it logs the values.
++	lan, err := parseLANConfig(os.Getenv("TS_LAN_PROXY"), os.Getenv("TS_SOCKS5_PASS"))
++	if err != nil {
++		log.Fatalf("proxies: %v", err)
++	}
++
+ 	if httpAddr != "" { // before anything listens
+ 		if err := checkProxyAuth(httpProxyCredentials()); err != nil {
+ 			log.Fatalf("HTTP proxy: %v", err)
+@@ -56,17 +62,17 @@ func outboundProxyListen() proxyStartFunc {
+ 	}
+ 
+ 	if socksAddr == httpAddr && socksAddr != "" && !strings.HasSuffix(socksAddr, ":0") {
+-		ln, err := net.Listen("tcp", socksAddr)
++		ln, err := listenLoopback(socksAddr)
+ 		if err != nil {
+ 			log.Fatalf("proxy listener: %v", err)
+ 		}
+-		return mkProxyStartFunc(proxymux.SplitSOCKSAndHTTP(ln))
++		socksListener, httpListener := proxymux.SplitSOCKSAndHTTP(ln)
++		return mkProxyStartFunc(socksListener, httpListener, lan)
+ 	}
+ 
+ 	var socksListener, httpListener net.Listener
+-	var err error
+ 	if socksAddr != "" {
+-		socksListener, err = net.Listen("tcp", socksAddr)
++		socksListener, err = listenLoopback(socksAddr)
+ 		if err != nil {
+ 			log.Fatalf("SOCKS5 listener: %v", err)
+ 		}
+@@ -77,7 +83,7 @@ func outboundProxyListen() proxyStartFunc {
+ 		}
+ 	}
+ 	if httpAddr != "" {
+-		httpListener, err = net.Listen("tcp", httpAddr)
++		httpListener, err = listenLoopback(httpAddr)
+ 		if err != nil {
+ 			log.Fatalf("HTTP proxy listener: %v", err)
+ 		}
+@@ -88,42 +94,28 @@ func outboundProxyListen() proxyStartFunc {
+ 		}
+ 	}
+ 
+-	return mkProxyStartFunc(socksListener, httpListener)
++	return mkProxyStartFunc(socksListener, httpListener, lan)
+ }
+ 
+-func mkProxyStartFunc(socksListener, httpListener net.Listener) proxyStartFunc {
++func mkProxyStartFunc(socksListener, httpListener net.Listener, lan *lanConfig) proxyStartFunc {
+ 	return func(logf logger.Logf, dialer *tsdial.Dialer) {
+ 		var addrs []string
++		var lanHTTP *http.Server // TailSocks desktop: the same proxies, see lan_proxy.go
++		var lanSOCKS *socks5.Server
++		var lanPorts [2]uint16
+ 		if httpListener != nil {
+-			peers := newProxyPeers(logger.WithPrefix(logf, "http proxy: "), httpListener)
+-			h := httpProxyHandler(guardProxyDial(httpListener, dialer.UserDial),
+-				newProxyTransports(httpListener, dialer, dialer.UserDial))
+-			// Not envknob: it logs the values. The peers' check comes first, so
+-			// a closed proxy tells a peer nothing about the password.
+-			user, pass := httpProxyCredentials()
+-			h = requireProxyAuth(user, pass, h)
+-			hs := &http.Server{
+-				Handler:     peers.handler(h),
+-				ConnContext: httpConnContext,
+-			}
++			var hs *http.Server
++			hs, lanHTTP = newHTTPProxy(logf, httpListener, dialer)
++			lanPorts[1] = listenerPort(httpListener.Addr())
+ 			go func() {
+ 				log.Fatalf("HTTP proxy exited: %v", hs.Serve(httpListener))
+ 			}()
+ 			addrs = append(addrs, httpListener.Addr().String())
+ 		}
+ 		if socksListener != nil {
+-			ss := &socks5.Server{
+-				Username: os.Getenv("TS_SOCKS5_USER"),
+-				Password: os.Getenv("TS_SOCKS5_PASS"),
+-				Logf:   logger.WithPrefix(logf, "socks5: "),
+-				Dialer: ownUDPRelays.guardDial(guardProxyDial(socksListener, dialer.UserDial)),
+-
+-				UDPSender:   ownUDPRelays.sender,
+-				OnUDPListen: ownUDPRelays.opened,
+-				UDPContext:  proxyUDPContext,
+-				UDPBindAddr: proxyUDPBindAddr,
+-				Admit:       newProxyPeers(logger.WithPrefix(logf, "socks5: "), socksListener).admit,
+-			}
++			ss := newSOCKSProxy(logf, socksListener, dialer)
++			lanSOCKS = ss
++			lanPorts[0] = listenerPort(socksListener.Addr())
+ 			ownUDPRelays.socks.Store(uint32(listenerPort(socksListener.Addr())))
+ 			go func() {
+ 				log.Fatalf("SOCKS5 server exited: %v", ss.Serve(socksListener))
+@@ -133,6 +125,53 @@ func mkProxyStartFunc(socksListener, httpListener net.Listener) proxyStartFunc {
+ 		if set, ok := feature.HookProxySetSelfProxy.GetOk(); ok {
+ 			set(addrs...)
+ 		}
++		if lan != nil {
++			p := newLANProxy(logger.WithPrefix(logf, "lan proxy: "), lan, lanPorts[0], lanPorts[1], func(socksLn, httpLn net.Listener) {
++				if socksLn != nil {
++					go lanSOCKS.Serve(socksLn) // until it is closed
++				}
++				if httpLn != nil {
++					go lanHTTP.Serve(httpLn)
++				}
++			})
++			ownLANProxy.Store(p)
++			p.start(dialer.NetMon())
++		}
++	}
++}
++
++// newHTTPProxy returns the HTTP proxy for ln. TailSocks desktop: lan is the
++// same one for the clients of lan_proxy.go.
++func newHTTPProxy(logf logger.Logf, ln net.Listener, dialer *tsdial.Dialer) (local, lan *http.Server) {
++	peers := newProxyPeers(logger.WithPrefix(logf, "http proxy: "), ln)
++	proxy := httpProxyHandler(guardProxyDial(ln, dialer.UserDial),
++		newProxyTransports(ln, dialer, dialer.UserDial))
++	// Not envknob: it logs the values. The peers' check comes first, so
++	// a closed proxy tells a peer nothing about the password.
++	user, pass := httpProxyCredentials()
++	h := peers.handler(requireProxyAuth(user, pass, proxy))
++	// The local network always gives the password, also when
++	// TS_HTTP_PROXY_AUTH=0 leaves the local proxy without one: parseLANConfig
++	// needs it.
++	lanH := peers.handler(requireProxyAuth(os.Getenv("TS_SOCKS5_USER"), os.Getenv("TS_SOCKS5_PASS"), proxy))
++	return &http.Server{Handler: h, ConnContext: httpConnContext}, newLANHTTP(lanH)
++}
++
++// newSOCKSProxy returns the SOCKS5 proxy for ln. TailSocks desktop: it also
++// serves the clients of lan_proxy.go.
++func newSOCKSProxy(logf logger.Logf, ln net.Listener, dialer *tsdial.Dialer) *socks5.Server {
++	return &socks5.Server{
++		Username: os.Getenv("TS_SOCKS5_USER"),
++		Password: os.Getenv("TS_SOCKS5_PASS"),
++		Logf:     logger.WithPrefix(logf, "socks5: "),
++		Dialer:   ownUDPRelays.guardDial(guardProxyDial(ln, dialer.UserDial)),
++
++		UDPSender:   ownUDPRelays.sender,
++		OnUDPListen: ownUDPRelays.opened,
++		UDPContext:  proxyUDPContext,
++		UDPBindAddr: proxyUDPBindAddr,
++		Admit:       newProxyPeers(logger.WithPrefix(logf, "socks5: "), ln).admit,
++		UDPListen:   proxyUDPListen,
+ 	}
+ }
+ 
+--- a/cmd/tailscaled/proxy_auth.go
++++ b/cmd/tailscaled/proxy_auth.go
+@@ -60,6 +60,7 @@
+ 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ 		got := sha256.Sum256(proxyCredentials(r.Header["Proxy-Authorization"]))
+ 		if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
++			lanRefused(w, r) // TailSocks desktop: see lan_http.go
+ 			w.Header().Set("Proxy-Authenticate", `Basic realm="TailSocks", charset="UTF-8"`)
+ 			http.Error(w, "this proxy needs a user name and a password", http.StatusProxyAuthRequired)
+ 			return
+--- a/cmd/tailscaled/proxy_auth_test.go
++++ b/cmd/tailscaled/proxy_auth_test.go
+@@ -439,7 +439,7 @@
+ 		}
+ 		d := tsdial.NewDialer(netmon.NewStatic())
+ 		d.Logf = func(string, ...any) {}
+-		mkProxyStartFunc(ln[0], ln[1])(d.Logf, d)
++		mkProxyStartFunc(ln[0], ln[1], nil)(d.Logf, d)
+ 
+ 		for _, c := range []struct {
+ 			name string
+--- a/cmd/tailscaled/proxy_guard.go
++++ b/cmd/tailscaled/proxy_guard.go
+@@ -53,7 +53,11 @@
+ 		return dial
+ 	}
+ 	guarded, guards := refuseLoopback(dial), proxyGuards(ln)
++	lan := lanDial(dial)
+ 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
++		if proxyFromLAN(ctx) { // TailSocks desktop: see lan_proxy.go
++			return lan(ctx, network, addr)
++		}
+ 		if guards(ctx) {
+ 			return guarded(ctx, network, addr)
+ 		}
+--- a/cmd/tailscaled/proxy_peers.go
++++ b/cmd/tailscaled/proxy_peers.go
+@@ -98,6 +98,9 @@
+ // and the proxy is closed to the tailnet. Until release is called, c is closed
+ // when that happens.
+ func (p *proxyPeers) enter(ctx context.Context, c *proxyClient) (_ context.Context, release func(), _ error) {
++	if connFromLAN(c.conn) { // TailSocks desktop: lan_proxy.go has let it in
++		return context.WithValue(ctx, proxyLANKey{}, true), func() {}, nil
++	}
+ 	peer := c.peer()
+ 	if !peer.IsValid() {
+ 		return ctx, func() {}, nil
+@@ -178,6 +181,11 @@
+ 			return
+ 		}
+ 		defer release()
++		if proxyFromLAN(ctx) {
++			// TailSocks desktop: the sites do not learn the client's
++			// address in its own network. Nil stops ReverseProxy.
++			r.Header["X-Forwarded-For"] = nil
++		}
+ 		h.ServeHTTP(w, r.WithContext(ctx))
+ 	})
+ }
+@@ -189,13 +197,18 @@
+ type proxyTransports struct {
+ 	guards         func(ctx context.Context) bool
+ 	plain, guarded http.RoundTripper
++	lan            http.RoundTripper // TailSocks desktop: only for the clients of lan_proxy.go
+ }
+ 
+ func newProxyTransports(ln net.Listener, dialer *tsdial.Dialer, dial proxyDialFunc) http.RoundTripper {
+-	return &proxyTransports{proxyGuards(ln), dialer.ProxyTransport(dial), dialer.ProxyTransport(refuseLoopback(dial))}
++	return &proxyTransports{proxyGuards(ln), dialer.ProxyTransport(dial), dialer.ProxyTransport(refuseLoopback(dial)),
++		dialer.ProxyTransport(lanDial(dial))}
+ }
+ 
+ func (t *proxyTransports) RoundTrip(r *http.Request) (*http.Response, error) {
++	if proxyFromLAN(r.Context()) {
++		return t.lan.RoundTrip(r)
++	}
+ 	if t.guards(r.Context()) {
+ 		return t.guarded.RoundTrip(r)
+ 	}
+--- a/cmd/tailscaled/proxy_peers_test.go
++++ b/cmd/tailscaled/proxy_peers_test.go
+@@ -422,6 +422,10 @@
+ 	addr string
+ }
+ 
++func (c fakeConn) LocalAddr() net.Addr {
++	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:48115"))
++}
++
+ func (c fakeConn) RemoteAddr() net.Addr {
+ 	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(c.addr))
+ }
+--- a/cmd/tailscaled/proxy_reach.go
++++ b/cmd/tailscaled/proxy_reach.go
+@@ -6,6 +6,10 @@
+ import (
+ 	"net/netip"
+ 	"sync/atomic"
++
++	"tailscale.com/health"
++	"tailscale.com/types/ipproto"
++	"tailscale.com/types/key"
+ )
+ 
+ // TailSocks: proxyTailnetReach answers whether the tailnet may reach a TCP
+@@ -28,6 +32,17 @@
+ 
+ 	// proxyOwnAddr answers at which address a peer reaches this node.
+ 	proxyOwnAddr atomic.Pointer[func(peer netip.Addr) netip.Addr]
++)
++
++// TailSocks Desktop: what lan_proxy.go asks, set only on a computer with
++// userspace networking. proxyPolicyKnown says why the policy is not known, if
++// so. proxyClosed returns which ports belong to TailSocks and are closed by
++// name, or may be. proxyRoute is netstack.Impl.RouteTo.
++var (
++	proxyPolicyKnown atomic.Pointer[func() error]
++	proxyClosed      atomic.Pointer[func() func(proto ipproto.Proto, port uint16) bool]
++	proxyRoute       atomic.Pointer[func(ip netip.Addr) (node key.NodePublic, bits int, self, ok bool)]
++	proxyHealth      atomic.Pointer[health.Tracker]
+ )
+ 
+ // proxyUDPSender is the SOCKS5 server's UDPSender: a datagram must come from
+--- /dev/null
++++ b/net/lanaddr/clocks.go
+@@ -0,0 +1,116 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package lanaddr
++
++import (
++	"errors"
++	"fmt"
++	"time"
++)
++
++// Clocks are readings of several clocks of the system at one moment. Some of
++// them stop while this computer sleeps and others do not, so after a sleep
++// they have not gone on by the same time. What the first two are is in the
++// file of each system. Nobody can set them. The third one, if it is there, is
++// the wall clock.
++//
++// On macOS its documentation says what the two clocks do, and that is enough.
++// For Linux and Windows that was not found in any source at hand when this
++// was written, so the wall clock is compared too, and every two of them must
++// agree. If one cannot be read, that is an error. Both close the proxies. A
++// time server that changes the speed of the wall clock is allowed for, but
++// setting it by more than that looks like sleep.
++//
++// Go's own monotonic clock would not do: on Windows it is InterruptTime
++// (runtime.nanotime1), and Go's source does not say what that does in sleep.
++//
++// This does not notice:
++//
++//   - Sleep that all the clocks count, or none of them. A virtual machine that
++//     its host pauses may be like that until its wall clock is corrected, and
++//     on Windows perhaps Modern Standby.
++//   - Sleep of less than clockLimit. Without a check in between, the wall
++//     clock alone also misses up to clockRate of the time since the last one.
++//   - Another network without any sleep, with the same address and interface.
++type Clocks []time.Duration
++
++const (
++	clockLimit = time.Second
++	clockRate  = 1000 // the wall clock may be wrong by a thousandth
++
++	// How long reading all of them may take, at most.
++	clockSpread = 100 * time.Millisecond
++)
++
++// ReadClocks reads all clocks of this system.
++func ReadClocks() (Clocks, error) { return readClocks(systemClocks) }
++
++func readClocks(read func() (Clocks, error)) (Clocks, error) {
++	for range 10 {
++		c, err := read()
++		if err != nil {
++			return nil, err
++		}
++		again, err := read()
++		if err != nil {
++			return nil, err
++		}
++		if err := c.check(again); err != nil {
++			return nil, err
++		}
++		// The second reading began after the first one had ended. So if this
++		// is short, nothing came in between the clocks of the first one.
++		if most, _ := c.advanced(again); most < clockSpread {
++			return c, nil
++		}
++	}
++	return nil, errors.New("the system's clocks cannot be read at the same time")
++}
++
++func (c Clocks) check(now Clocks) error {
++	if len(c) < 2 || len(c) > 3 || len(c) != len(now) {
++		return errors.New("these are not the clocks of this system")
++	}
++	return nil
++}
++
++// advanced returns by how much the clocks have gone on.
++func (c Clocks) advanced(now Clocks) (most time.Duration, all []time.Duration) {
++	for i := range c {
++		d := now[i] - c[i]
++		all = append(all, d)
++		most = max(most, d)
++	}
++	return most, all
++}
++
++// ErrSlept is wrapped by the errors of [Clocks.Agree] if the clocks do not
++// agree.
++var ErrSlept = errors.New("this computer was asleep, or its clock was set")
++
++// Agree returns an error if the clocks have not all gone on by the same time
++// until now, or if that is not known.
++func (c Clocks) Agree(now Clocks) error {
++	if err := c.check(now); err != nil {
++		return err
++	}
++	most, all := c.advanced(now)
++	for i := range all {
++		for j := range i {
++			limit := clockLimit
++			if i == 2 { // the wall clock
++				limit += most / clockRate
++			}
++			if diff := (all[i] - all[j]).Abs(); diff > limit {
++				return fmt.Errorf("%w: %v", ErrSlept, diff.Round(time.Millisecond))
++			}
++		}
++	}
++	for _, d := range all[:2] {
++		if d < 0 { // they never go back, except with a new start
++			return ErrSlept
++		}
++	}
++	return nil
++}
+--- /dev/null
++++ b/net/lanaddr/clocks_darwin.go
+@@ -0,0 +1,29 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build darwin && !ios
++
++package lanaddr
++
++import (
++	"time"
++
++	"golang.org/x/sys/unix"
++)
++
++// systemClocks are the two that clock_gettime(3) describes: CLOCK_UPTIME_RAW
++// "does not increment while the system is asleep", and goes on otherwise "in
++// the same manner as CLOCK_MONOTONIC_RAW", which also goes on in sleep.
++// Neither is adjusted, and only CLOCK_REALTIME can be set. Anybody can read
++// them, since macOS 10.12.
++func systemClocks() (Clocks, error) {
++	var all Clocks
++	for _, id := range []int32{unix.CLOCK_UPTIME_RAW, unix.CLOCK_MONOTONIC_RAW} {
++		var t unix.Timespec
++		if err := unix.ClockGettime(id, &t); err != nil {
++			return nil, err
++		}
++		all = append(all, time.Duration(t.Nano()))
++	}
++	return all, nil
++}
+--- /dev/null
++++ b/net/lanaddr/clocks_linux.go
+@@ -0,0 +1,27 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build linux && !android
++
++package lanaddr
++
++import (
++	"time"
++
++	"golang.org/x/sys/unix"
++)
++
++// systemClocks expects that CLOCK_MONOTONIC stops in sleep, that CLOCK_BOOTTIME
++// does not, and that nobody can set them. The kernel's headers only name them,
++// so the wall clock is there as well, see [Clocks].
++func systemClocks() (Clocks, error) {
++	var all Clocks
++	for _, id := range []int32{unix.CLOCK_MONOTONIC, unix.CLOCK_BOOTTIME, unix.CLOCK_REALTIME} {
++		var t unix.Timespec
++		if err := unix.ClockGettime(id, &t); err != nil {
++			return nil, err
++		}
++		all = append(all, time.Duration(t.Nano()))
++	}
++	return all, nil
++}
+--- /dev/null
++++ b/net/lanaddr/clocks_other.go
+@@ -0,0 +1,8 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !windows && (!linux || android) && (!darwin || ios)
++
++package lanaddr
++
++func systemClocks() (Clocks, error) { return nil, errSystem }
+--- /dev/null
++++ b/net/lanaddr/clocks_test.go
+@@ -0,0 +1,115 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package lanaddr
++
++import (
++	"encoding/json"
++	"errors"
++	"runtime"
++	"slices"
++	"testing"
++	"time"
++)
++
++// Each way in which the clocks can go on differently looks like sleep,
++// whichever of them stops.
++func TestClocksAgree(t *testing.T) {
++	const s, hour = time.Second, time.Hour
++	start := Clocks{5 * hour, 9 * hour, 1000 * hour}
++	for _, tt := range []struct {
++		name string
++		by   []time.Duration
++		ok   bool
++	}{
++		{"nothing", []time.Duration{0, 0, 0}, true},
++		{"awake", []time.Duration{hour, hour, hour}, true},
++		{"the time of reading them", []time.Duration{s, s + s/10, s}, true},
++		{"sleep", []time.Duration{0, 5 * s, 5 * s}, false},
++		{"a short sleep after a long time", []time.Duration{100 * hour, 100*hour + 2*s, 100*hour + 2*s}, false},
++		{"sleep that only the wall clock counts", []time.Duration{0, 0, 5 * s}, false},
++		{"sleep that only the wall clock does not count", []time.Duration{5 * s, 5 * s, 0}, false},
++		{"a time server makes the wall clock faster", []time.Duration{hour, hour, hour + 3*s}, true},
++		{"and slower", []time.Duration{hour, hour, hour - 3*s}, true},
++		{"the wall clock is set", []time.Duration{hour, hour, hour + 60*s}, false},
++		{"and set back", []time.Duration{hour, hour, -hour}, false},
++		{"a new start", []time.Duration{-4 * hour, -4 * hour, hour}, false},
++		{"all went back", []time.Duration{-s, -s, -s}, false},
++	} {
++		now := slices.Clone(start)
++		for i, by := range tt.by {
++			now[i] += by
++		}
++		if err := start.Agree(now); (err == nil) != tt.ok || err != nil && !errors.Is(err, ErrSlept) {
++			t.Errorf("%s: %v", tt.name, err)
++		}
++		// With two clocks, as on macOS, only what they show counts.
++		two := tt.ok || tt.by[0] == tt.by[1] && tt.by[0] >= 0
++		if err := start[:2].Agree(now[:2]); (err == nil) != two {
++			t.Errorf("%s, two clocks: %v", tt.name, err)
++		}
++	}
++	for _, bad := range []Clocks{nil, {}, {1}, start[:2], {1, 2, 3, 4}} {
++		for _, err := range []error{start.Agree(bad), bad.Agree(start)} {
++			if err == nil || errors.Is(err, ErrSlept) {
++				t.Errorf("%v: %v", bad, err)
++			}
++		}
++	}
++}
++
++// If something comes in between, they are read again.
++func TestReadClocks(t *testing.T) {
++	now, reads := Clocks{0, 0}, 0
++	var steps []time.Duration
++	read := func() (Clocks, error) {
++		if reads < len(steps) {
++			now[0] += steps[reads]
++			now[1] += steps[reads]
++		}
++		reads++
++		return slices.Clone(now), nil
++	}
++	steps = []time.Duration{0, time.Second, 0, time.Millisecond}
++	if c, err := readClocks(read); err != nil || reads != 4 || c[0] != time.Second {
++		t.Errorf("%v, %v, read %d times", c, err, reads)
++	}
++	steps, reads = slices.Repeat([]time.Duration{time.Second}, 100), 0
++	if c, err := readClocks(read); err == nil {
++		t.Errorf("never at the same time: %v", c)
++	}
++	failed := errors.New("no such clock")
++	if _, err := readClocks(func() (Clocks, error) { return nil, failed }); !errors.Is(err, failed) {
++		t.Errorf("an error: %v", err)
++	}
++	if c, err := readClocks(func() (Clocks, error) { return Clocks{1}, nil }); err == nil {
++		t.Errorf("one clock: %v", c)
++	}
++}
++
++// The clocks of this computer can be read, agree, and survive being sent.
++func TestSystemClocks(t *testing.T) {
++	if !slices.Contains([]string{"darwin", "linux", "windows"}, runtime.GOOS) {
++		t.Skip("this system is not supported")
++	}
++	first, err := ReadClocks()
++	if err != nil {
++		t.Fatal(err)
++	}
++	b, err := json.Marshal(first)
++	var sent Clocks
++	if err = errors.Join(err, json.Unmarshal(b, &sent)); err != nil || !slices.Equal(sent, first) {
++		t.Fatalf("%s: %v, %v", b, sent, err)
++	}
++	time.Sleep(20 * time.Millisecond)
++	now, err := ReadClocks()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := sent.Agree(now); err != nil {
++		t.Errorf("%v, then %v: %v", sent, now, err)
++	}
++	if most, all := sent.advanced(now); most < 15*time.Millisecond {
++		t.Errorf("they do not go on: %v", all)
++	}
++}
+--- /dev/null
++++ b/net/lanaddr/clocks_windows.go
+@@ -0,0 +1,28 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package lanaddr
++
++import (
++	"fmt"
++	"time"
++	"unsafe"
++
++	"golang.org/x/sys/windows"
++)
++
++var queryUnbiasedInterruptTime = windows.NewLazySystemDLL("kernel32.dll").NewProc("QueryUnbiasedInterruptTime")
++
++// systemClocks expects that QueryUnbiasedInterruptTime stops in sleep, that
++// GetTickCount64 does not, and that nobody can set them. No description of
++// that was at hand, so the wall clock is there as well, see [Clocks].
++func systemClocks() (Clocks, error) {
++	if err := queryUnbiasedInterruptTime.Find(); err != nil {
++		return nil, err
++	}
++	var t uint64 // in 100 ns
++	if ok, _, err := queryUnbiasedInterruptTime.Call(uintptr(unsafe.Pointer(&t))); ok == 0 {
++		return nil, fmt.Errorf("QueryUnbiasedInterruptTime: %w", err)
++	}
++	return Clocks{time.Duration(t) * 100, windows.DurationSinceBoot(), time.Duration(time.Now().UnixNano())}, nil
++}
+--- /dev/null
++++ b/net/lanaddr/lanaddr.go
+@@ -0,0 +1,229 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++// Package lanaddr says at which addresses of this computer TailSocks may open
++// a proxy to the local network, and opens sockets that only that network
++// reaches. (TailSocks Desktop)
++//
++// An address is offered only if it is certain that its interface belongs to a
++// local network: Ethernet, Wi-Fi, or a bridge, hotspot or virtual switch. A
++// VPN's interface never is, and neither is one that is not known. How that is
++// recognised is in the file of each system. The address must also be a private
++// one: one that is public can be reached from the internet, and one from
++// Tailscale's ranges is some VPN's.
++//
++// The daemon decides with this package, and the layer only shows what the
++// daemon would accept.
++package lanaddr
++
++import (
++	"errors"
++	"fmt"
++	"net"
++	"net/netip"
++	"slices"
++	"strings"
++
++	"tailscale.com/net/tsaddr"
++)
++
++// Address is what the user chooses: an address, and the interface that it must
++// be on. Both stay the same or nothing is open.
++type Address struct {
++	Interface string     `json:"interface"`
++	Addr      netip.Addr `json:"address"`
++}
++
++func (a Address) String() string { return fmt.Sprintf("%v (%s)", a.Addr, a.Interface) }
++
++// Kind says what an interface of a local network is.
++type Kind string
++
++const (
++	Physical Kind = "physical" // Ethernet or Wi-Fi
++	Virtual  Kind = "virtual"  // a bridge, hotspot, or a network of virtual machines or containers
++)
++
++// ErrNotLocal is wrapped by the errors about an interface or an address that
++// is certainly not of a local network, or is not known.
++var ErrNotLocal = errors.New("not certainly an interface of a local network")
++
++// Interface is one of this computer's network interfaces.
++type Interface struct {
++	Name     string
++	Index    int
++	Up       bool
++	Loopback bool
++	Addrs    []netip.Prefix // without zones; IPv4 is never inside IPv6
++}
++
++// Read returns all interfaces. If one cannot be read, that is an error: it may
++// have an address that is asked for next.
++func Read() ([]Interface, error) {
++	ifaces, err := net.Interfaces()
++	if err != nil {
++		return nil, err
++	}
++	out := make([]Interface, 0, len(ifaces))
++	for _, ifi := range ifaces {
++		addrs, err := ifi.Addrs()
++		if err != nil {
++			return nil, fmt.Errorf("the addresses of %s: %w", ifi.Name, err)
++		}
++		i := Interface{
++			Name: ifi.Name, Index: ifi.Index,
++			Up:       ifi.Flags&net.FlagUp != 0,
++			Loopback: ifi.Flags&net.FlagLoopback != 0,
++		}
++		for _, a := range addrs {
++			n, ok := a.(*net.IPNet)
++			if !ok {
++				return nil, fmt.Errorf("an address of %s is a %T", ifi.Name, a)
++			}
++			ip, ok := netip.AddrFromSlice(n.IP)
++			if !ok {
++				return nil, fmt.Errorf("an address of %s cannot be read", ifi.Name)
++			}
++			ip = ip.Unmap()
++			bits, _ := n.Mask.Size()
++			if ip.Is4() && len(n.Mask) == net.IPv6len {
++				bits -= 96
++			}
++			i.Addrs = append(i.Addrs, netip.PrefixFrom(ip, bits))
++		}
++		out = append(out, i)
++	}
++	return out, nil
++}
++
++// CheckAddr returns why ip can never be opened, on any interface, or nil.
++func CheckAddr(ip netip.Addr) error {
++	switch {
++	case !ip.IsValid() || ip.Zone() != "" || ip.Is4In6():
++		return errors.New("this is not a plain IPv4 or IPv6 address")
++	case ip.IsUnspecified():
++		return errors.New("this stands for all addresses, also those of VPNs")
++	case ip.IsLoopback():
++		return errors.New("only this computer itself has this address")
++	case IsTailnet(ip):
++		return errors.New("addresses like this one belong to Tailscale or another VPN")
++	case !ip.IsPrivate():
++		return errors.New("this is not an address of a local network: only private IPv4 addresses, and IPv6 addresses from fc00::/7, can be opened")
++	}
++	return nil
++}
++
++// IsTailnet reports whether ip is in one of the ranges for tailnets, which
++// other VPNs use as well: 100.64.0.0/10 and fd7a:115c:a1e0::/48.
++func IsTailnet(ip netip.Addr) bool {
++	ip = ip.Unmap().WithZone("")
++	return tsaddr.CGNATRange().Contains(ip) || tsaddr.TailscaleULARange().Contains(ip)
++}
++
++// Find returns the interface with a. It is an error if the address is not
++// there, or on another interface, also only in addition: then it is not
++// certain which network would reach it.
++func Find(ifaces []Interface, a Address) (Interface, error) {
++	if err := CheckAddr(a.Addr); err != nil {
++		return Interface{}, err
++	}
++	var on []Interface
++	for _, i := range ifaces {
++		if slices.ContainsFunc(i.Addrs, func(p netip.Prefix) bool { return p.Addr() == a.Addr }) {
++			on = append(on, i)
++		}
++	}
++	switch {
++	case len(on) == 0:
++		return Interface{}, fmt.Errorf("this computer does not have the address %v now", a.Addr)
++	case len(on) > 1:
++		return Interface{}, fmt.Errorf("the address %v is on %d interfaces now", a.Addr, len(on))
++	case on[0].Name != a.Interface:
++		return Interface{}, fmt.Errorf("the address %v is on %s now, not on %s", a.Addr, on[0].Name, a.Interface)
++	case !on[0].Up:
++		return Interface{}, fmt.Errorf("%s is off now", a.Interface)
++	case on[0].Loopback:
++		return Interface{}, fmt.Errorf("%s: %w", a.Interface, ErrNotLocal)
++	}
++	return on[0], nil
++}
++
++// Offer is an address that can be opened now.
++type Offer struct {
++	Address
++	Kind Kind
++}
++
++// Offers returns what can be opened now. kindOf is KindOf, except in tests.
++// Interfaces for which it returns an error are left out.
++func Offers(ifaces []Interface, kindOf func(Interface) (Kind, error)) []Offer {
++	var out []Offer
++	for _, i := range ifaces {
++		var kind Kind
++		for _, p := range i.Addrs {
++			a := Address{i.Name, p.Addr()}
++			if _, err := Find(ifaces, a); err != nil {
++				continue
++			}
++			if kind == "" {
++				var err error
++				if kind, err = kindOf(i); err != nil {
++					break
++				}
++			}
++			out = append(out, Offer{a, kind})
++		}
++	}
++	slices.SortFunc(out, func(a, b Offer) int {
++		if a.Kind != b.Kind {
++			return strings.Compare(string(a.Kind), string(b.Kind)) // physical first
++		}
++		if a.Interface != b.Interface {
++			return strings.Compare(a.Interface, b.Interface)
++		}
++		return a.Addr.Compare(b.Addr) // IPv4 first
++	})
++	return out
++}
++
++// Owns reports whether ip leads to this computer itself: it is one of its
++// addresses, loopback, unspecified, or one that its own programs also get,
++// which are multicast and broadcast ones.
++func Owns(ifaces []Interface, ip netip.Addr) bool {
++	ip = ip.Unmap().WithZone("")
++	if !ip.IsValid() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() ||
++		ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}) || ip.Is4() && ip.As4()[0] == 0 {
++		return true
++	}
++	for _, i := range ifaces {
++		for _, p := range i.Addrs {
++			if p.Addr() == ip {
++				return true
++			}
++			// Also the first address of the network: it once was the
++			// broadcast address, and some systems still take it as one.
++			if p.IsValid() && p.Addr().Is4() && p.Bits() < 31 && p.Contains(ip) &&
++				(ip == p.Masked().Addr() || ip == lastOf(p)) {
++				return true
++			}
++		}
++	}
++	return false
++}
++
++// Has reports whether ip is an address of one of the interfaces.
++func Has(ifaces []Interface, ip netip.Addr) bool {
++	ip = ip.Unmap().WithZone("")
++	return slices.ContainsFunc(ifaces, func(i Interface) bool {
++		return slices.ContainsFunc(i.Addrs, func(p netip.Prefix) bool { return p.Addr() == ip })
++	})
++}
++
++// lastOf returns the last address of an IPv4 network.
++func lastOf(p netip.Prefix) netip.Addr {
++	b := p.Masked().Addr().As4()
++	for bit := p.Bits(); bit < 32; bit++ {
++		b[bit/8] |= 0x80 >> (bit % 8)
++	}
++	return netip.AddrFrom4(b)
++}
+--- /dev/null
++++ b/net/lanaddr/lanaddr_darwin.go
+@@ -0,0 +1,125 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build darwin && !ios
++
++package lanaddr
++
++// On macOS only a driver chooses the name of its interfaces, and nobody can
++// rename one. Together with the type that the system knows, the name says what
++// it is. Everything else is not offered: utun (Tailscale, NetBird, WireGuard
++// and TailSocks's own TUN), ipsec, ppp, tap and feth (ZeroTier), and also awdl,
++// llw, ap and anpi, which Apple uses for itself. A hotspot and Internet
++// Sharing have their address on a bridge.
++//
++// IP_BOUND_IF keeps the answers on the interface. So what comes in on another
++// one, such as a VPN's, never finishes the TCP handshake. It does not limit
++// what comes in, and UDP has no handshake. Therefore each datagram is asked on
++// which interface it came in.
++
++import (
++	"context"
++	"fmt"
++	"net"
++	"net/netip"
++	"strings"
++	"syscall"
++
++	"golang.org/x/net/ipv4"
++	"golang.org/x/net/ipv6"
++	"golang.org/x/net/route"
++	"golang.org/x/sys/unix"
++)
++
++// KindOf returns what i is, or why it is not offered.
++func KindOf(i Interface) (Kind, error) {
++	b, err := route.FetchRIB(unix.AF_UNSPEC, route.RIBTypeInterface, i.Index)
++	if err != nil {
++		return "", fmt.Errorf("%s: %w: %w", i.Name, ErrNotLocal, err)
++	}
++	msgs, err := route.ParseRIB(route.RIBTypeInterface, b)
++	if err != nil {
++		return "", fmt.Errorf("%s: %w: %w", i.Name, ErrNotLocal, err)
++	}
++	for _, m := range msgs {
++		im, ok := m.(*route.InterfaceMessage)
++		if !ok || im.Index != i.Index || im.Name != i.Name {
++			continue
++		}
++		for _, sys := range im.Sys() {
++			if metrics, ok := sys.(*route.InterfaceMetrics); ok {
++				return kindOfMac(i.Name, metrics.Type)
++			}
++		}
++	}
++	return "", fmt.Errorf("%s: %w: the system does not say what it is", i.Name, ErrNotLocal)
++}
++
++func listenConfig(i Interface) net.ListenConfig {
++	return net.ListenConfig{Control: func(network, _ string, c syscall.RawConn) error {
++		proto, opt := unix.IPPROTO_IP, unix.IP_BOUND_IF
++		if strings.HasSuffix(network, "6") {
++			proto, opt = unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF
++		}
++		var err error
++		if cerr := c.Control(func(fd uintptr) { err = unix.SetsockoptInt(int(fd), proto, opt, i.Index) }); cerr != nil {
++			return cerr
++		}
++		return err
++	}}
++}
++
++func listenUDP(ctx context.Context, i Interface, ip netip.Addr) (net.PacketConn, error) {
++	lc := listenConfig(i)
++	pc, err := lc.ListenPacket(ctx, udpNetwork(ip), netip.AddrPortFrom(ip, 0).String())
++	if err != nil {
++		return nil, err
++	}
++	c := &arrivedOn{PacketConn: pc, index: i.Index}
++	if ip.Is4() {
++		p := ipv4.NewPacketConn(pc)
++		err = p.SetControlMessage(ipv4.FlagInterface, true)
++		c.read = func(b []byte) (int, int, net.Addr, error) {
++			n, cm, from, err := p.ReadFrom(b)
++			if cm == nil {
++				return n, 0, from, err
++			}
++			return n, cm.IfIndex, from, err
++		}
++	} else {
++		p := ipv6.NewPacketConn(pc)
++		err = p.SetControlMessage(ipv6.FlagInterface, true)
++		c.read = func(b []byte) (int, int, net.Addr, error) {
++			n, cm, from, err := p.ReadFrom(b)
++			if cm == nil {
++				return n, 0, from, err
++			}
++			return n, cm.IfIndex, from, err
++		}
++	}
++	if err != nil {
++		pc.Close()
++		return nil, err
++	}
++	return c, nil
++}
++
++// arrivedOn drops what came in on another interface than index.
++type arrivedOn struct {
++	net.PacketConn
++	index int
++	read  func(b []byte) (n, index int, from net.Addr, err error)
++}
++
++func (c *arrivedOn) ReadFrom(b []byte) (int, net.Addr, error) {
++	for { // a read deadline also ends this
++		n, index, from, err := c.read(b)
++		if err != nil || index == c.index {
++			return n, from, err
++		}
++	}
++}
++
++func checkClient(Interface, netip.Addr, func(Interface) (Kind, error)) error { return nil }
++
++func checkUDP(func(Interface) (Kind, error)) error { return nil }
+--- /dev/null
++++ b/net/lanaddr/lanaddr_darwin_test.go
+@@ -0,0 +1,73 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build darwin && !ios
++
++package lanaddr
++
++import (
++	"context"
++	"net"
++	"net/netip"
++	"testing"
++	"time"
++)
++
++// What comes in on another interface does not get through. The ports are only
++// on 127.0.0.1, and what is sent there comes in on lo0. So a socket that is
++// bound to any other interface must not be reached, and the one that is bound
++// to lo0 is the control.
++func TestBoundToInterface(t *testing.T) {
++	ifaces, err := net.Interfaces()
++	if err != nil {
++		t.Fatal(err)
++	}
++	var lo, other *net.Interface
++	for i := range ifaces {
++		if ifaces[i].Flags&net.FlagLoopback != 0 {
++			lo = &ifaces[i]
++		} else if ifaces[i].Flags&net.FlagUp != 0 && other == nil {
++			other = &ifaces[i]
++		}
++	}
++	if lo == nil || other == nil {
++		t.Skip("there are no two interfaces")
++	}
++	for _, tt := range []struct {
++		on *net.Interface
++		ok bool
++	}{{lo, true}, {other, false}} {
++		i := Interface{Name: tt.on.Name, Index: tt.on.Index, Up: true}
++		lc := listenConfig(i)
++		ln, err := lc.Listen(context.Background(), "tcp4", "127.0.0.1:0")
++		if err != nil {
++			t.Fatal(err)
++		}
++		c, err := net.DialTimeout("tcp4", ln.Addr().String(), time.Second)
++		if (err == nil) != tt.ok {
++			t.Errorf("TCP, bound to %s: %v", i.Name, err)
++		}
++		if err == nil {
++			c.Close()
++		}
++		ln.Close()
++
++		pc, err := listenUDP(context.Background(), i, netip.MustParseAddr("127.0.0.1"))
++		if err != nil {
++			t.Fatal(err)
++		}
++		u, err := net.Dial("udp4", pc.LocalAddr().String())
++		if err != nil {
++			t.Fatal(err)
++		}
++		u.Write([]byte("hello"))
++		pc.SetReadDeadline(time.Now().Add(time.Second))
++		b := make([]byte, 16)
++		n, from, err := pc.ReadFrom(b)
++		if (err == nil) != tt.ok || tt.ok && (string(b[:n]) != "hello" || from.String() != u.LocalAddr().String()) {
++			t.Errorf("UDP, bound to %s: %q from %v, %v", i.Name, b[:n], from, err)
++		}
++		u.Close()
++		pc.Close()
++	}
++}
+--- /dev/null
++++ b/net/lanaddr/lanaddr_linux.go
+@@ -0,0 +1,47 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build linux && !android
++
++package lanaddr
++
++// What an interface is comes from sysfs, see sysfs.go. SO_BINDTODEVICE limits
++// what comes in and what goes out, for TCP and UDP. A user may set it since
++// Linux 5.7, and otherwise nothing is opened.
++
++import (
++	"context"
++	"fmt"
++	"net"
++	"net/netip"
++	"syscall"
++
++	"golang.org/x/sys/unix"
++)
++
++// KindOf returns what i is, or why it is not offered.
++func KindOf(i Interface) (Kind, error) { return kindInSysfs("/sys/class/net", i.Name, 0) }
++
++func listenConfig(i Interface) net.ListenConfig {
++	return net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
++		var err error
++		if cerr := c.Control(func(fd uintptr) {
++			err = unix.SetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE, i.Name)
++		}); cerr != nil {
++			return cerr
++		}
++		if err != nil {
++			return fmt.Errorf("the port cannot be limited to %s (this needs Linux 5.7 or newer): %w", i.Name, err)
++		}
++		return nil
++	}}
++}
++
++func listenUDP(ctx context.Context, i Interface, ip netip.Addr) (net.PacketConn, error) {
++	lc := listenConfig(i)
++	return lc.ListenPacket(ctx, udpNetwork(ip), netip.AddrPortFrom(ip, 0).String())
++}
++
++func checkClient(Interface, netip.Addr, func(Interface) (Kind, error)) error { return nil }
++
++func checkUDP(func(Interface) (Kind, error)) error { return nil }
+--- /dev/null
++++ b/net/lanaddr/lanaddr_other.go
+@@ -0,0 +1,34 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !windows && (!linux || android) && (!darwin || ios)
++
++package lanaddr
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"net"
++	"net/netip"
++	"syscall"
++)
++
++// KindOf never offers anything here.
++func KindOf(i Interface) (Kind, error) {
++	return "", fmt.Errorf("%s: %w: this system is not supported", i.Name, ErrNotLocal)
++}
++
++var errSystem = errors.New("this system is not supported")
++
++func listenConfig(Interface) net.ListenConfig {
++	return net.ListenConfig{Control: func(string, string, syscall.RawConn) error { return errSystem }}
++}
++
++func listenUDP(context.Context, Interface, netip.Addr) (net.PacketConn, error) {
++	return nil, errSystem
++}
++
++func checkClient(Interface, netip.Addr, func(Interface) (Kind, error)) error { return errSystem }
++
++func checkUDP(func(Interface) (Kind, error)) error { return errSystem }
+--- /dev/null
++++ b/net/lanaddr/lanaddr_test.go
+@@ -0,0 +1,288 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package lanaddr
++
++import (
++	"errors"
++	"net/netip"
++	"os"
++	"path/filepath"
++	"slices"
++	"strings"
++	"testing"
++)
++
++func iface(name string, index int, addrs ...string) Interface {
++	i := Interface{Name: name, Index: index, Up: true}
++	for _, a := range addrs {
++		i.Addrs = append(i.Addrs, netip.MustParsePrefix(a))
++	}
++	return i
++}
++
++func at(name, addr string) Address { return Address{name, netip.MustParseAddr(addr)} }
++
++func TestCheckAddr(t *testing.T) {
++	for addr, ok := range map[string]bool{
++		"192.168.1.5": true, "10.0.0.1": true, "172.17.0.1": true, "fd12:3456::1": true,
++		"0.0.0.0": false, "::": false,
++		"127.0.0.1": false, "127.5.5.5": false, "::1": false,
++		"100.64.0.1": false, "100.127.255.254": false, "fd7a:115c:a1e0::1": false,
++		"::ffff:192.168.1.5": false, "::ffff:127.0.0.1": false,
++		"169.254.1.1": false, "fe80::1": false, "fe80::1%en0": false, "fd12::1%en0": false,
++		"8.8.8.8": false, "172.32.0.1": false, "2001:db8::1": false,
++		"224.0.0.251": false, "255.255.255.255": false,
++	} {
++		if err := CheckAddr(netip.MustParseAddr(addr)); (err == nil) != ok {
++			t.Errorf("%s: %v", addr, err)
++		}
++	}
++	if CheckAddr(netip.Addr{}) == nil {
++		t.Error("no address is taken as one")
++	}
++}
++
++func TestFind(t *testing.T) {
++	ifaces := []Interface{
++		iface("lo0", 1, "127.0.0.1/8", "10.9.9.9/32"),
++		iface("en0", 4, "192.168.1.5/24", "fd12::5/64", "10.7.7.7/24"),
++		iface("utun3", 9, "10.7.7.7/32", "100.64.0.1/32"),
++		iface("en1", 5, "192.168.2.5/24"),
++	}
++	ifaces[0].Loopback = true
++	ifaces[3].Up = false
++	for a, ok := range map[Address]bool{
++		at("en0", "192.168.1.5"):     true,
++		at("en0", "fd12::5"):         true,
++		at("en0", "192.168.1.6"):     false, // nobody has it
++		at("en7", "192.168.1.5"):     false, // moved to another interface
++		at("en0", "10.7.7.7"):        false, // a VPN has it as well
++		at("utun3", "100.64.0.1"):    false,
++		at("en1", "192.168.2.5"):     false, // off
++		at("lo0", "10.9.9.9"):        false, // only this computer
++		at("en0", "0.0.0.0"):         false,
++		at("", "192.168.1.5"):        false,
++		{"en0", netip.Addr{}}:        false,
++		at("lo0", "127.0.0.1"):       false,
++		at("en0", "fd12::5%en0"):     false,
++		at("EN0", "192.168.1.5"):     false,
++		at("en0 ", "192.168.1.5"):    false,
++		at("en0", "::ffff:c0a8:105"): false,
++	} {
++		i, err := Find(ifaces, a)
++		if (err == nil) != ok || ok && i.Index != 4 {
++			t.Errorf("%v: %v, %v", a, i.Name, err)
++		}
++	}
++}
++
++func TestOffers(t *testing.T) {
++	ifaces := []Interface{
++		iface("bridge100", 7, "192.168.64.1/24"),
++		iface("utun3", 9, "10.8.0.2/24"), // a private address, but of a VPN
++		iface("en0", 4, "fd12::5/64", "192.168.1.5/24", "169.254.3.3/16", "203.0.113.4/24"),
++		iface("odd0", 8, "10.99.0.2/24"),
++	}
++	kindOf := func(i Interface) (Kind, error) {
++		switch i.Name {
++		case "en0":
++			return Physical, nil
++		case "bridge100":
++			return Virtual, nil
++		}
++		return "", ErrNotLocal
++	}
++	want := []Offer{
++		{at("en0", "192.168.1.5"), Physical},
++		{at("en0", "fd12::5"), Physical},
++		{at("bridge100", "192.168.64.1"), Virtual},
++	}
++	if got := Offers(ifaces, kindOf); !slices.Equal(got, want) {
++		t.Errorf("got %v", got)
++	}
++}
++
++func TestOwnsAndHas(t *testing.T) {
++	ifaces := []Interface{iface("en0", 4, "192.168.1.5/24", "fd12::5/64"), iface("utun3", 9, "100.64.0.1/32", "10.1.1.1/31")}
++	for ip, want := range map[string]struct{ owns, has bool }{
++		"192.168.1.5":        {true, true},
++		"::ffff:192.168.1.5": {true, true},
++		"fd12::5":            {true, true},
++		"fd12::5%en0":        {true, true},
++		"100.64.0.1":         {true, true},
++		"127.0.0.1":          {true, false},
++		"127.9.9.9":          {true, false},
++		"::1":                {true, false},
++		"::ffff:127.0.0.1":   {true, false},
++		"0.0.0.0":            {true, false},
++		"0.1.2.3":            {true, false},
++		"::":                 {true, false},
++		"224.0.0.251":        {true, false},
++		"ff02::fb":           {true, false},
++		"ff02::1%en0":        {true, false},
++		"255.255.255.255":    {true, false},
++		"192.168.1.255":      {true, false},
++		"192.168.1.0":        {true, false},
++		"192.168.1.6":        {},
++		"192.168.2.255":      {},
++		"10.1.1.0":           {}, // a /31 has no broadcast
++		"fd12::6":            {},
++		"8.8.8.8":            {},
++	} {
++		addr := netip.MustParseAddr(ip)
++		if got := Owns(ifaces, addr); got != want.owns {
++			t.Errorf("Owns(%s) = %v", ip, got)
++		}
++		if got := Has(ifaces, addr); got != want.has {
++			t.Errorf("Has(%s) = %v", ip, got)
++		}
++	}
++}
++
++// What a tailscaled on this computer passes on comes from one of its
++// addresses. The other ones are the control.
++func TestCheckClient(t *testing.T) {
++	en0 := iface("en0", 4, "192.168.1.5/24", "fd12::5/64")
++	ifaces := []Interface{en0, iface("utun3", 9, "100.64.0.1/32", "10.8.0.2/24")}
++	for ip, ok := range map[string]bool{
++		"192.168.1.5": false, "::ffff:192.168.1.5": false, "fd12::5": false, "10.8.0.2": false,
++		"127.0.0.1": false, "::1": false, "::ffff:127.0.0.1": false, "100.64.0.1": false,
++		"100.64.0.9": false, "fd7a:115c:a1e0::9": false, "::ffff:100.64.0.9": false, "0.0.0.0": false,
++	} {
++		if err := CheckClient(ifaces, en0, netip.MustParseAddr(ip), alwaysPhysical); (err == nil) != ok {
++			t.Errorf("%s: %v", ip, err)
++		}
++	}
++	if checkClient(en0, netip.MustParseAddr("192.168.1.9"), alwaysPhysical) != nil {
++		t.Skip("the rest depends on this computer's routes")
++	}
++	for _, ip := range []string{"192.168.1.9", "::ffff:192.168.1.9", "fd12::9", "10.20.0.9"} {
++		if err := CheckClient(ifaces, en0, netip.MustParseAddr(ip), alwaysPhysical); err != nil {
++			t.Errorf("%s: %v", ip, err)
++		}
++	}
++}
++
++func alwaysPhysical(Interface) (Kind, error) { return Physical, nil }
++
++func TestKindOfMac(t *testing.T) {
++	for name, want := range map[string]Kind{"en0": Physical, "en17": Physical} {
++		if k, err := kindOfMac(name, iftEther); k != want || err != nil {
++			t.Errorf("%s: %v, %v", name, k, err)
++		}
++	}
++	if k, err := kindOfMac("bridge100", iftBridge); k != Virtual || err != nil {
++		t.Errorf("bridge100: %v, %v", k, err)
++	}
++	for _, name := range []string{"utun3", "ipsec0", "ppp0", "tap0", "feth1234", "awdl0", "llw0", "ap1", "anpi0", "nan0", "pdp_ip0", "en", "xen0", "bridge0", ""} {
++		if k, err := kindOfMac(name, iftEther); !errors.Is(err, ErrNotLocal) || k != "" {
++			t.Errorf("%s is offered: %v, %v", name, k, err)
++		}
++	}
++	if _, err := kindOfMac("en0", 1); err == nil { // the type of a tunnel
++		t.Error("a tunnel called en0 is offered")
++	}
++}
++
++func TestKindOfComponent(t *testing.T) {
++	for id, want := range map[string]Kind{
++		`PCI\VEN_8086&DEV_15F3`: Physical, `usb\vid_0bda&pid_8153`: Physical,
++		`VMBUS\{f8615163-df3e-46c5-913f-f2d2f965ed0e}`: Physical,
++		`vms_mp`: Virtual, `sun_VBoxNetAdp`: Virtual, `*VMnetAdapter8`: Virtual,
++		`{5d624f94-8850-40c3-a3fa-a4fd2080baf3}\vwifimp_wfd`: Virtual,
++	} {
++		if k, err := kindOfComponent(id); k != want || err != nil {
++			t.Errorf("%s: %v, %v", id, k, err)
++		}
++	}
++	for _, id := range []string{"wintun", "WireGuard", "tap0901", `root\tap0901`, "zttap300", "ovpn-dco", "pangpd", "vpnva64-6", "ms_ndiswanip", "", "pci"} {
++		if k, err := kindOfComponent(id); err == nil {
++			t.Errorf("%q is offered as %v", id, k)
++		}
++	}
++}
++
++func TestKindInSysfs(t *testing.T) {
++	root := t.TempDir()
++	add := func(name, frames, devType string, files ...string) {
++		t.Helper()
++		dir := filepath.Join(root, name)
++		uevent := "INTERFACE=" + name + "\n"
++		if devType != "" {
++			uevent = "DEVTYPE=" + devType + "\n" + uevent
++		}
++		for file, text := range map[string]string{"type": frames + "\n", "uevent": uevent} {
++			if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, file), []byte(text), 0o600)); err != nil {
++				t.Fatal(err)
++			}
++		}
++		for _, file := range files {
++			if err := os.WriteFile(filepath.Join(dir, file), nil, 0o600); err != nil {
++				t.Fatal(err)
++			}
++		}
++	}
++	add("eth0", "1", "", "device")
++	add("wlan0", "1", "wlan", "device")
++	add("docker0", "1", "bridge", "lower_veth1")
++	add("veth1", "1", "")
++	add("virbr0", "1", "bridge")
++	add("eth0.5", "1", "vlan", "lower_eth0")
++	add("br0.5", "1", "vlan", "lower_virbr0")
++	add("bond0", "1", "bond", "lower_eth0")
++	add("vboxnet0", "1", "")
++	add("vmnet8", "1", "")
++	for name, want := range map[string]Kind{
++		"eth0": Physical, "wlan0": Physical, "docker0": Virtual, "virbr0": Virtual, "eth0.5": Physical,
++		"br0.5": Virtual, "bond0": Physical, "vboxnet0": Virtual, "vmnet8": Virtual,
++	} {
++		if k, err := kindInSysfs(root, name, 0); k != want || err != nil {
++			t.Errorf("%s: %v, %v", name, k, err)
++		}
++	}
++
++	add("tailscale0", "65534", "", "tun_flags")
++	add("wt0", "65534", "wireguard")
++	add("eth7", "65534", "wireguard") // a VPN that is called like a card
++	add("eth8", "1", "", "tun_flags") // and one with a tap device
++	add("ppp0", "512", "ppp")
++	add("ztabc", "1", "", "tun_flags")
++	add("vmnet9", "1", "", "tun_flags")
++	add("wwan0", "1", "wwan", "device")
++	add("vxlan1", "1", "vxlan")
++	add("br1", "1", "bridge", "lower_vxlan1")
++	add("br2", "1", "bridge", "lower_gone")
++	add("eth8.5", "1", "vlan", "lower_eth8")
++	add("empty.5", "1", "vlan")
++	add("loop.5", "1", "vlan", "lower_loop.5")
++	add("bond1", "1", "bond", "lower_eth0", "lower_eth8")
++	add("macvlan0", "1", "macvlan")
++	for _, name := range []string{"tailscale0", "wt0", "eth7", "eth8", "ppp0", "ztabc", "vmnet9", "wwan0", "vxlan1",
++		"br1", "br2", "eth8.5", "empty.5", "loop.5", "bond1", "macvlan0", "veth1", "gone", "", "..", "../x"} {
++		if k, err := kindInSysfs(root, name, 0); !errors.Is(err, ErrNotLocal) {
++			t.Errorf("%q is offered as %v: %v", name, k, err)
++		}
++	}
++}
++
++// Read and KindOf work on this computer, and a tunnel is never offered.
++func TestThisComputer(t *testing.T) {
++	ifaces, err := Read()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !slices.ContainsFunc(ifaces, func(i Interface) bool { return i.Loopback }) {
++		t.Error("there is no loopback interface")
++	}
++	for _, o := range Offers(ifaces, KindOf) {
++		for _, vpn := range []string{"utun", "tun", "tailscale", "wt", "wg"} {
++			if strings.HasPrefix(o.Interface, vpn) {
++				t.Errorf("%v is offered", o)
++			}
++		}
++		if err := CheckAddr(o.Addr); err != nil {
++			t.Errorf("%v is offered: %v", o, err)
++		}
++	}
++}
+--- /dev/null
++++ b/net/lanaddr/lanaddr_windows.go
+@@ -0,0 +1,174 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package lanaddr
++
++// On Windows anybody can rename an adapter, its description is translated, and
++// VPNs with a tap driver say that they are Ethernet too. But each adapter has
++// the ID of its driver's component in the registry, where only administrators
++// can write. It starts with the bus of a real device. Of the adapters that
++// exist only in software, those of Hyper-V (also for WSL and Docker), of the
++// mobile hotspot, VirtualBox and VMware are known. Everything else is not
++// offered: "wintun", "tap0901", "zttap300" and the ones of other VPNs.
++//
++// Windows does not let a socket choose on which interface something comes in.
++// By default it drops what comes in on another interface than the one with the
++// address (the "strong host" model), but a program or an administrator can
++// change that for an interface. So:
++//
++//   - The answers of a TCP connection must go to a local network. If the best
++//     way to the client is through a VPN, or is not known, it is refused.
++//   - UDP has no handshake. It is refused while any interface that is not
++//     certainly local takes what is meant for another one.
++
++import (
++	"context"
++	"encoding/binary"
++	"errors"
++	"fmt"
++	"net"
++	"net/netip"
++	"strings"
++	"syscall"
++
++	"golang.org/x/sys/windows"
++	"golang.org/x/sys/windows/registry"
++)
++
++// adapters is the registry's class of network adapters.
++const adapters = `SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}`
++
++// KindOf returns what i is, or why it is not offered.
++func KindOf(i Interface) (Kind, error) {
++	no := func(err error) (Kind, error) { return "", fmt.Errorf("%s: %w: %w", i.Name, ErrNotLocal, err) }
++	row := windows.MibIfRow2{InterfaceIndex: uint32(i.Index)}
++	if err := windows.GetIfEntry2Ex(windows.MibIfEntryNormalWithoutStatistics, &row); err != nil {
++		return no(err)
++	}
++	if row.TunnelType != 0 {
++		return no(fmt.Errorf("it is a tunnel (%d)", row.TunnelType))
++	}
++	if row.Type != windows.IF_TYPE_ETHERNET_CSMACD && row.Type != windows.IF_TYPE_IEEE80211 {
++		return no(fmt.Errorf("its type is %d", row.Type))
++	}
++	id, err := componentID(row.InterfaceGuid)
++	if err != nil {
++		return no(err)
++	}
++	kind, err := kindOfComponent(id)
++	if err != nil {
++		return no(err)
++	}
++	return kind, nil
++}
++
++// componentID returns the ComponentId of the adapter's driver.
++func componentID(guid windows.GUID) (string, error) {
++	class, err := registry.OpenKey(registry.LOCAL_MACHINE, adapters, registry.ENUMERATE_SUB_KEYS)
++	if err != nil {
++		return "", err
++	}
++	defer class.Close()
++	names, err := class.ReadSubKeyNames(-1)
++	if err != nil {
++		return "", err
++	}
++	for _, name := range names {
++		k, err := registry.OpenKey(class, name, registry.QUERY_VALUE)
++		if err != nil {
++			continue // "Properties" is not open to users
++		}
++		instance, _, err := k.GetStringValue("NetCfgInstanceId")
++		if err != nil || !strings.EqualFold(instance, guid.String()) {
++			k.Close()
++			continue
++		}
++		id, _, err := k.GetStringValue("ComponentId")
++		k.Close()
++		return id, err
++	}
++	return "", errors.New("its driver is not known")
++}
++
++// unicastIf is IP_UNICAST_IF and IPV6_UNICAST_IF.
++const unicastIf = 31
++
++func listenConfig(i Interface) net.ListenConfig {
++	return net.ListenConfig{Control: func(network, _ string, c syscall.RawConn) error {
++		level, index := windows.IPPROTO_IPV6, uint32(i.Index)
++		if strings.HasSuffix(network, "4") {
++			// Only for IPv4 it is in network byte order.
++			var b [4]byte
++			binary.BigEndian.PutUint32(b[:], index)
++			level, index = windows.IPPROTO_IP, binary.NativeEndian.Uint32(b[:])
++		}
++		var err error
++		if cerr := c.Control(func(fd uintptr) {
++			err = windows.SetsockoptInt(windows.Handle(fd), level, unicastIf, int(index))
++		}); cerr != nil {
++			return cerr
++		}
++		return err
++	}}
++}
++
++func listenUDP(ctx context.Context, i Interface, ip netip.Addr) (net.PacketConn, error) {
++	lc := listenConfig(i)
++	return lc.ListenPacket(ctx, udpNetwork(ip), netip.AddrPortFrom(ip, 0).String())
++}
++
++func checkClient(_ Interface, ip netip.Addr, kindOf func(Interface) (Kind, error)) error {
++	var to windows.Sockaddr
++	if ip.Is4() {
++		to = &windows.SockaddrInet4{Addr: ip.As4()}
++	} else {
++		sa := &windows.SockaddrInet6{Addr: ip.As16()}
++		if zone := ip.Zone(); zone != "" {
++			ifi, err := net.InterfaceByName(zone)
++			if err != nil {
++				return err
++			}
++			sa.ZoneId = uint32(ifi.Index)
++		}
++		to = sa
++	}
++	var index uint32
++	if err := windows.GetBestInterfaceEx(to, &index); err != nil {
++		return err
++	}
++	ifi, err := net.InterfaceByIndex(int(index))
++	if err != nil {
++		return err
++	}
++	_, err = kindOf(Interface{Name: ifi.Name, Index: ifi.Index})
++	return err
++}
++
++func checkUDP(kindOf func(Interface) (Kind, error)) error {
++	ifaces, err := net.Interfaces()
++	if err != nil {
++		return err
++	}
++	for _, ifi := range ifaces {
++		if ifi.Flags&net.FlagLoopback != 0 || ifi.Flags&net.FlagUp == 0 {
++			continue
++		}
++		if _, err := kindOf(Interface{Name: ifi.Name, Index: ifi.Index}); err == nil {
++			continue
++		}
++		for _, family := range []uint16{windows.AF_INET, windows.AF_INET6} {
++			row := windows.MibIpInterfaceRow{Family: family, InterfaceIndex: uint32(ifi.Index)}
++			err := windows.GetIpInterfaceEntry(&row)
++			if errors.Is(err, windows.ERROR_NOT_FOUND) {
++				continue // it does not have this family
++			}
++			if err != nil {
++				return fmt.Errorf("UDP cannot be limited to the local network: %s: %w", ifi.Name, err)
++			}
++			if row.WeakHostReceive != 0 || row.ForwardingEnabled != 0 {
++				return fmt.Errorf("UDP cannot be limited to the local network: %s takes what is meant for other interfaces", ifi.Name)
++			}
++		}
++	}
++	return nil
++}
+--- /dev/null
++++ b/net/lanaddr/listen.go
+@@ -0,0 +1,65 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package lanaddr
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"net"
++	"net/netip"
++)
++
++// Listen opens a TCP port at ip, which is on i, for what comes in on i. How
++// that is limited is in the file of each system.
++func Listen(ctx context.Context, i Interface, ip netip.Addr, port uint16) (net.Listener, error) {
++	if err := CheckAddr(ip); err != nil {
++		return nil, err
++	}
++	network := "tcp6" // not also IPv4
++	if ip.Is4() {
++		network = "tcp4"
++	}
++	lc := listenConfig(i)
++	return lc.Listen(ctx, network, netip.AddrPortFrom(ip, port).String())
++}
++
++// ListenUDP is Listen for UDP, at a port that the system chooses. It is an
++// error if it cannot be limited to i.
++func ListenUDP(ctx context.Context, i Interface, ip netip.Addr, kindOf func(Interface) (Kind, error)) (net.PacketConn, error) {
++	if err := CheckAddr(ip); err != nil {
++		return nil, err
++	}
++	if err := checkUDP(kindOf); err != nil {
++		return nil, err
++	}
++	return listenUDP(ctx, i, ip)
++}
++
++// Errors of CheckClient.
++var (
++	errFromHere    = errors.New("it comes from this computer itself. Its programs use 127.0.0.1, and what a tailnet's devices send through a tailscaled here looks the same")
++	errFromTailnet = errors.New("its address is from a tailnet's range")
++)
++
++// CheckClient returns why a client at ip, whose connection came to an address
++// of i, is not one of the local network, or nil.
++//
++// Whatever tailscaled passes on by itself comes from an address of this
++// computer: for a subnet with that address, an exit node, an app connector,
++// Serve and Funnel, also in the daemon of another account or program. That is
++// what this refuses. What the system itself passes on from a tailnet comes in
++// on another interface, and the socket is bound to i.
++func CheckClient(ifaces []Interface, i Interface, ip netip.Addr, kindOf func(Interface) (Kind, error)) error {
++	switch {
++	case Owns(ifaces, ip):
++		return errFromHere
++	case IsTailnet(ip):
++		return errFromTailnet
++	}
++	if err := checkClient(i, ip.Unmap(), kindOf); err != nil {
++		return fmt.Errorf("the way back to it is not certain: %w", err)
++	}
++	return nil
++}
+--- /dev/null
++++ b/net/lanaddr/names.go
+@@ -0,0 +1,79 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package lanaddr
++
++// The names and drivers that are known on macOS and Windows. They are here so
++// that their tests run on every system.
++
++import (
++	"fmt"
++	"net/netip"
++	"strings"
++)
++
++// Types of interfaces on macOS, from net/if_types.h.
++const (
++	iftEther  = 0x6
++	iftVLAN   = 0x87
++	iftBond   = 0x88
++	iftBridge = 0xd1
++)
++
++// macNames are the interfaces of macOS with a number after the prefix, and the
++// type that the system must give them.
++var macNames = []struct {
++	prefix string
++	ifType int
++	kind   Kind
++}{
++	{"en", iftEther, Physical},
++	{"vlan", iftVLAN, Physical},
++	{"bond", iftBond, Physical},
++	{"bridge", iftBridge, Virtual},
++	{"vmnet", iftEther, Virtual},   // VMware
++	{"vboxnet", iftEther, Virtual}, // VirtualBox
++}
++
++func kindOfMac(name string, ifType int) (Kind, error) {
++	prefix := strings.TrimRight(name, "0123456789")
++	for _, k := range macNames {
++		if prefix == k.prefix && prefix != name && ifType == k.ifType {
++			return k.kind, nil
++		}
++	}
++	return "", fmt.Errorf("%s: %w (type %d)", name, ErrNotLocal, ifType)
++}
++
++// components are the beginnings of the known IDs of Windows drivers, in lower
++// case.
++var components = []struct {
++	id   string
++	kind Kind
++}{
++	{`pci\`, Physical},
++	{`usb\`, Physical},
++	{`sd\`, Physical},
++	{`pcmcia\`, Physical},
++	{`vmbus\`, Physical}, // of this computer, if it is a Hyper-V machine
++	{`{5d624f94-8850-40c3-a3fa-a4fd2080baf3}\vwifimp`, Virtual}, // the mobile hotspot
++	{`vms_mp`, Virtual}, // Hyper-V
++	{`sun_vboxnetadp`, Virtual},
++	{`*vmnetadapter`, Virtual},
++}
++
++func kindOfComponent(id string) (Kind, error) {
++	for _, c := range components {
++		if strings.HasPrefix(strings.ToLower(id), c.id) {
++			return c.kind, nil
++		}
++	}
++	return "", fmt.Errorf("its driver is %q", id)
++}
++
++func udpNetwork(ip netip.Addr) string {
++	if ip.Is4() {
++		return "udp4"
++	}
++	return "udp6" // not also IPv4
++}
+--- /dev/null
++++ b/net/lanaddr/sysfs.go
+@@ -0,0 +1,147 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package lanaddr
++
++// What Linux says about an interface. It only reads files, so its test runs on
++// every system.
++//
++// On Linux anybody with the rights can name an interface as they like, so it
++// is what the kernel says in sysfs that counts. Only Ethernet frames are taken
++// (type 1). WireGuard, NetBird, Tailscale and other tun devices, PPP and IPsec
++// have none. A tap device has them, such as those of OpenVPN, ZeroTier and
++// tinc, but also "tun_flags". Then the interface must be one of:
++//
++//   - a device of a bus ("device"), but no mobile modem. That is Ethernet and
++//     Wi-Fi, also as a hotspot and in a virtual machine.
++//   - a bridge, such as those of Docker, libvirt and LXC. One with a VXLAN,
++//     Geneve or similar port is a network over another one.
++//   - a VLAN or a bond, if all that is below it is certain too.
++//   - vboxnetN or vmnetN, of VirtualBox and VMware. These drivers say nothing
++//     else, but the interface must also be none of the kinds above.
++
++import (
++	"errors"
++	"fmt"
++	"io/fs"
++	"os"
++	"path/filepath"
++	"regexp"
++	"strings"
++)
++
++var machinesNet = regexp.MustCompile(`^(vboxnet|vmnet)[0-9]+$`)
++
++// overlays are the kinds of a bridge's port that lead over another network.
++var overlays = []string{"vxlan", "geneve", "l2tpeth", "gretap", "wireguard", "wwan"}
++
++// kindInSysfs returns what the interface is. root is /sys/class/net, except in
++// tests.
++func kindInSysfs(root, name string, depth int) (Kind, error) {
++	no := func(why string) (Kind, error) { return "", fmt.Errorf("%s: %w: %s", name, ErrNotLocal, why) }
++	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') || depth > 4 {
++		return no("it cannot be looked up")
++	}
++	dir := filepath.Join(root, name)
++	frames, err := os.ReadFile(filepath.Join(dir, "type"))
++	if err != nil {
++		return no(err.Error())
++	}
++	if t := strings.TrimSpace(string(frames)); t != "1" { // ARPHRD_ETHER
++		return no("its type is " + t)
++	}
++	tap, err := exists(filepath.Join(dir, "tun_flags"))
++	if err != nil {
++		return no(err.Error())
++	}
++	if tap {
++		return no("it is a tun or tap device, as many VPNs have")
++	}
++	device, err := exists(filepath.Join(dir, "device"))
++	if err != nil {
++		return no(err.Error())
++	}
++	kind, err := devType(dir)
++	if err != nil {
++		return no(err.Error())
++	}
++	switch kind {
++	case "bridge":
++		err := below(dir, func(port string) error {
++			k, err := devType(filepath.Join(root, port))
++			for _, over := range overlays {
++				if k == over {
++					err = fmt.Errorf("%s is a network over another one (%s)", port, over)
++				}
++			}
++			return err
++		})
++		if err != nil {
++			return no(err.Error())
++		}
++		return Virtual, nil
++	case "vlan", "bond":
++		result, n := Physical, 0
++		err := below(dir, func(port string) error {
++			k, err := kindInSysfs(root, port, depth+1)
++			if k == Virtual {
++				result = Virtual
++			}
++			n++
++			return err
++		})
++		if err == nil && n == 0 {
++			err = errors.New("nothing is below it")
++		}
++		if err != nil {
++			return no(err.Error())
++		}
++		return result, nil
++	case "", "wlan", "dsa":
++		if device {
++			return Physical, nil
++		}
++		if kind == "" && machinesNet.MatchString(name) {
++			return Virtual, nil
++		}
++	}
++	return no(fmt.Sprintf("it is neither a device nor a bridge (%q)", kind))
++}
++
++func exists(path string) (bool, error) {
++	_, err := os.Stat(path)
++	if errors.Is(err, fs.ErrNotExist) {
++		return false, nil
++	}
++	return err == nil, err
++}
++
++// devType returns DEVTYPE, or "" without one.
++func devType(dir string) (string, error) {
++	b, err := os.ReadFile(filepath.Join(dir, "uevent"))
++	if err != nil {
++		return "", err
++	}
++	for line := range strings.Lines(string(b)) {
++		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "DEVTYPE="); ok {
++			return v, nil
++		}
++	}
++	return "", nil
++}
++
++// below calls f for each interface below the one in dir.
++func below(dir string, f func(port string) error) error {
++	files, err := os.ReadDir(dir)
++	if err != nil {
++		return err
++	}
++	for _, file := range files {
++		if port, ok := strings.CutPrefix(file.Name(), "lower_"); ok {
++			if err := f(port); err != nil {
++				return err
++			}
++		}
++	}
++	return nil
++}
+--- a/net/socks5/socks5.go
++++ b/net/socks5/socks5.go
+@@ -162,6 +162,12 @@
+ 	// client learns it; closed is called after the port is closed. After an
+ 	// error the request fails.
+ 	OnUDPListen func(client net.Addr, port uint16) (closed func(), err error)
++
++	// UDPListen, if set, opens the port for the UDP ASSOCIATE of client. By
++	// default it is at the address that client's connection came to.
++	// TailSocks desktop: what is open to the local network must be limited to
++	// its interface.
++	UDPListen func(client net.Conn) (net.PacketConn, error)
+ }
+ 
+ func (s *Server) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+@@ -468,7 +474,12 @@
+ 	if err != nil {
+ 		return err
+ 	}
+-	clientUDPConn, err := net.ListenPacket("udp", net.JoinHostPort(host, "0"))
++	var clientUDPConn net.PacketConn
++	if f := c.srv.UDPListen; f != nil { // TailSocks desktop
++		clientUDPConn, err = f(c.clientConn)
++	} else {
++		clientUDPConn, err = net.ListenPacket("udp", net.JoinHostPort(host, "0"))
++	}
+ 	if err != nil {
+ 		res := errorResponse(generalFailure)
+ 		buf, _ := res.marshal()
+--- /dev/null
++++ b/net/tsdial/dial_check.go
+@@ -0,0 +1,26 @@
++package tsdial
++
++import (
++	"context"
++	"net/netip"
++)
++
++// TailSocks Desktop: a check of each address that UserDial is about to dial,
++// for some of its callers. A name is asked about only once it is resolved, so
++// it does not matter how it is written, and nothing is connected before. So a
++// refused client also does not learn which ports are open.
++
++type dialCheckKey struct{}
++
++// WithDialCheck returns a context with which UserDial dials an address only if
++// check returns nil for it. network is the one given to UserDial.
++func WithDialCheck(ctx context.Context, check func(network string, ipp netip.AddrPort) error) context.Context {
++	return context.WithValue(ctx, dialCheckKey{}, check)
++}
++
++func checkDial(ctx context.Context, network string, ipp netip.AddrPort) error {
++	if check, ok := ctx.Value(dialCheckKey{}).(func(string, netip.AddrPort) error); ok {
++		return check(network, ipp)
++	}
++	return nil
++}
+--- a/net/tsdial/tsdial.go
++++ b/net/tsdial/tsdial.go
+@@ -642,6 +642,9 @@
+ // dial (netstack, peer dialer, system dialer, or std dialer) based
+ // on what kind of address ipp is.
+ func (d *Dialer) dialOneUser(ctx context.Context, network string, ipp netip.AddrPort) (net.Conn, error) {
++	if err := checkDial(ctx, network, ipp); err != nil { // TailSocks desktop: see dial_check.go
++		return nil, err
++	}
+ 	// TailSocks: an allowed network is not reached through the exit node.
+ 	if !d.ExitGuard.AllowsDial(ctx, ipp.Addr()) && d.UseNetstackForIP != nil && d.UseNetstackForIP(ipp.Addr()) {
+ 		if d.NetstackDialTCP == nil || d.NetstackDialUDP == nil {
+--- /dev/null
++++ b/wgengine/netstack/tailsocks_host.go
+@@ -0,0 +1,83 @@
++package netstack
++
++// TailSocks Desktop: the addresses of this computer itself, which are not the
++// node's.
++//
++// GuardLoopback only closes what netstack passes on to localhost. As a subnet
++// router, an app connector or an exit node it connects to the destination
++// itself, and that can be an address of this computer. While the proxies are
++// open to the local network, they listen there too (cmd/tailscaled's
++// lan_proxy.go), so the same ports must be closed on this way.
++
++import (
++	"net"
++	"net/netip"
++
++	"tailscale.com/net/tsaddr"
++	"tailscale.com/types/ipproto"
++	"tailscale.com/types/key"
++	"tailscale.com/types/nettype"
++)
++
++// GuardHost refuses the flows from the tailnet for which refuses returns true.
++// It is asked about those that netstack would pass on as they are, with the
++// address that it would connect to: 4via6 is already resolved. Like
++// GuardLoopback, it must be called before Start, and a hook that is already
++// set keeps the first word.
++func (ns *Impl) GuardHost(refuses func(proto ipproto.Proto, dst netip.AddrPort) bool) {
++	prevTCP, prevUDP := ns.GetTCPHandlerForFlow, ns.GetUDPHandlerForFlow
++	ns.GetTCPHandlerForFlow = func(src, dst netip.AddrPort) (func(net.Conn), bool) {
++		if prevTCP != nil {
++			if h, intercept := prevTCP(src, dst); intercept {
++				return h, true
++			}
++		}
++		if !ns.refusesHost(ipproto.TCP, dst, refuses) {
++			return nil, false
++		}
++		metricLoopbackRefusedTCP.Add(1)
++		ns.logf("netstack: refused TCP from %v to %v: a port of TailSocks on this computer", src, dst)
++		return nil, true // acceptTCP sends a RST
++	}
++	ns.GetUDPHandlerForFlow = func(src, dst netip.AddrPort) (func(nettype.ConnPacketConn), bool) {
++		if prevUDP != nil {
++			if h, intercept := prevUDP(src, dst); intercept {
++				return h, true
++			}
++		}
++		if !ns.refusesHost(ipproto.UDP, dst, refuses) {
++			return nil, false
++		}
++		metricLoopbackRefusedUDP.Add(1)
++		return nil, true // acceptUDP closes the endpoint
++	}
++}
++
++func (ns *Impl) refusesHost(proto ipproto.Proto, dst netip.AddrPort, refuses func(ipproto.Proto, netip.AddrPort) bool) bool {
++	ip := dst.Addr()
++	if ns.isLocalToNetstack(ip) || ns.forwardsToLoopback(proto, ip) {
++		return false // GuardLoopback's
++	}
++	if viaRange.Contains(ip) {
++		ip = tsaddr.UnmapVia(ip)
++	}
++	return refuses(proto, netip.AddrPortFrom(ip.Unmap(), dst.Port()))
++}
++
++// RouteTo returns the peer to which netstack would send what this computer
++// itself sends to ip, and the length of the route's prefix: 0 is an exit node.
++// self says that it would not leave this computer at all: ip is one of the
++// node's own addresses, or of a service that this node serves.
++func (ns *Impl) RouteTo(ip netip.Addr) (node key.NodePublic, bits int, self, ok bool) {
++	if ns.isLocalToNetstack(ip) {
++		return node, 0, true, true
++	}
++	if ns.lb == nil {
++		return node, 0, false, false
++	}
++	p, ok := ns.lb.PeerForIP(ip)
++	if !ok || !p.Node.Valid() {
++		return node, 0, false, false
++	}
++	return p.Node.Key(), p.Route.Bits(), p.IsSelf, true
++}
+--- /dev/null
++++ b/wgengine/netstack/tailsocks_host_test.go
+@@ -0,0 +1,81 @@
++package netstack
++
++import (
++	"net/netip"
++	"testing"
++
++	"tailscale.com/net/tsaddr"
++	"tailscale.com/types/ipproto"
++)
++
++// A flow to an address of this computer itself is refused, also as 4via6, and
++// every other one is left alone. Without GuardHost none is refused: that is
++// the control.
++func TestGuardHost(t *testing.T) {
++	lan := netip.MustParseAddr("192.168.1.5")
++	lan6 := netip.MustParseAddr("fd12::5")
++	const port = 41001
++	var asked []netip.AddrPort
++	refuses := func(proto ipproto.Proto, dst netip.AddrPort) bool {
++		asked = append(asked, dst)
++		return dst.Port() == port && (dst.Addr() == lan || dst.Addr() == lan6)
++	}
++	via, err := tsaddr.MapVia(7, netip.PrefixFrom(lan, 32))
++	if err != nil {
++		t.Fatal(err)
++	}
++	src := netip.AddrPortFrom(guardPeer, 1234)
++	for _, guarded := range []bool{true, false} {
++		impl := makeNetstack(t, func(impl *Impl) {
++			if guarded {
++				impl.GuardHost(refuses)
++			}
++			impl.GuardLoopback(func(ipproto.Proto, uint16) bool { return true })
++		})
++		impl.UpdateNetstackIPs(selfNetmap())
++		for _, tt := range []struct {
++			dst    netip.Addr
++			port   uint16
++			refuse bool
++		}{
++			{lan, port, true},
++			{lan6, port, true},
++			{via.Addr(), port, true},
++			{lan, port + 1, false},
++			{guardSubnet, port, false},
++			{guardWeb, port, false},
++			{guardSelf4, port, false}, // GuardLoopback's
++			{guardSelf6, port, false},
++			{tsaddr.TailscaleServiceIP(), port, false},
++		} {
++			dst := netip.AddrPortFrom(tt.dst, tt.port)
++			want := guarded && tt.refuse
++			if h, got := impl.GetTCPHandlerForFlow(src, dst); got != want || h != nil {
++				t.Errorf("guarded %v: TCP to %v: refused = %v", guarded, dst, got)
++			}
++			if h, got := impl.GetUDPHandlerForFlow(src, dst); got != want || h != nil {
++				t.Errorf("guarded %v: UDP to %v: refused = %v", guarded, dst, got)
++			}
++		}
++	}
++	for _, a := range asked {
++		if a.Addr() == guardSelf4 || a.Addr() == guardSelf6 || a.Addr() == via.Addr() {
++			t.Errorf("asked about %v", a)
++		}
++	}
++}
++
++// This node's own addresses do not leave the computer, and others do.
++func TestRouteToSelf(t *testing.T) {
++	impl := makeNetstack(t, func(*Impl) {})
++	impl.UpdateNetstackIPs(selfNetmap())
++	for ip, want := range map[netip.Addr]bool{
++		guardSelf4: true, guardSelf6: true,
++		tsaddr.TailscaleServiceIP(): true, tsaddr.TailscaleServiceIPv6(): true,
++		guardOther: false, guardWeb: false,
++	} {
++		if _, _, self, _ := impl.RouteTo(ip); self != want {
++			t.Errorf("RouteTo(%v): self = %v", ip, self)
++		}
++	}
++}

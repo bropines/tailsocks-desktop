@@ -1,0 +1,497 @@
+--- /dev/null
++++ b/cmd/tailscaled/cleanup_rules.go
+@@ -0,0 +1,24 @@
++package main
++
++import (
++	"fmt"
++
++	"tailscale.com/net/dns"
++	"tailscale.com/types/logger"
++)
++
++// cleanUpRules does all of --cleanup where dns.HookCleanUpRules is set, which
++// is on Windows. The rest of --cleanup never did anything there: there is no
++// router cleanup, and dns.CleanUp needs the adapter. It runs before anything
++// that needs the network or writes files. Without --cleanup it does nothing: a
++// proxy must not touch the rules of the TUN service.
++func cleanUpRules(logf logger.Logf) (done bool, err error) {
++	f, ok := dns.HookCleanUpRules.GetOk()
++	if !args.cleanUp || !ok {
++		return false, nil
++	}
++	if err := f(logf); err != nil {
++		return true, fmt.Errorf("cleanup: %w", err)
++	}
++	return true, nil
++}
+--- /dev/null
++++ b/cmd/tailscaled/cleanup_rules_test.go
+@@ -0,0 +1,67 @@
++package main
++
++import (
++	"errors"
++	"os"
++	"os/exec"
++	"strings"
++	"testing"
++
++	"tailscale.com/net/dns"
++	"tailscale.com/types/logger"
++)
++
++const cleanUpChild = "TAILSOCKS_TEST_CLEANUP"
++
++// TestCleanUpExitCode runs the real main with --cleanup in a child process, in
++// which only the Windows part is replaced. run returns before it touches
++// anything else.
++func TestCleanUpExitCode(t *testing.T) {
++	if what := os.Getenv(cleanUpChild); what != "" {
++		dns.HookCleanUpRules.SetForTest(func(logger.Logf) error {
++			if what == "fail" {
++				return errors.New("the rule is locked")
++			}
++			return nil
++		})
++		os.Args = []string{"tailscaled", "--cleanup", "--statedir=" + os.Getenv(cleanUpChild+"_DIR"), "--syspolicy-file="}
++		if what == "ok" {
++			defer os.Exit(0) // main must return
++		}
++		main()
++		return
++	}
++	for what, wantCode := range map[string]int{"ok": 0, "fail": 1} {
++		cmd := exec.Command(os.Args[0], "-test.run=^TestCleanUpExitCode$")
++		// If run went on, TS_PLEASE_PANIC would stop it before the real cleanup.
++		cmd.Env = append(os.Environ(), cleanUpChild+"="+what, "TS_PLEASE_PANIC=true",
++			cleanUpChild+"_DIR="+t.TempDir(), // the child exits before it could remove its own
++			"TS_NO_LOGS_NO_SUPPORT=true", "TS_LOGS_DIR="+t.TempDir())
++		out, err := cmd.CombinedOutput()
++		if code := cmd.ProcessState.ExitCode(); code != wantCode {
++			t.Errorf("%s: exit code %d (%v), want %d:\n%s", what, code, err, wantCode, out)
++		}
++		if got := strings.Contains(string(out), "cleanup: the rule is locked"); got != (what == "fail") {
++			t.Errorf("%s: the reason is shown: %v\n%s", what, got, out)
++		}
++	}
++}
++
++// Every tailscaled starts with run, also a proxy next to the TUN service.
++func TestStartKeepsRules(t *testing.T) {
++	called := 0
++	t.Cleanup(dns.HookCleanUpRules.SetForTest(func(logger.Logf) error {
++		called++
++		return nil
++	}))
++	old := args.cleanUp
++	t.Cleanup(func() { args.cleanUp = old })
++	args.cleanUp = false
++	if done, err := cleanUpRules(t.Logf); done || err != nil || called != 0 {
++		t.Errorf("a normal start: done %v, %v, called %d times", done, err, called)
++	}
++	args.cleanUp = true
++	if done, err := cleanUpRules(t.Logf); !done || err != nil || called != 1 {
++		t.Errorf("--cleanup: done %v, %v, called %d times", done, err, called)
++	}
++}
+--- a/cmd/tailscaled/tailscaled.go
++++ b/cmd/tailscaled/tailscaled.go
+@@ -478,6 +478,11 @@
+ func run() (err error) {
+ 	var logf logger.Logf = log.Printf
+ 
++	// TailSocks: before anything that needs the network; see cleanup_rules.go.
++	if done, err := cleanUpRules(logf); done {
++		return err
++	}
++
+ 	// Install an event bus as early as possible, so that it's
+ 	// available universally when setting up everything else.
+ 	sys := tsd.NewSystem()
+--- /dev/null
++++ b/net/dns/cleanup_rules.go
+@@ -0,0 +1,58 @@
++package dns
++
++import (
++	"errors"
++	"fmt"
++
++	"tailscale.com/feature"
++	"tailscale.com/types/logger"
++)
++
++// HookCleanUpRules removes the DNS rules that a crashed tailscaled of ours left
++// in the system. It needs neither the adapter nor the network. It is set on
++// Windows only. Upstream's CleanUp cannot do it there: it gets the name of the
++// adapter where NewOSConfigurator needs its GUID, and the adapter is gone.
++//
++// The caller must know that our TUN tailscaled does not run. Without its rules
++// a running one leaks DNS questions past the exit node. So only --cleanup may
++// call this, never the start of a tailscaled, which may be a proxy.
++var HookCleanUpRules feature.Hook[func(logger.Logf) error]
++
++// ownRules is the part of the system that cleanUpOwnRules changes.
++type ownRules interface {
++	ids() ([]string, error) // nil, nil: there is no list
++	remove(id string) error // nil if the rule is already gone
++	apply() error           // makes the system notice the change
++	forget() error          // deletes the list
++}
++
++// cleanUpOwnRules removes the rules in our list and nothing else. The list
++// goes last and only after everything worked, so that after an error the next
++// cleanup does all of it again.
++func cleanUpOwnRules(logf logger.Logf, r ownRules) error {
++	ids, err := r.ids()
++	if err != nil {
++		return fmt.Errorf("the list of our DNS rules: %w", err)
++	}
++	if len(ids) == 0 {
++		logf("cleanup: there are no DNS rules of ours")
++		return nil
++	}
++	var errs []error
++	for _, id := range ids {
++		if err := r.remove(id); err != nil {
++			errs = append(errs, fmt.Errorf("removing our DNS rule %s: %w", id, err))
++		}
++	}
++	if err := r.apply(); err != nil { // also for the rules that were removed
++		errs = append(errs, fmt.Errorf("applying the change of our DNS rules: %w", err))
++	}
++	if len(errs) > 0 {
++		return errors.Join(errs...)
++	}
++	if err := r.forget(); err != nil {
++		return fmt.Errorf("our DNS rules are removed, but not their list: %w", err)
++	}
++	logf("cleanup: removed our DNS rules: %d", len(ids))
++	return nil
++}
+--- /dev/null
++++ b/net/dns/cleanup_rules_test.go
+@@ -0,0 +1,101 @@
++package dns
++
++import (
++	"errors"
++	"maps"
++	"slices"
++	"strings"
++	"testing"
++)
++
++const (
++	officialRule = "{5abe529b-675b-4486-8459-25a634dacc23}"
++	otherRule    = "{another VPN}"
++)
++
++// fakeRules is a system with everybody's rules. An operation in fail fails.
++type fakeRules struct {
++	rules map[string]bool
++	list  []string
++	fail  map[string]error
++	calls []string
++}
++
++func (f *fakeRules) call(name string) error {
++	f.calls = append(f.calls, name)
++	return f.fail[name]
++}
++
++func (f *fakeRules) ids() ([]string, error) { return f.list, f.call("ids") }
++
++func (f *fakeRules) remove(id string) error {
++	if err := f.call("remove " + id); err != nil {
++		return err
++	}
++	delete(f.rules, id)
++	return nil
++}
++
++func (f *fakeRules) apply() error { return f.call("apply") }
++
++func (f *fakeRules) forget() error {
++	if err := f.call("forget"); err != nil {
++		return err
++	}
++	f.list = nil
++	return nil
++}
++
++func TestCleanUpOwnRules(t *testing.T) {
++	broken := errors.New("access denied")
++	tests := []struct {
++		name  string
++		list  []string
++		fail  string
++		left  []string // of our rules
++		calls string
++	}{
++		{"two rules", []string{"a", "b"}, "", nil, "ids,remove a,remove b,apply,forget"},
++		{"no list", nil, "", []string{"a", "b"}, "ids"},
++		{"unreadable list", []string{"a", "b"}, "ids", []string{"a", "b"}, "ids"},
++		{"one rule stays", []string{"a", "b"}, "remove a", []string{"a"}, "ids,remove a,remove b,apply"},
++		{"not applied", []string{"a", "b"}, "apply", nil, "ids,remove a,remove b,apply"},
++		{"list stays", []string{"a", "b"}, "forget", nil, "ids,remove a,remove b,apply,forget"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			f := &fakeRules{
++				rules: map[string]bool{"a": true, "b": true, officialRule: true, otherRule: true},
++				list:  tt.list,
++				fail:  map[string]error{},
++			}
++			if tt.fail != "" {
++				f.fail[tt.fail] = broken
++			}
++			err := cleanUpOwnRules(t.Logf, f)
++			if tt.fail == "" && err != nil || tt.fail != "" && !errors.Is(err, broken) {
++				t.Errorf("error: %v", err)
++			}
++			if got := strings.Join(f.calls, ","); got != tt.calls {
++				t.Errorf("calls: %s, want %s", got, tt.calls)
++			}
++			want := append([]string{officialRule, otherRule}, tt.left...)
++			slices.Sort(want)
++			if got := slices.Sorted(maps.Keys(f.rules)); !slices.Equal(got, want) {
++				t.Errorf("rules left: %q, want %q", got, want)
++			}
++			if tt.fail == "" {
++				return
++			}
++			// The list is still there, so the next cleanup does all of it again.
++			clear(f.fail)
++			f.calls = nil
++			if err := cleanUpOwnRules(t.Logf, f); err != nil {
++				t.Errorf("second cleanup: %v", err)
++			}
++			if got := strings.Join(f.calls, ","); got != "ids,remove a,remove b,apply,forget" || f.rules["a"] || f.rules["b"] {
++				t.Errorf("second cleanup: calls %s, rules %v", got, f.rules)
++			}
++		})
++	}
++}
+--- /dev/null
++++ b/net/dns/cleanup_rules_windows.go
+@@ -0,0 +1,98 @@
++package dns
++
++import (
++	"errors"
++	"fmt"
++	"os/exec"
++	"syscall"
++
++	"golang.org/x/sys/windows"
++	"golang.org/x/sys/windows/registry"
++	"tailscale.com/types/logger"
++	"tailscale.com/util/winutil"
++	"tailscale.com/util/winutil/gp"
++)
++
++// nrptNotifyValueName is set in our key from before a cleanup removes a group
++// policy rule until Windows was told about it. Only LocalSystem may tell it.
++// If that fails, the next cleanup finds no rule, but must still tell it.
++const nrptNotifyValueName = `NRPTNotifyPolicy`
++
++func init() {
++	HookCleanUpRules.Set(func(logf logger.Logf) error {
++		return cleanUpOwnRules(logf, &windowsRules{
++			db:     &nrptRuleDatabase{logf: logf},
++			notify: gp.NotifyMachinePolicyChange,
++			flush:  func() error { return flushAfterCleanup(logf) },
++		})
++	})
++}
++
++type windowsRules struct {
++	db            *nrptRuleDatabase // only to delete keys: it watches nothing
++	notify, flush func() error
++}
++
++func (r *windowsRules) ids() ([]string, error) { return savedRuleIDs() }
++
++func (r *windowsRules) remove(id string) error {
++	key, err := registry.OpenKey(nrptRoot, nrptBaseGP+`\`+id, registry.QUERY_VALUE)
++	if err == nil {
++		key.Close()
++		err = r.markNotify()
++	}
++	if err != nil && !errors.Is(err, registry.ErrNotExist) {
++		return err
++	}
++	return r.db.delRuleKeys([]string{id})
++}
++
++func (r *windowsRules) markNotify() error {
++	key, _, err := registry.CreateKey(nrptRoot, winutil.RegBase, registry.SET_VALUE)
++	if err != nil {
++		return err
++	}
++	defer key.Close()
++	return key.SetDWordValue(nrptNotifyValueName, 1)
++}
++
++func (r *windowsRules) apply() error {
++	return errors.Join(r.notifyIfMarked(), r.flush())
++}
++
++func (r *windowsRules) notifyIfMarked() error {
++	key, err := registry.OpenKey(nrptRoot, winutil.RegBase, registry.QUERY_VALUE|registry.SET_VALUE)
++	if err != nil {
++		return fmt.Errorf("opening %q: %w", winutil.RegBase, err)
++	}
++	defer key.Close()
++	_, _, err = key.GetIntegerValue(nrptNotifyValueName)
++	if errors.Is(err, registry.ErrNotExist) {
++		return nil
++	}
++	if err != nil {
++		return fmt.Errorf("reading %s: %w", nrptNotifyValueName, err)
++	}
++	if err := r.notify(); err != nil {
++		return fmt.Errorf("telling Windows about the group policy change, which only LocalSystem may do: %w", err)
++	}
++	return delValue(key, nrptNotifyValueName)
++}
++
++func (r *windowsRules) forget() error { return forgetRuleIDs() }
++
++// flushAfterCleanup waits for both commands, because this process ends soon.
++func flushAfterCleanup(logf logger.Logf) error {
++	ipconfig := func(arg string) error {
++		cmd := exec.Command("ipconfig", arg)
++		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS}
++		if err := cmd.Run(); err != nil {
++			return fmt.Errorf("ipconfig %s: %w", arg, err)
++		}
++		return nil
++	}
++	if err := ipconfig("/registerdns"); err != nil {
++		logf("cleanup: %v", err) // not an error: it may need a network
++	}
++	return ipconfig("/flushdns")
++}
+--- /dev/null
++++ b/net/dns/cleanup_rules_windows_test.go
+@@ -0,0 +1,117 @@
++package dns
++
++import (
++	"errors"
++	"testing"
++
++	"golang.org/x/sys/windows/registry"
++)
++
++// testCleanUp runs the cleanup on the test keys, as a new process would. It
++// tells nobody in the real system.
++func testCleanUp(t *testing.T, notifyErr error) (notified int, err error) {
++	t.Helper()
++	err = cleanUpOwnRules(t.Logf, &windowsRules{
++		db: &nrptRuleDatabase{logf: t.Logf},
++		notify: func() error {
++			notified++
++			return notifyErr
++		},
++		flush: func() error { return nil },
++	})
++	return notified, err
++}
++
++func TestCleanUpAfterCrash(t *testing.T) {
++	for _, tt := range []struct {
++		name     string
++		bases    []string
++		notified int
++	}{
++		{"local", []string{nrptBaseLocal}, 0},
++		{"GP", []string{nrptBaseLocal, nrptBaseGP}, 1},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			testNRPT(t)
++			check := foreignRules(t, tt.bases...)
++			if n, err := testCleanUp(t, nil); n != 0 || err != nil {
++				t.Errorf("without rules of our own: told %d times, %v", n, err)
++			}
++			check("without rules of our own")
++
++			ids := writeOwnRules(t, 2)
++			if n, err := testCleanUp(t, nil); n != tt.notified || err != nil {
++				t.Errorf("told %d times, want %d; %v", n, tt.notified, err)
++			}
++			for _, id := range ids {
++				for _, base := range []string{nrptBaseLocal, nrptBaseGP} {
++					if ruleExists(t, base, id) {
++						t.Errorf("our rule %s stayed in %s", id, base)
++					}
++				}
++			}
++			if got, err := savedRuleIDs(); got != nil || err != nil {
++				t.Errorf("our list stayed: %q, %v", got, err)
++			}
++			check("after the cleanup")
++		})
++	}
++}
++
++// An administrator may not tell Windows about a group policy change. The next
++// cleanup, by the service, must do it, although the rules are gone by then.
++func TestCleanUpTellsWindowsLater(t *testing.T) {
++	testNRPT(t)
++	check := foreignRules(t, nrptBaseLocal, nrptBaseGP)
++	ids := writeOwnRules(t, 1)
++	denied := errors.New("denied")
++	if n, err := testCleanUp(t, denied); n != 1 || !errors.Is(err, denied) {
++		t.Errorf("first cleanup: told %d times, %v", n, err)
++	}
++	if ruleExists(t, nrptBaseGP, ids[0]) {
++		t.Error("the rule stayed")
++	}
++	if n, err := testCleanUp(t, nil); n != 1 || err != nil {
++		t.Errorf("second cleanup: told %d times, %v", n, err)
++	}
++	if n, err := testCleanUp(t, nil); n != 0 || err != nil {
++		t.Errorf("third cleanup: told %d times, %v", n, err)
++	}
++	check("after the cleanups")
++}
++
++func TestCleanUpErrors(t *testing.T) {
++	t.Run("rule", func(t *testing.T) {
++		testNRPT(t)
++		check := foreignRules(t, nrptBaseLocal)
++		ids := writeOwnRules(t, 2)
++		// Windows does not delete a key that has a subkey.
++		blocker := nrptBaseLocal + `\` + ids[0] + `\blocker`
++		key, _, err := registry.CreateKey(nrptRoot, blocker, registry.SET_VALUE)
++		if err != nil {
++			t.Fatal(err)
++		}
++		key.Close()
++		if _, err := testCleanUp(t, nil); err == nil {
++			t.Error("no error")
++		}
++		if !ruleExists(t, nrptBaseLocal, ids[0]) || ruleExists(t, nrptBaseLocal, ids[1]) {
++			t.Error("want only the blocked rule left")
++		}
++		if err := registry.DeleteKey(nrptRoot, blocker); err != nil {
++			t.Fatal(err)
++		}
++		if _, err := testCleanUp(t, nil); err != nil || ruleExists(t, nrptBaseLocal, ids[0]) {
++			t.Errorf("second cleanup: %v", err)
++		}
++		check("after the cleanups")
++	})
++	t.Run("list", func(t *testing.T) {
++		testNRPT(t)
++		ids := writeOwnRules(t, 1)
++		breakList(t)
++		if _, err := testCleanUp(t, nil); err == nil || !ruleExists(t, nrptBaseLocal, ids[0]) {
++			t.Errorf("want an error and the rule: %v", err)
++		}
++	})
++}

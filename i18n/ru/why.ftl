@@ -1,0 +1,44 @@
+# Messages start with "why-", and the rest is a code of go/internal/protocol/reasons.go, in its order.
+# The layer's own words are shown too, so these must not say more than the code does.
+
+why-disk = На диске нет места
+why-port = Порт аккаунта занят или недоступен
+why-closing = Не удалось закрыть его порты для сетей, поэтому аккаунт не запускается
+why-byedpi = ByeDPI не запускается, а без него аккаунт не запустится
+why-byedpi_program = Не получается использовать программу ByeDPI
+why-byedpi_stop = Не удалось завершить ByeDPI
+why-byedpi_start = Не удалось запустить ByeDPI
+why-byedpi_ended = ByeDPI завершился сам
+why-byedpi_process = Неясно, какой ByeDPI запущен, поэтому ничего не запускаем
+why-control_password = Введите пароль прокси для управляющего сервера ещё раз
+why-proxy_password = Пароль прокси не подходит. Задайте новый или уберите его
+why-kill_switch = Не получается использовать сети, которые разрешает kill switch
+why-core_start = Не удалось запустить tailscaled
+why-core_ended = tailscaled завершился сам
+why-core_silent = tailscaled запущен, но не отвечает
+why-core_status = Не удаётся прочитать список устройств
+why-core_unknown = Возможно, это другой tailscaled, не из этого TailSocks
+why-process = Неясно, какой tailscaled запущен, поэтому ничего не запускаем
+why-stop = Не удалось остановить tailscaled
+why-reach_write = Не удаётся записать файл настроек доступа для tailnet
+why-stop_save = Не удалось сохранить остановку аккаунта
+why-reach_stop = Что-то может быть открыто для сети, а остановить аккаунт не удалось
+why-restart_core = tailscaled один раз перезапускается: у него теперь другая программа
+why-restart_ports = tailscaled один раз перезапускается: порты изменились
+why-logs = Эта сеть требует журналы, а TailSocks их никогда не отправляет
+why-login = Войти пока не получилось
+why-folder = Папки нет, или её не получается использовать
+why-folder_none = Папка загрузок неизвестна. Выберите папку
+why-file_list = Не удаётся прочитать список файлов
+why-file = Этот файл нельзя отправить
+why-file_changed = Файл изменился во время отправки
+why-file_name = Устройство не принимает файл с таким именем
+why-refused = Устройство не принимает от вас файлы, или Taildrop там выключен
+why-not_allowed = На это устройство нельзя отправлять файлы
+why-connection = С устройством нет связи, или она прервалась
+why-device_silent = Устройство больше не отвечает
+why-stopped = Аккаунт остановили или перезапустили
+why-disconnected = Аккаунт отключили
+why-logged_out = Из аккаунта вышли
+why-ended = TailSocks завершился раньше, чем файл был отправлен
+why-incomplete = Файл пришёл не полностью

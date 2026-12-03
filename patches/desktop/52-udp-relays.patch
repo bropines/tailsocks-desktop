@@ -1,0 +1,685 @@
+--- a/cmd/tailscaled/android_loopback.go
++++ b/cmd/tailscaled/android_loopback.go
+@@ -160,6 +160,7 @@
+ 	remote *remoteForwarder // nil without a socket path
+ 
+ 	desktop    bool             // see desktop_reach.go
++	relays     *udpRelays       // only on a computer
+ 	onFailsafe func(why string) // nil, or called for each read that fails
+ 
+ 	policy  atomic.Pointer[reachPolicy] // nil before the first read
+@@ -174,7 +175,7 @@
+ 	if runtime.GOOS == "android" {
+ 		a = newLoopbackAllow(logf, args.socketpath, remoteForward.Load())
+ 	} else {
+-		a = newDesktopReach(logf, os.Getenv("TS_TAILNET_REACH_FILE"), ht)
++		a = newDesktopReach(logf, os.Getenv("TS_TAILNET_REACH_FILE"), ownUDPRelays, ht)
+ 		ns.EndClosedFlows(logf, a.allow, a.closes)
+ 	}
+ 	ns.GuardLoopback(a.allow)
+@@ -204,7 +205,14 @@
+ 	if !a.desktop && proto == ipproto.TCP && port == remoteManagementPort {
+ 		return a.remote != nil && a.remote.keeps(port)
+ 	}
+-	return a.current().allows(reachPort{proto, port})
++	if !a.current().allows(reachPort{proto, port}) {
++		return false
++	}
++	if a.desktop && proto == ipproto.UDP {
++		ok, err := a.relays.allows(port)
++		return ok && err == nil // the next read of the policy shows the error
++	}
++	return true
+ }
+ 
+ // current is the policy as of at most tailnetReachTTL ago.
+--- a/cmd/tailscaled/desktop_reach.go
++++ b/cmd/tailscaled/desktop_reach.go
+@@ -53,8 +53,8 @@
+ })
+ 
+ // newDesktopReach returns the allow list for a daemon on a computer.
+-func newDesktopReach(logf logger.Logf, file string, ht *health.Tracker) *loopbackAllow {
+-	a := &loopbackAllow{logf: logf, file: file, desktop: true}
++func newDesktopReach(logf logger.Logf, file string, relays *udpRelays, ht *health.Tracker) *loopbackAllow {
++	a := &loopbackAllow{logf: logf, file: file, desktop: true, relays: relays}
+ 	var warning atomic.Bool
+ 	a.onFailsafe = func(why string) {
+ 		if !warning.CompareAndSwap(false, true) {
+@@ -87,11 +87,13 @@
+ // closes is for netstack.Impl.EndClosedFlows: which ports are closed by name
+ // now. These are the proxies of all accounts, except in strict mode and while
+ // the policy cannot be used: then nothing is named, new flows are refused, and
+-// the others stay.
++// the others stay. The relays of udp_relays.go count as named in either mode.
+ func (a *loopbackAllow) closes() func(proto ipproto.Proto, port uint16) bool {
+ 	p := a.current()
++	relays, err := a.relays.closedPorts()
+ 	return func(proto ipproto.Proto, port uint16) bool {
+-		return slices.Contains(p.closed, reachPort{proto, port})
++		return slices.Contains(p.closed, reachPort{proto, port}) ||
++			proto == ipproto.UDP && err == nil && relays[port] // the next read of the policy shows the error
+ 	}
+ }
+ 
+@@ -101,6 +103,10 @@
+ 	if a.file == "" {
+ 		return closed(errors.New("TS_TAILNET_REACH_FILE is not set"))
+ 	}
++	// Nobody uses port 0, so this does not ask the policy that is being read.
++	if _, err := a.relays.allows(0); err != nil {
++		return closed(err)
++	}
+ 	b, err := os.ReadFile(a.file)
+ 	// On Windows the file may be unreadable while the layer replaces it.
+ 	for try := 0; err != nil && try < 3; try++ {
+--- a/cmd/tailscaled/desktop_reach_test.go
++++ b/cmd/tailscaled/desktop_reach_test.go
+@@ -33,7 +33,7 @@
+ 	}
+ 	const good = "mode default\nclose tcp 41001\n"
+ 	write(good)
+-	a := newDesktopReach(t.Logf, file, ht)
++	a := newDesktopReach(t.Logf, file, &udpRelays{prefix: filepath.Join(t.TempDir(), "one.")}, ht)
+ 	asks(t, a, ipproto.TCP, 41001, false)
+ 	asks(t, a, ipproto.UDP, 41001, true)
+ 	asks(t, a, ipproto.TCP, 5555, true)
+@@ -74,7 +74,7 @@
+ func TestDesktopReachWithoutAPath(t *testing.T) {
+ 	ht := health.NewTracker(eventbustest.NewBus(t))
+ 	ht.SetIPNState("Running", true)
+-	a := newDesktopReach(t.Logf, "", ht)
++	a := newDesktopReach(t.Logf, "", &udpRelays{prefix: filepath.Join(t.TempDir(), "one.")}, ht)
+ 	asks(t, a, ipproto.TCP, 5555, false)
+ 	waitReachWarning(t, "no path", ht, true)
+ }
+@@ -93,7 +93,7 @@
+ 		}
+ 	}
+ 	write("mode default\n")
+-	a := newDesktopReach(t.Logf, file, ht)
++	a := newDesktopReach(t.Logf, file, &udpRelays{prefix: filepath.Join(t.TempDir(), "one.")}, ht)
+ 	asks(t, a, ipproto.TCP, 41001, true)
+ 	write("mode default\nclose tcp 41001\n")
+ 	asks(t, a, ipproto.TCP, 41001, true) // the control: it is still trusted
+@@ -133,7 +133,7 @@
+ 	if err := os.WriteFile(file, []byte("mode default\n"), 0o600); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	a := newDesktopReach(func(string, ...any) {}, file, ht)
++	a := newDesktopReach(func(string, ...any) {}, file, &udpRelays{prefix: filepath.Join(t.TempDir(), "one.")}, ht)
+ 	for policy, want := range map[string]bool{
+ 		"mode default\nclose tcp 41001\n": true,
+ 		"mode strict\nclose tcp 41001\n":  true,
+--- a/cmd/tailscaled/proxy.go
++++ b/cmd/tailscaled/proxy.go
+@@ -116,13 +116,15 @@
+ 				Username: os.Getenv("TS_SOCKS5_USER"),
+ 				Password: os.Getenv("TS_SOCKS5_PASS"),
+ 				Logf:   logger.WithPrefix(logf, "socks5: "),
+-				Dialer: guardProxyDial(socksListener, dialer.UserDial),
++				Dialer: ownUDPRelays.guardDial(guardProxyDial(socksListener, dialer.UserDial)),
+ 
+-				UDPSender:   proxyUDPSender,
++				UDPSender:   ownUDPRelays.sender,
++				OnUDPListen: ownUDPRelays.opened,
+ 				UDPContext:  proxyUDPContext,
+ 				UDPBindAddr: proxyUDPBindAddr,
+ 				Admit:       newProxyPeers(logger.WithPrefix(logf, "socks5: "), socksListener).admit,
+ 			}
++			ownUDPRelays.socks.Store(uint32(listenerPort(socksListener.Addr())))
+ 			go func() {
+ 				log.Fatalf("SOCKS5 server exited: %v", ss.Serve(socksListener))
+ 			}()
+--- /dev/null
++++ b/cmd/tailscaled/udp_peers.go
+@@ -0,0 +1,59 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_outboundproxy
++
++package main
++
++// TailSocks Desktop: SOCKS5's UDP and the peers of this daemon.
++//
++// A peer's datagram is taken only while the person has opened this account's
++// SOCKS5 proxy to the tailnet. "proxy-udp open" in the policy does not change
++// that: it only switches off the comparison in proxyUDPSender.
++//
++// Closing the proxy keeps the connections that peers already have, and with
++// them their UDP. But from then on guardProxyDial lets the proxy connect to
++// this computer again, so also to the UDP ports of other accounts, for which
++// this daemon would look like a local program. So peers' datagrams stop at
++// once. The policy may still change between this check and the dial that
++// follows it. Therefore SOCKS5 connects no UDP to this computer for a minute
++// after a peer's datagram, whatever the policy says by then.
++
++import (
++	"context"
++	"net"
++	"net/netip"
++	"strings"
++	"time"
++)
++
++const peerUDPGuard = time.Minute
++
++// sender is socks5.Server.UDPSender.
++func (r *udpRelays) sender(client, sender netip.AddrPort) bool {
++	if isPeer("tcp", client) || isPeer("udp", sender) {
++		if !r.openToPeers() {
++			return false
++		}
++		now := time.Now()
++		r.peerAt.Store(&now)
++	}
++	return proxyUDPSender(client, sender)
++}
++
++// guardDial wraps the dialer of guardProxyDial.
++func (r *udpRelays) guardDial(dial proxyDialFunc) proxyDialFunc {
++	return func(ctx context.Context, network, addr string) (net.Conn, error) {
++		at := r.peerAt.Load()
++		guarded := strings.HasPrefix(network, "udp") && at != nil && time.Since(*at) < peerUDPGuard
++		c, err := dial(ctx, network, addr)
++		if err != nil {
++			return nil, err
++		}
++		if guarded && addrIsLoopback(c.RemoteAddr()) {
++			c.Close() // connecting has sent nothing
++			return nil, errProxyLoopback
++		}
++		return c, nil
++	}
++}
+--- /dev/null
++++ b/cmd/tailscaled/udp_peers_test.go
+@@ -0,0 +1,111 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_netstack && !ts_omit_outboundproxy
++
++package main
++
++import (
++	"context"
++	"errors"
++	"net"
++	"net/netip"
++	"testing"
++	"time"
++)
++
++// A datagram from a peer, or for a client that is one, needs an open proxy,
++// also when the comparison of the two is switched off.
++func TestUDPFromPeers(t *testing.T) {
++	ap := netip.MustParseAddrPort
++	a, b := netip.MustParseAddr("100.64.0.7"), netip.MustParseAddr("100.64.0.8")
++	fakePeers(t, map[string]netip.Addr{
++		"tcp 127.0.0.1:1001": a,
++		"udp 127.0.0.1:2001": a,
++		"udp 127.0.0.1:2002": b,
++	})
++	open, anyPeer := false, false
++	reach := func(port uint16) bool { return open && port == 1080 }
++	proxyTailnetReach.Store(&reach)
++	udpOpen := func() bool { return anyPeer }
++	proxyUDPOpen.Store(&udpOpen)
++	r := &udpRelays{}
++	r.socks.Store(1080)
++	const local, fromA = "127.0.0.1:1000", "127.0.0.1:1001"
++	for _, tt := range []struct {
++		client, sender        string
++		closed, open, anyPeer bool // what is expected; anyPeer is with an open proxy
++	}{
++		{local, "127.0.0.1:2000", true, true, true},
++		{local, "127.0.0.1:2001", false, false, true},
++		{fromA, "127.0.0.1:2001", false, true, true},
++		{fromA, "127.0.0.1:2002", false, false, true},
++		{fromA, "127.0.0.1:2000", false, false, true},
++	} {
++		for _, st := range []struct {
++			name                string
++			open, anyPeer, want bool
++		}{
++			{"closed", false, false, tt.closed},
++			{"closed, any peer", false, true, tt.closed},
++			{"open", true, false, tt.open},
++			{"open, any peer", true, true, tt.anyPeer},
++		} {
++			open, anyPeer = st.open, st.anyPeer
++			if got := r.sender(ap(tt.client), ap(tt.sender)); got != st.want {
++				t.Errorf("%s: client %s, sender %s: got %v, want %v", st.name, tt.client, tt.sender, got, st.want)
++			}
++		}
++	}
++}
++
++type addrConn struct {
++	net.Conn
++	remote net.Addr
++	closed *bool
++}
++
++func (c addrConn) RemoteAddr() net.Addr { return c.remote }
++func (c addrConn) Close() error         { *c.closed = true; return nil }
++
++// The proxy is closed to the tailnet between the check of a peer's datagram
++// and the dial for it: the dial must still not reach this computer.
++func TestUDPDialAfterAPeer(t *testing.T) {
++	fakePeers(t, map[string]netip.Addr{"tcp 127.0.0.1:1001": netip.MustParseAddr("100.64.0.7"), "udp 127.0.0.1:2001": netip.MustParseAddr("100.64.0.7")})
++	open := true
++	reach := func(uint16) bool { return open }
++	proxyTailnetReach.Store(&reach)
++	r := &udpRelays{}
++	r.socks.Store(1080)
++	closed := false
++	dial := r.guardDial(func(_ context.Context, network, addr string) (net.Conn, error) {
++		return addrConn{remote: net.UDPAddrFromAddrPort(netip.MustParseAddrPort(addr)), closed: &closed}, nil
++	})
++	check := func(when, network, addr string, want error) {
++		t.Helper()
++		closed = false
++		if _, err := dial(context.Background(), network, addr); !errors.Is(err, want) || closed != (want != nil) {
++			t.Errorf("%s: %s to %s: %v, closed %v, want %v", when, network, addr, err, closed, want)
++		}
++	}
++	const here = "127.0.0.1:5000"
++	r.sender(netip.MustParseAddrPort("127.0.0.1:1000"), netip.MustParseAddrPort("127.0.0.1:2000"))
++	check("only local clients", "udp", here, nil)
++
++	if !r.sender(netip.MustParseAddrPort("127.0.0.1:1001"), netip.MustParseAddrPort("127.0.0.1:2001")) {
++		t.Fatal("the peer's own datagram is refused")
++	}
++	open = false
++	check("closed", "udp", here, errProxyLoopback)
++	check("closed", "udp", "[::1]:5000", errProxyLoopback)
++	check("closed", "tcp", here, nil)
++	check("closed", "udp", "192.168.1.5:5000", nil)
++
++	// A refused datagram does not prolong it.
++	past := time.Now().Add(-peerUDPGuard)
++	r.peerAt.Store(&past)
++	if r.sender(netip.MustParseAddrPort("127.0.0.1:1001"), netip.MustParseAddrPort("127.0.0.1:2001")) {
++		t.Error("a peer's datagram passes although the proxy is closed")
++	}
++	check("a minute later", "udp", here, nil)
++}
+--- /dev/null
++++ b/cmd/tailscaled/udp_relays.go
+@@ -0,0 +1,162 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package main
++
++// TailSocks Desktop: the UDP ports that SOCKS5 opens for its clients.
++//
++// Each UDP ASSOCIATE opens a random port, so the layer cannot list it in the
++// policy of desktop_reach.go. Instead the daemons of all accounts share a
++// private folder, in which an empty file stands for each port in use. The
++// file is there before the client learns its port, and goes after the port is
++// closed. Each daemon looks there for every new UDP flow from the tailnet,
++// without remembering the answer. After a crash the layer deletes the files.
++// A flow that is older than the file ends within about a second (closes in
++// desktop_reach.go). Until then it can still take the place of a client that
++// has announced no port and sent nothing yet.
++//
++// proxyUDPSender (proxy_reach.go) does not replace this. It knows only the
++// peers of its own daemon: one of another account looks like a local program.
++//
++// A port is open only to the peers of its own daemon, and only if its client
++// is one of them and the person has opened this account's SOCKS5 proxy to the
++// tailnet. udp_peers.go says what is checked then. In strict mode these ports
++// stay closed too: the policy cannot list them, and a flow may outlive one.
++//
++// TS_UDP_RELAYS is the folder and the beginning of this daemon's file names;
++// the port follows. Without it nothing is written, as on Android.
++
++import (
++	"net"
++	"net/netip"
++	"os"
++	"path/filepath"
++	"strconv"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"time"
++)
++
++type udpRelays struct {
++	prefix string
++
++	mu   sync.Mutex
++	open map[uint16]relayUsers
++
++	socks  atomic.Uint32             // the port of this daemon's SOCKS5 proxy, or 0
++	peerAt atomic.Pointer[time.Time] // the last datagram from or for a peer, see udp_peers.go
++}
++
++// relayUsers counts the clients of a port, which can be used again before its
++// last user is done.
++type relayUsers struct{ all, peers int }
++
++var ownUDPRelays = &udpRelays{prefix: os.Getenv("TS_UDP_RELAYS")}
++
++// opened is socks5.Server.OnUDPListen.
++func (r *udpRelays) opened(client net.Addr, port uint16) (closed func(), err error) {
++	if r.prefix == "" {
++		return func() {}, nil
++	}
++	peers := 0 // also if the address cannot be read: the port then stays closed
++	if ap, err := netip.ParseAddrPort(client.String()); err == nil && isPeer("tcp", ap) {
++		peers = 1
++	}
++	file := r.prefix + strconv.Itoa(int(port))
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	users := r.open[port]
++	if users.all == 0 {
++		if err := os.WriteFile(file, nil, 0o600); err != nil {
++			return nil, err
++		}
++	}
++	if r.open == nil {
++		r.open = map[uint16]relayUsers{}
++	}
++	r.open[port] = relayUsers{users.all + 1, users.peers + peers}
++	return func() {
++		r.mu.Lock()
++		defer r.mu.Unlock()
++		users := r.open[port]
++		r.open[port] = relayUsers{users.all - 1, users.peers - peers}
++		if users.all == 1 {
++			delete(r.open, port)
++			os.Remove(file) // if it stays, the port stays closed to the tailnet
++		}
++	}, nil
++}
++
++// allows reports whether a new flow from the tailnet may go to the port.
++func (r *udpRelays) allows(port uint16) (bool, error) {
++	// Before the folder is read: another daemon may be next to get the port.
++	forPeers := r.forPeers(port)
++	files, err := os.ReadDir(filepath.Dir(r.prefix))
++	if err != nil {
++		return false, err
++	}
++	number := strconv.Itoa(int(port))
++	own := filepath.Base(r.prefix) + number
++	for _, f := range files {
++		if strings.HasSuffix(f.Name(), "."+number) && !(forPeers && f.Name() == own) {
++			return false, nil
++		}
++	}
++	return true, nil
++}
++
++// closedPorts returns the ports that belong to a relay and are not open to
++// this daemon's peers. It must not be called while the policy is read.
++func (r *udpRelays) closedPorts() (map[uint16]bool, error) {
++	// As in allows, before the folder is read.
++	forPeers := map[uint16]bool{}
++	if r.openToPeers() {
++		r.mu.Lock()
++		for port, users := range r.open {
++			forPeers[port] = users.peers == users.all
++		}
++		r.mu.Unlock()
++	}
++	files, err := os.ReadDir(filepath.Dir(r.prefix))
++	if err != nil {
++		return nil, err
++	}
++	closed := map[uint16]bool{}
++	for _, f := range files {
++		i := strings.LastIndexByte(f.Name(), '.') + 1
++		n, err := strconv.ParseUint(f.Name()[i:], 10, 16)
++		if err != nil {
++			continue // not a relay's
++		}
++		if port := uint16(n); !forPeers[port] || f.Name()[:i] != filepath.Base(r.prefix) {
++			closed[port] = true
++		}
++	}
++	return closed, nil
++}
++
++// forPeers reports whether every client of the port is a peer of this daemon,
++// and peers may use its proxy.
++func (r *udpRelays) forPeers(port uint16) bool {
++	r.mu.Lock()
++	users := r.open[port]
++	r.mu.Unlock()
++	return users.all > 0 && users.peers == users.all && r.openToPeers()
++}
++
++// openToPeers reports whether the policy opens the SOCKS5 proxy to the tailnet.
++func (r *udpRelays) openToPeers() bool {
++	port, reach := r.socks.Load(), proxyTailnetReach.Load()
++	return port != 0 && reach != nil && (*reach)(uint16(port))
++}
++
++// isPeer reports whether a peer stands behind ap, see proxyPeerBehind.
++func isPeer(proto string, ap netip.AddrPort) bool {
++	behind := proxyPeerBehind.Load()
++	if behind == nil {
++		return false
++	}
++	_, ok := (*behind)(proto, netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()))
++	return ok
++}
+--- /dev/null
++++ b/cmd/tailscaled/udp_relays_test.go
+@@ -0,0 +1,174 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_netstack
++
++package main
++
++import (
++	"net"
++	"net/netip"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"tailscale.com/health"
++	"tailscale.com/types/ipproto"
++	"tailscale.com/types/logger"
++	"tailscale.com/util/eventbus/eventbustest"
++)
++
++func TestUDPRelays(t *testing.T) {
++	ht := health.NewTracker(eventbustest.NewBus(t))
++	ht.SetIPNState("Running", true)
++	policy := filepath.Join(t.TempDir(), "policy")
++	if err := os.WriteFile(policy, []byte("mode default\n"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	dir := t.TempDir()
++	one, two := &udpRelays{prefix: filepath.Join(dir, "one.")}, &udpRelays{prefix: filepath.Join(dir, "two.")}
++	a := newDesktopReach(t.Logf, policy, one, ht)
++	open := func(r *udpRelays, port uint16) func() {
++		t.Helper()
++		closed, err := r.opened(localClient, port)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return closed
++	}
++	asks(t, a, ipproto.UDP, 4100, true)
++
++	// At once, without waiting for the policy to be read again.
++	closeOwn, closeOther := open(one, 4100), open(two, 4200)
++	asks(t, a, ipproto.UDP, 4100, false)
++	asks(t, a, ipproto.UDP, 4200, false)
++	asks(t, a, ipproto.UDP, 100, true) // only the end of a port's number
++	asks(t, a, ipproto.TCP, 4100, true)
++
++	// The port is used again before its last user is done.
++	again := open(one, 4100)
++	closeOwn()
++	asks(t, a, ipproto.UDP, 4100, false)
++	again()
++	closeOther()
++	asks(t, a, ipproto.UDP, 4100, true)
++	asks(t, a, ipproto.UDP, 4200, true)
++
++	// Without the folder no relay can open, and the tailnet reaches nothing.
++	if err := os.Remove(dir); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := one.opened(localClient, 4300); err == nil {
++		t.Error("a relay opened although the others cannot know it")
++	}
++	asks(t, a, ipproto.UDP, 4100, false)
++	a.expire()
++	asks(t, a, ipproto.TCP, 4100, false)
++	waitReachWarning(t, "no folder", ht, true)
++}
++
++// Only a daemon's own relay for its own peers is open to them, and only while
++// the policy opens its SOCKS5 proxy. "proxy-udp open" opens no port.
++func TestUDPRelaysForPeers(t *testing.T) {
++	ht := health.NewTracker(eventbustest.NewBus(t))
++	ht.SetIPNState("Running", true)
++	policy, dir := filepath.Join(t.TempDir(), "policy"), t.TempDir()
++	one, two := &udpRelays{prefix: filepath.Join(dir, "one.")}, &udpRelays{prefix: filepath.Join(dir, "two.")}
++	one.socks.Store(1080)
++	two.socks.Store(1081)
++	fakePeers(t, map[string]netip.Addr{"tcp " + peerClient.String(): netip.MustParseAddr("100.64.0.7")})
++	const (
++		open     = "mode default\nclose tcp 1081\n"
++		closed   = open + "close tcp 1080\n"
++		anyPeer  = "proxy-udp open\n"
++		onStrict = "mode strict\nopen tcp 1080\n"
++	)
++	if err := os.WriteFile(policy, []byte(open), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	// Not t.Logf: after a damaged policy something still reads it at the end.
++	a := newDesktopReach(logger.Discard, policy, one, ht)
++	reach := func(port uint16) bool { return a.allow(ipproto.TCP, port) }
++	proxyTailnetReach.Store(&reach)
++	use := func(r *udpRelays, client net.Addr, port uint16) func() {
++		t.Helper()
++		done, err := r.opened(client, port)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return done
++	}
++	use(one, localClient, 4100)
++	done := use(one, peerClient, 4200)
++	use(two, peerClient, 4300)
++	for _, tt := range []struct {
++		policy string
++		peers  bool // the relay whose client is a peer
++	}{
++		{open, true}, {open + anyPeer, true},
++		{closed, false}, {closed + anyPeer, false},
++		{onStrict, false}, {onStrict + anyPeer, false},
++		{"damaged\n", false}, {"mode default\nproxy-udp closed\n", false},
++	} {
++		if err := os.WriteFile(policy, []byte(tt.policy), 0o600); err != nil {
++			t.Fatal(err)
++		}
++		a.expire()
++		t.Logf("%q", tt.policy)
++		asks(t, a, ipproto.UDP, 4100, false) // a local program's
++		asks(t, a, ipproto.UDP, 4200, tt.peers)
++		asks(t, a, ipproto.UDP, 4300, false) // another account's
++
++		// Old flows to relays end, except those that strict mode would refuse
++		// now although the proxy is open.
++		closes := a.closes()
++		stays := tt.peers || strings.HasPrefix(tt.policy, "mode strict")
++		for port, want := range map[uint16]bool{4100: true, 4200: !stays, 4300: true, 5000: false, 100: false} {
++			if got := closes(ipproto.UDP, port); got != want {
++				t.Errorf("closes UDP port %d: %v, want %v", port, got, want)
++			}
++			if closes(ipproto.TCP, port) {
++				t.Errorf("closes TCP port %d", port)
++			}
++		}
++	}
++
++	if err := os.WriteFile(policy, []byte(open), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	a.expire()
++	asks(t, a, ipproto.UDP, 4200, true)
++	// The port is used again before its last user is done.
++	again := use(one, localClient, 4200)
++	asks(t, a, ipproto.UDP, 4200, false)
++	done()
++	asks(t, a, ipproto.UDP, 4200, false)
++	again()
++	// Another account has the port, and the own relay is not cleaned up yet.
++	use(one, peerClient, 4200)
++	asks(t, a, ipproto.UDP, 4200, true)
++	use(two, localClient, 4200)
++	asks(t, a, ipproto.UDP, 4200, false)
++}
++
++// The addresses of two clients' TCP connections.
++var (
++	localClient = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 50001}
++	peerClient  = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 50002}
++)
++
++// fakePeers replaces netstack's answers, such as "tcp 127.0.0.1:1", and
++// forgets them and the policy at the end.
++func fakePeers(t *testing.T, peers map[string]netip.Addr) {
++	behind := func(proto string, ap netip.AddrPort) (netip.Addr, bool) {
++		peer, ok := peers[proto+" "+ap.String()]
++		return peer, ok
++	}
++	proxyPeerBehind.Store(&behind)
++	t.Cleanup(func() {
++		proxyPeerBehind.Store(nil)
++		proxyUDPOpen.Store(nil)
++		proxyTailnetReach.Store(nil)
++	})
++}
+--- a/net/socks5/socks5.go
++++ b/net/socks5/socks5.go
+@@ -156,6 +156,12 @@
+ 	// its connection came to. Its datagrams are then forwarded as well, and
+ 	// may not come from the port it announces.
+ 	UDPBindAddr func(ctx context.Context) netip.Addr
++
++	// OnUDPListen, if set, is called with the address of the client's TCP
++	// connection and the port that its UDP ASSOCIATE has opened, before the
++	// client learns it; closed is called after the port is closed. After an
++	// error the request fails.
++	OnUDPListen func(client net.Addr, port uint16) (closed func(), err error)
+ }
+ 
+ func (s *Server) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+@@ -477,6 +483,18 @@
+ 	}
+ 	if forwardedAt.IsValid() {
+ 		bindAddr = forwardedAt.String()
++	}
++	if c.srv.OnUDPListen != nil {
++		closed, err := c.srv.OnUDPListen(c.clientConn.RemoteAddr(), bindPort)
++		if err != nil {
++			buf, _ := errorResponse(generalFailure).marshal()
++			c.clientConn.Write(buf)
++			return fmt.Errorf("udp associate: %w", err)
++		}
++		defer func() {
++			clientUDPConn.Close()
++			closed()
++		}()
+ 	}
+ 
+ 	res := &response{

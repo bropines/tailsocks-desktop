@@ -1,0 +1,64 @@
+# Tailscale Services. Messages start with "svc-".
+svc-title = Tailscale 서비스
+svc-group = Tailscale 서비스
+svc-new = 서비스에서 공유
+svc-new-line = “무언가 공유”에서 이름을 입력하세요
+svc-new-hint = 서비스는 tailnet에서 자체 이름과 주소를 가지며 여러 기기가 호스트할 수 있습니다. Funnel은 서비스에서 작동하지 않습니다. 관리 콘솔에 문의하기 전까지 TailSocks는 이 기기에 설정된 서비스만 알고 있습니다.
+svc-approve-hint = 서비스에 접근하려면 tailnet에 서비스가 존재해야 하고 이 기기가 호스트로 승인되어야 합니다. 둘 다 Tailscale 관리 콘솔에서 관리자가 처리하거나, tailnet 규칙이 기기를 즉시 승인합니다. 기기는 둘 중 무엇이 빠졌는지 알 수 없습니다.
+svc-blocked-server = 서버가 제공하지 않습니다 (Headscale에서 흔함)
+svc-blocked-untagged = 이를 위해서는 이 기기에 태그가 필요합니다
+svc-blocked = 사용할 수 없습니다
+
+svc-admin = tailnet에서의 상태
+svc-admin-line = 관리 콘솔 프로필로 문의
+svc-admin-hint = TailSocks는 클릭할 때만 Tailscale API에 문의합니다. 먼저 프로필들의 기기 목록에서 어느 프로필이 이 기기의 tailnet용인지 확인하며, 다른 tailnet의 프로필은 절대 사용하지 않습니다. 변경 권한이 있는 프로필이 먼저입니다. 응답은 저절로 갱신되지 않으므로 변경 후 다시 문의하세요. 서버가 기기를 목록에 올리는 데 몇 초가 걸릴 수 있습니다.
+svc-admin-ask = 문의
+svc-admin-from = { $profile }, { $ago }
+svc-admin-no-profile = 이 tailnet용 프로필이 없습니다
+svc-admin-unknown = 알 수 없음: 모든 프로필에 문의할 수는 없었습니다
+svc-admin-missing = tailnet에 이 서비스가 없습니다
+svc-admin-unlisted = 서비스 목록에 아직 이 기기가 없습니다
+svc-admin-waiting = 이 기기가 아직 승인되지 않았습니다
+svc-admin-approved = 승인되었지만 이 기기에 아직 주소가 없습니다
+svc-admin-auto = 규칙으로 승인되었지만 이 기기에 아직 주소가 없습니다
+svc-admin-create = 서비스 만들기
+svc-admin-create-hint = 이 기기가 지금 서비스에서 공유하는 포트로 tailnet에 서비스를 만듭니다. 먼저 정확한 변경 내용을 보여 줍니다. 그러면 tailnet 규칙이 이 기기를 즉시 승인할 수 있습니다. 그렇지 않으면 다시 문의하고 여기서 기기를 승인하세요.
+svc-admin-ports = 서비스의 포트 설정
+svc-admin-ports-hint = tailnet의 서비스는 이 기기가 공유하는 것과 다른 포트를 가지고 있습니다. 서로 다른 동안 tailnet이 이 기기로 연결을 보내지 않을 수 있습니다. 새 포트는 서비스의 모든 기기에 적용되므로 이를 공유하지 않는 기기는 연결을 받지 못하게 될 수 있습니다.
+svc-admin-approve = 이 기기 승인
+svc-admin-approve-hint = 그러면 서비스로의 연결이 이 기기로 올 수 있습니다. 먼저 정확한 변경 내용을 보여 줍니다.
+svc-known = 알려진 서비스
+svc-known-hint = 이 기기의 서비스이며, 관리 콘솔에 문의했다면 tailnet의 모든 서비스입니다.
+svc-known-choose = 선택
+
+svc-off = 이 기기는 제공하지 않습니다
+svc-empty = 제공 중이지만 공유하는 것이 없습니다
+svc-unknown = tailnet이 승인했는지 알 수 없습니다
+svc-approved = tailnet에서 승인됨
+svc-waiting = tailnet 관리자의 승인을 기다리는 중
+svc-name = 서비스
+svc-address-hint = tailnet에서 서비스는 어느 기기가 호스트하든 이 이름을 가집니다.
+svc-state = 상태
+svc-state-hint = “승인됨”은 tailnet이 이 기기에 서비스 주소를 부여했다는 뜻입니다. 누가 연결할 수 있는지는 여전히 tailnet 규칙이 결정합니다.
+svc-ips = IP 주소
+svc-offer = 이 기기를 호스트로 제공
+svc-offer-hint = 끄면 tailnet이 이 기기로 새 연결을 보내지 않지만 모든 설정은 유지됩니다. 이미 열려 있는 연결은 계속될 수 있습니다.
+svc-offer-on = 제공
+svc-offer-off = 제공 중지
+svc-nothing = 공유하는 것이 없습니다
+svc-remove = 서비스 제거
+svc-remove-hint = 이 기기가 서비스에서 공유하는 모든 것을, 다른 프로그램이 설정한 것도 포함해 제거합니다. 다른 호스트와 tailnet의 서비스는 유지됩니다.
+svc-remove-yes = 제거
+svc-gone = 이 기기에는 더 이상 이 서비스가 없습니다
+
+svc-of = 서비스에서
+svc-of-hint = 서비스 이름으로 접근합니다. 마지막 항목을 제거하거나 일시 중지하면 이 기기는 더 이상 서비스를 제공하지 않습니다.
+svc-access = 이 호스트가 승인된 경우 tailnet
+svc-whole = 서비스 전체만 제거할 수 있습니다
+svc-no-funnel = 서비스에서는 작동하지 않습니다
+svc-field = Tailscale 서비스
+svc-field-hint = 비워 두면 이 기기의 이름으로 공유합니다. web 같은 이름을 쓰면 서비스 svc:web에서 공유됩니다. 이 기기에서 새로 만드는 경우 기기가 호스트로도 제공됩니다.
+svc-more-hint = 이 기기는 서비스 호스트를 제공합니다. 위의 “Tailscale 서비스”에서 변경할 수 있습니다.
+
+svc-ask-on = 이 기기를 { $name }의 호스트로 tailnet에 제공합니다.
+svc-ask-off = 이 기기를 더 이상 { $name }의 호스트로 제공하지 않습니다.

@@ -1,0 +1,64 @@
+# Tailscale Services. Messages start with "svc-".
+svc-title = Tailscale Service
+svc-group = Tailscale Services
+svc-new = 共享到 Service
+svc-new-line = 在“共享内容”下输入其名称
+svc-new-hint = Service 在 tailnet 中有自己的名称和地址，并且可由多台设备共同托管。Funnel 对它不起作用。在你询问管理控制台之前，TailSocks 只知道已在这台设备上设置好的 Service。
+svc-approve-hint = 要访问它，该 Service 必须存在于 tailnet 中，并且这台设备必须被批准为其宿主。这两项都由管理员在 Tailscale 管理控制台中完成，或者由 tailnet 的规则直接批准该设备。设备无法分辨缺的是哪一项。
+svc-blocked-server = 服务器不提供它们（Headscale 通常如此）
+svc-blocked-untagged = 此设备需要标签才能这样做
+svc-blocked = 无法使用
+
+svc-admin = tailnet 中的状态
+svc-admin-line = 使用管理控制台配置查询
+svc-admin-hint = 只有在你点击时，TailSocks 才会询问 Tailscale API。它会先在你各个配置的设备列表中检查哪个配置对应这台设备所在的 tailnet，绝不会使用对应其他 tailnet 的配置。可以进行更改的配置优先。应答不会自动更新，因此更改之后请再次询问。服务器可能需要几秒钟才会列出该设备。
+svc-admin-ask = 询问
+svc-admin-from = { $profile }，{ $ago }
+svc-admin-no-profile = 没有对应此 tailnet 的配置
+svc-admin-unknown = 未知：无法询问所有配置
+svc-admin-missing = tailnet 中没有此 Service
+svc-admin-unlisted = Service 中尚未列出此设备
+svc-admin-waiting = 此设备尚未获批
+svc-admin-approved = 已批准，但此设备还没有地址
+svc-admin-auto = 已按规则批准，但此设备还没有地址
+svc-admin-create = 创建 Service
+svc-admin-create-hint = 在 tailnet 中创建它，并使用这台设备目前在其中共享的端口。你会先看到具体的更改。之后 tailnet 的规则可能会直接批准这台设备。否则请再次询问，并在这里批准该设备。
+svc-admin-ports = 设置 Service 的端口
+svc-admin-ports-hint = 在 tailnet 中，该 Service 的端口与这台设备共享的端口不同。在两者不一致期间，tailnet 可能不会把任何连接发到这里。新端口适用于它的所有设备，因此没有共享这些端口的设备可能不再收到连接。
+svc-admin-approve = 批准此设备
+svc-admin-approve-hint = 之后，到该 Service 的连接就可以到达这台设备。你会先看到具体的更改。
+svc-known = 已知的 Service
+svc-known-hint = 包括这台设备的，以及（如果你已询问过管理控制台）tailnet 中所有的。
+svc-known-choose = 选择
+
+svc-off = 此设备不提供它
+svc-empty = 已提供，但其中没有共享任何内容
+svc-unknown = 不知道 tailnet 是否已批准
+svc-approved = 已在 tailnet 中批准
+svc-waiting = 等待 tailnet 的管理员
+svc-name = Service
+svc-address-hint = 在 tailnet 中，无论哪台设备托管，该 Service 都使用这个名称。
+svc-state = 状态
+svc-state-hint = “已批准”表示 tailnet 已把该 Service 的地址交给这台设备。谁可以连接仍由 tailnet 的规则决定。
+svc-ips = IP 地址
+svc-offer = 将此设备作为宿主提供
+svc-offer-hint = 关闭后，tailnet 不会再向这里发送新连接，但所有设置都保持不变。已经打开的连接可以继续。
+svc-offer-on = 提供
+svc-offer-off = 停止提供
+svc-nothing = 其中没有共享任何内容
+svc-remove = 移除 Service
+svc-remove-hint = 移除这台设备在其中共享的所有内容，包括其他程序设置的内容。其他宿主以及 tailnet 中的 Service 都保留。
+svc-remove-yes = 移除
+svc-gone = 此设备上已没有它的任何内容
+
+svc-of = 在 Service 中
+svc-of-hint = 通过该 Service 的名称访问。当其最后一个条目被移除或暂停时，这台设备就不再提供该 Service。
+svc-access = tailnet（如果此宿主已获批）
+svc-whole = 只能移除整个 Service
+svc-no-funnel = 它对 Service 不起作用
+svc-field = Tailscale Service
+svc-field-hint = 留空则以这台设备的名称共享。使用 web 这样的名称时，会共享到 Service svc:web 中。如果它在这台设备上是新的，这台设备也会被提供为其宿主。
+svc-more-hint = 这台设备提供托管 Service。你可以在上方的“Tailscale Services”下更改它们。
+
+svc-ask-on = 这台设备已作为 { $name } 的宿主提供给 tailnet。
+svc-ask-off = 这台设备不再作为 { $name } 的宿主提供。

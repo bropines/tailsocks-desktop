@@ -1,0 +1,5 @@
+# Windows checkouts change line endings by default. bash cannot read scripts
+# with CRLF, and Go tests compare the schema and testdata byte by byte.
+*.sh text eol=lf
+schema/*.json text eol=lf
+go/**/testdata/*.txt text eol=lf

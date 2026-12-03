@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0-alpha.1"
+edition = "2024"
+publish = false
+
+# The same revision as pinus-egui-kit in crates/tailsocks-app.
+[patch.crates-io]
+eframe = { git = "https://github.com/bropines/pinus-egui-kit", rev = "ac6c889" }
+
+[profile.dev]
+debug = "line-tables-only"

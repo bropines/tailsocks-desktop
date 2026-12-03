@@ -1,0 +1,18 @@
+Global
+         Protocols: -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+  resolv.conf mode: stub
+Current DNS Server: 192.168.1.1
+       DNS Servers: 192.168.1.1
+
+Link 2 (wlp3s0)
+    Current Scopes: DNS
+         Protocols: +DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+Current DNS Server: 192.168.1.1
+       DNS Servers: 192.168.1.1 2001:db8::53
+        DNS Domain: lan
+
+Link 3 (tailscale0)
+    Current Scopes: DNS
+         Protocols: -DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+       DNS Servers: 100.100.100.100
+        DNS Domain: example-tailnet.ts.net ~ts.net ~corp.example

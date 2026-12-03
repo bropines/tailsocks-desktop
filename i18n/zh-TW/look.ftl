@@ -1,0 +1,15 @@
+look-icon = 應用程式圖示
+look-icon-hint = 有些系統會立即顯示，有些要等到 TailSocks 下次啟動後才會顯示。請先從系統匣結束它，因為關閉視窗可能只是將它隱藏。在使用 Wayland 的 Linux 上，桌面會從選單項目取得圖示，而該項目不會改變。程式檔案本身也會保留自己的圖示。
+look-icon-fox-sock = 狐狸襪
+look-icon-flat-curl = 扁平捲曲
+look-icon-line-tail = 線條尾巴
+look-icon-pixel-sock = 8 位元襪子
+look-icon-pixel-fox = 8 位元狐狸
+look-icon-sleepy-fox = 瞌睡狐狸
+look-icon-facet-fox = 切面狐狸
+look-icon-sock-thief = 襪子大盜
+look-icon-mesh-paw = 網格爪印
+look-icon-stocking = 長筒襪
+look-icon-pumpkin = 南瓜襪
+look-icon-knit = 針織
+look-icon-hex-tile = 六角磚

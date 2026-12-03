@@ -1,0 +1,36 @@
+# Messages start with "byedpi-".
+byedpi = ByeDPI
+byedpi-hint = 제어 서버나 릴레이 서버로의 연결이 내용(DPI)으로 차단될 때 도움이 됩니다. ByeDPI가 이 연결을 만들고 시작 부분을 조각으로 자릅니다. 서버 주소 자체가 차단된 경우에는 도움이 되지 않습니다.
+byedpi-proxy-hint = ByeDPI가 켜져 있는 동안 제어 서버용 프록시는 사용되지 않지만 저장된 상태로 유지됩니다. 이 컴퓨터, 로컬 네트워크, tailnet, *.ts.net에는 항상 ByeDPI 없이 접속합니다. ByeDPI가 실행되지 않으면 계정은 ByeDPI 없이 공개 제어 서버에 연결하지 않습니다.
+byedpi-local-hint = ByeDPI에는 비밀번호가 없습니다. 이 컴퓨터에서만 수신하며 tailnet은 포트에 접근할 수 없습니다. 하지만 이 컴퓨터의 모든 프로그램과 다른 사용자가 사용자 본인처럼 ByeDPI를 통해 다른 주소로 연결할 수 있습니다.
+byedpi-kill-hint = 킬 스위치와 함께 작동합니다. ByeDPI는 ByeDPI가 없었어도 계정이 출구 노드를 거치지 않고 보냈을 것만 받습니다. 프로그램이 계정의 프록시를 통해 보내는 것은 ByeDPI를 거치지 않습니다. ByeDPI가 켜져 있는 동안에는 허용했더라도 킬 스위치가 이름을 직접 조회하지 않습니다.
+byedpi-tun-hint = TUN에는 자체 연결이 있으며 ByeDPI를 사용하지 않습니다. TUN이 켜져 있으면 ByeDPI의 연결도 TUN을 통과합니다.
+byedpi-old-layer = 백그라운드 프로그램이 오래되어 ByeDPI를 모릅니다
+byedpi-missing = 이 패키지에 없습니다. 아래에서 프로그램을 선택하세요
+byedpi-off = 꺼짐
+byedpi-stopped = 계정과 함께 시작됩니다
+byedpi-running = { $address }에서 실행 중
+byedpi-built-in = 내장 플래그로 실행 중. 사용되지 않음: { $flags }
+byedpi-ignored = 실행 중. 사용되지 않음: { $flags }
+byedpi-waiting = 실행 중이 아니며 다시 시작됩니다: { $reason }
+byedpi-failed = 실행 중이 아님: { $reason }
+byedpi-unknown = 실행 중인지 알 수 없음: { $reason }
+byedpi-program = ByeDPI 프로그램
+byedpi-program-bundled = 비어 있으면 이 패키지에 포함된 것
+byedpi-program-none = 전체 경로
+byedpi-program-hint = ByeDPI 프로젝트(github.com/hufrea/byedpi)의 ciadpi 전체 경로이며 커밋 e268477입니다. ba53229 이후의 이전 버전도 작동하지만 더 새로운 플래그는 거부합니다. 릴리스 v0.17.3은 모두 17.3이라고 표시되지만 작동하지 않으므로 TailSocks가 구분할 수 없습니다. 이후 버전에서는 플래그가 다를 수 있습니다. Windows에서는 ciadpi.exe입니다. TailSocks는 직접 찾지 않습니다.
+byedpi-program-rights = TailSocks는 이 프로그램을 검사하지 않습니다. 사용자의 권한으로 실행되며 사용자가 할 수 있는 모든 일을 할 수 있습니다.
+byedpi-flags = ByeDPI 플래그
+byedpi-flags-hint = 비어 있으면 -o1 -a1 -r-5+se를 사용하며 Android 앱과 같습니다. 연결을 변경하는 플래그만 사용됩니다. 파일, 다른 주소, 백그라운드 등에 관한 다른 플래그는 무시됩니다. ByeDPI가 플래그를 거부하면 내장 플래그를 사용합니다. 자기 그룹을 복사하는 -B는 ByeDPI가 시작되지 않으므로 저장할 수 없습니다. 이전에 저장했다면 내장 플래그를 사용합니다.
+byedpi-flags-changed = 일부 플래그는 ByeDPI에서 이전이나 Android 앱과 의미가 달라졌습니다. 그래서 -W, 콜론이 있는 -T, --timeout은 사용되지 않으며 저장할 수 없습니다. 대신 --await-int=밀리초(일시 정지, 이전의 -W), --tls-timeout=초(새 -W) 또는 --tcp-timeout=초:바이트를 쓰세요. 숫자 하나만 있는 -T는 이전과 같습니다.
+byedpi-flags-system = 모든 플래그가 모든 곳에서 작동하지는 않습니다. 가짜 패킷(-f, -n)과 -T는 macOS에서 작동하지 않고 -f는 Windows에서 불안정할 수 있습니다. -S, -Y, -F는 Linux에서만 작동합니다.
+byedpi-no-ipv6 = ByeDPI는 IPv4만 사용
+byedpi-no-ipv6-hint = IPv6 연결이 끊어지면 켜세요.
+byedpi-save-ask = 저장…
+byedpi-question = 이 프로그램을 시작할까요?
+byedpi-question-program = TailSocks가 이 프로그램을 ByeDPI로 시작합니다: { $path }
+byedpi-question-rights = TailSocks는 이 프로그램을 알지 못하며 검사하지 않습니다. 사용자의 권한으로 실행되어 파일을 읽고, 변경하고, 보낼 수 있습니다. 신뢰하는 프로그램만 선택하세요.
+byedpi-question-local = 이 컴퓨터(127.0.0.1)에서 비밀번호 없는 포트를 사용합니다. 이 컴퓨터의 다른 프로그램과 사용자가 이를 통해 연결할 수 있습니다. tailnet은 연결할 수 없습니다.
+byedpi-start = 시작
+byedpi-in-use = ByeDPI 경유 ({ $proxy })
+byedpi-in-use-private = 프록시 없음: 서버가 사설 네트워크에 있습니다

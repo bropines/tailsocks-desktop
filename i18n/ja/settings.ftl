@@ -1,0 +1,102 @@
+# Messages start with "settings-".
+settings-save = 保存
+settings-cancel = キャンセル
+settings-unsaved = 未保存：{ $name }
+settings-saving = 保存中…
+settings-saving-restart = 保存中。実行中のアカウントが 1 回再起動し、その接続が終了します。
+settings-failed = うまくいきませんでした
+settings-offline = 接続なし：最後に判明していた内容です
+settings-not-running = 先にアカウントを開始してください
+settings-needs-login = 先にアカウントにログインしてください
+settings-unknown = まだ不明です
+
+# The categories, each with its line
+settings-look = 外観
+settings-look-line = テーマ：{ $theme }
+settings-account = アカウント
+settings-connection = 接続
+settings-connection-line = サブネット、ネットワーク、ファイル
+settings-protection = 保護
+settings-proxies = ローカルプロキシ
+settings-dns = DNS
+settings-dns-line = MagicDNS とバックアップサーバー
+settings-bypass = ブロックの回避
+settings-bypass-line = ログイン用のプロキシとポート
+settings-background = バックグラウンド
+settings-background-line = ログイン時の起動、通知
+settings-updates = アップデート
+settings-updates-line = バージョン { $version }
+settings-diagnostics = 診断
+settings-diagnostics-line = チェック、ログ、再起動
+settings-diagnostics-open = チェック、ログ、レポート
+settings-tun = TUN（試験的）
+settings-tun-line = 専用のページを開きます
+
+# Whose settings they are
+settings-whose = アカウント：
+settings-no-account = アカウントがありません
+settings-no-account-line = これらの設定はアカウントに属します。
+settings-add-account = アカウントを開く
+
+# The page of the account
+settings-name = アカウント名
+settings-name-hint = このコンピューター上の TailSocks にのみ表示されます。
+settings-hostname = ネットワーク上のこのコンピューターの名前
+settings-hostname-hint = 他のデバイスにこの名前が表示されます。半角英字、数字、ハイフンを使ってください。コントロールサーバーが名前を変更することがあります（たとえば、すでに使われている場合）。
+settings-hostname-empty = システムと同じ
+settings-server = コントロールサーバー
+settings-key = ログインの期限
+settings-key-days = 残り日数：{ $count }
+settings-key-day = 1 日未満
+settings-key-over = 期限切れ
+settings-logout-title = このアカウントからログアウト
+settings-logout-ask = ログアウト…
+settings-logout = ログアウト
+settings-logout-hint = アカウントは TailSocks に残り、新たにログインする必要があります。
+settings-logout-running = ログアウト中…
+settings-logout-not-running = 先にアカウントを開始してください
+settings-logout-unconfirmed = コントロールサーバーがログアウトを確認しませんでした
+settings-logout-unconfirmed-hint = このコンピューターはログアウトしていますが、デバイスがサーバーの一覧にまだ残っている可能性があります。その場合は、そこから削除してください。
+settings-logged-out = このアカウントはログインしていません
+settings-question = “{ $name }” からログアウトしますか？
+settings-question-node = このコンピューターは、このアカウントのネットワークから切断されます。再び接続するにはログインが必要で、アドレスが変わることがあります。
+settings-question-proxy = アカウントとそのプロキシアドレスは残ります。ログアウトしている間、このプロキシを使うプログラムは、Tailscale を使わずに直接接続します。これを防ぐには、アカウントを停止してください。
+settings-question-reset = このアカウントのネットワーク設定とエグジットノードの選択がリセットされます。
+
+# The page of the connection
+settings-routes = 他のデバイスのサブネットを使う
+settings-routes-hint = このアカウントのプロキシ経由で、他のデバイスの先にあるネットワーク（たとえば自宅のネットワーク）に、その管理者が許可していれば到達できます。
+settings-shields = 受信接続をブロック
+settings-shields-hint = 他のデバイスは、このアカウント経由でこのコンピューターへ新しい接続を開けません。こちらからそれらに接続することは引き続き可能です。すでに開いている接続は維持されます。
+settings-shields-ask = 受信接続を許可しますか？
+settings-shields-risk = tailnet 内のデバイスが、このコンピューターが提供するサービスに到達できるようになります。
+settings-shields-allow = 受信接続を許可
+trusted-title = 信頼できるネットワーク
+trusted-on = 信頼できるネットワークでは切断する
+trusted-hint = 選んだネットワークではアカウントを切断し、それ以外では再接続します。自分で切断や停止をした場合はそのままです。キルスイッチがあると、保護された通信は直接送られずにブロックされます。macOS では Wi-Fi 名に位置情報の許可が必要な場合があり、その場合はゲートウェイまたはインターフェースのネットワークを使います。
+trusted-current = 現在のネットワーク
+trusted-unknown = ネットワーク不明
+trusted-current-yes = このネットワークは一覧にあり、機能はオンです
+trusted-current-no = 機能がオフか、このネットワークは一覧にありません
+trusted-add = 追加
+trusted-remove = 削除
+pac-title = PAC ファイル
+pac-on = PAC ファイルを有効にする
+pac-hint = 一覧のドメインとそのサブドメインはこのアカウントの HTTP プロキシを使い、それ以外は直接接続します。プロキシが失敗しても、選んだドメインは直接接続に戻りません。
+pac-domains = ドメイン
+pac-domains-hint = カンマ区切りの名前。サブドメインは自動的に含まれます。
+pac-cgnat = 100.64.0.0/10 のアドレスをプロキシする
+pac-cgnat-hint = この範囲の tailnet アドレスを含みます。
+pac-url = PAC ファイルの URL
+pac-url-hint = PAC に対応したプログラムにこの URL を貼り付けてください。ポートはこのアカウントに固定されます。
+pac-copy = コピー
+pac-off = オフ
+pac-open = 動作中
+pac-starting = 起動中
+pac-unknown = 状態不明
+trusted-source-wifi = Wi-Fi 名
+trusted-source-gateway = ゲートウェイの MAC
+trusted-source-interface = インターフェースのネットワーク
+pac-tailnet = tailnet の名前をプロキシする
+pac-tailnet-hint = このデバイスの現在の名前の末尾をドメイン一覧に追加します。名前が変わったら一覧を更新してください。
+pac-tailnet-unknown = 末尾不明

@@ -1,0 +1,609 @@
+--- /dev/null
++++ b/client/local/tailsocks_prefs_if.go
+@@ -0,0 +1,60 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package local
++
++// TailSocks desktop: edits with a condition, see ipn/tailsocks_prefs_if.go.
++
++import (
++	"context"
++	"encoding/base64"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"net/http"
++	"strconv"
++	"strings"
++
++	"tailscale.com/client/tailscale/apitype"
++	"tailscale.com/ipn"
++)
++
++// EditPrefsIf is EditPrefs that tailscaled makes only if cond holds. If it
++// does not, the error wraps ipn.ErrPrefsChanged and nothing was changed.
++// checked is false if this tailscaled knows no condition: then it has made
++// the edit without one, as EditPrefs.
++func (lc *Client) EditPrefsIf(ctx context.Context, mp *ipn.MaskedPrefs, cond *ipn.PrefsIf) (p *ipn.Prefs, checked bool, err error) {
++	return lc.sendPrefsIf(ctx, "PATCH", "/localapi/v0/prefs", jsonBody(mp), cond)
++}
++
++// SetUseExitNodeIf is SetUseExitNode with a condition, as EditPrefsIf. It
++// also says what the prefs are after it.
++func (lc *Client) SetUseExitNodeIf(ctx context.Context, on bool, cond *ipn.PrefsIf) (p *ipn.Prefs, checked bool, err error) {
++	return lc.sendPrefsIf(ctx, "POST", "/localapi/v0/set-use-exit-node-enabled?enabled="+strconv.FormatBool(on), nil, cond)
++}
++
++func (lc *Client) sendPrefsIf(ctx context.Context, method, path string, body io.Reader, cond *ipn.PrefsIf) (p *ipn.Prefs, checked bool, err error) {
++	h := http.Header{}
++	if reason := apitype.RequestReasonKey.Value(ctx); reason != "" {
++		h.Set(apitype.RequestReasonHeader, base64.StdEncoding.EncodeToString([]byte(reason)))
++	}
++	if cond != nil {
++		j, err := json.Marshal(cond)
++		if err != nil {
++			return nil, false, err
++		}
++		h.Set(ipn.PrefsIfHeader, string(j))
++	}
++	slurp, answer, err := lc.sendWithHeaders(ctx, method, path, http.StatusOK, body, h)
++	var pe *PreconditionsFailedError
++	if errors.As(err, &pe) && strings.HasPrefix(pe.err.Error(), "tailsocks-prefs-changed") {
++		return nil, true, fmt.Errorf("%w%s", ipn.ErrPrefsChanged, strings.TrimPrefix(pe.err.Error(), ipn.ErrPrefsChanged.Error()))
++	}
++	if err != nil {
++		return nil, false, err
++	}
++	checked = cond != nil && answer.Get(ipn.PrefsIfAnswer) == "checked"
++	p, err = decodeJSON[*ipn.Prefs](slurp)
++	return p, checked, err
++}
+--- /dev/null
++++ b/ipn/tailsocks_prefs_if.go
+@@ -0,0 +1,95 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package ipn
++
++// TailSocks desktop: an edit of the prefs that is made only if the settings
++// that it depends on are still what the client has read. A client that reads
++// the prefs, decides, and then writes can otherwise change what another
++// client has changed in between. The check and the edit are one step under
++// the backend's lock.
++//
++// The condition comes in the header PrefsIfHeader (JSON of PrefsIf) of
++// PATCH /localapi/v0/prefs and POST /localapi/v0/set-use-exit-node-enabled.
++// A tailscaled that knows it answers with the header PrefsIfAnswer, also when
++// it refuses. An older one ignores the header and makes the edit anyway: the
++// client sees that from the missing answer header.
++
++import (
++	"errors"
++	"fmt"
++	"reflect"
++	"slices"
++	"strings"
++
++	"tailscale.com/tailcfg"
++)
++
++const (
++	// PrefsIfHeader carries the condition.
++	PrefsIfHeader = "Tailsocks-Prefs-If"
++	// PrefsIfAnswer is "checked" in every answer to a request with a
++	// condition, from a tailscaled that has checked it.
++	PrefsIfAnswer = "Tailsocks-Prefs-If-Checked"
++)
++
++// ErrPrefsChanged is the refusal of an edit whose condition does not hold.
++// Nothing was changed then. Over LocalAPI it is status 412 with this text at
++// the start of the error.
++var ErrPrefsChanged = errors.New("tailsocks-prefs-changed: the settings are not what the condition says, nothing was changed")
++
++// PrefsIf is the condition. Every field of Prefs whose mask is set must be
++// equal to the current one. Empty Profile and Node are not checked.
++type PrefsIf struct {
++	Profile ProfileID            `json:",omitempty"`
++	Node    tailcfg.StableNodeID `json:",omitempty"`
++	Prefs   MaskedPrefs
++}
++
++// Check says why the condition does not hold, wrapping ErrPrefsChanged, or
++// nil. A nil condition always holds.
++func (c *PrefsIf) Check(profile ProfileID, node tailcfg.StableNodeID, now PrefsView) error {
++	if c == nil {
++		return nil
++	}
++	var differ []string
++	if c.Profile != "" && c.Profile != profile {
++		differ = append(differ, "profile")
++	}
++	if c.Node != "" && c.Node != node {
++		differ = append(differ, "node")
++	}
++	if now.Valid() {
++		differ = append(differ, prefsDiffer("", reflect.ValueOf(&c.Prefs.Prefs).Elem(), reflect.ValueOf(now.AsStruct()).Elem(), maskFields(reflect.ValueOf(&c.Prefs).Elem()))...)
++	} else if !c.Prefs.IsEmpty() {
++		differ = append(differ, "prefs")
++	}
++	if len(differ) == 0 {
++		return nil
++	}
++	slices.Sort(differ)
++	return fmt.Errorf("%w (%s)", ErrPrefsChanged, strings.Join(differ, ", "))
++}
++
++// prefsDiffer names the fields of want that mask has and now has otherwise.
++// An empty list and none are the same.
++func prefsDiffer(prefix string, want, now reflect.Value, mask map[string]reflect.Value) (out []string) {
++	for n, m := range mask {
++		switch m.Kind() {
++		case reflect.Bool:
++			if !m.Bool() {
++				continue
++			}
++			a, b := want.FieldByName(n), now.FieldByName(n)
++			if a.Kind() == reflect.Slice && a.Len() == 0 && b.Len() == 0 {
++				continue
++			}
++			if !reflect.DeepEqual(a.Interface(), b.Interface()) {
++				out = append(out, prefix+n)
++			}
++		case reflect.Struct:
++			out = append(out, prefsDiffer(prefix+n+".", want.FieldByName(n), now.FieldByName(n), maskFields(m))...)
++		}
++	}
++	return out
++}
+--- /dev/null
++++ b/ipn/tailsocks_prefs_if_test.go
+@@ -0,0 +1,58 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package ipn
++
++import (
++	"errors"
++	"net/netip"
++	"strings"
++	"testing"
++
++	"tailscale.com/types/opt"
++)
++
++func TestPrefsIfCheck(t *testing.T) {
++	now := &Prefs{
++		CorpDNS:         true,
++		ExitNodeID:      "n1",
++		AdvertiseRoutes: nil,
++		AutoUpdate:      AutoUpdatePrefs{Check: true, Apply: opt.NewBool(false)},
++	}
++	tests := []struct {
++		name   string
++		cond   *PrefsIf
++		differ string // "" holds
++	}{
++		{"nil", nil, ""},
++		{"empty", &PrefsIf{}, ""},
++		{"same", &PrefsIf{Profile: "p", Node: "self", Prefs: MaskedPrefs{
++			Prefs: Prefs{CorpDNS: true, ExitNodeID: "n1"}, CorpDNSSet: true, ExitNodeIDSet: true}}, ""},
++		{"unmasked fields are not compared", &PrefsIf{Prefs: MaskedPrefs{Prefs: Prefs{CorpDNS: false, RouteAll: true}}}, ""},
++		{"no list is an empty list", &PrefsIf{Prefs: MaskedPrefs{
++			Prefs: Prefs{AdvertiseRoutes: []netip.Prefix{}}, AdvertiseRoutesSet: true}}, ""},
++		{"value", &PrefsIf{Prefs: MaskedPrefs{Prefs: Prefs{CorpDNS: false}, CorpDNSSet: true}}, "CorpDNS"},
++		{"list", &PrefsIf{Prefs: MaskedPrefs{
++			Prefs: Prefs{AdvertiseRoutes: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}, AdvertiseRoutesSet: true}}, "AdvertiseRoutes"},
++		{"nested", &PrefsIf{Prefs: MaskedPrefs{
++			Prefs: Prefs{AutoUpdate: AutoUpdatePrefs{Check: false}}, AutoUpdateSet: AutoUpdatePrefsMask{CheckSet: true}}}, "AutoUpdate.Check"},
++		{"profile", &PrefsIf{Profile: "other"}, "profile"},
++		{"node", &PrefsIf{Node: "other"}, "node"},
++		{"all are named", &PrefsIf{Profile: "other", Prefs: MaskedPrefs{
++			Prefs: Prefs{ExitNodeID: "n2"}, ExitNodeIDSet: true, CorpDNSSet: true}}, "CorpDNS, ExitNodeID, profile"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			err := tt.cond.Check("p", "self", now.View())
++			if tt.differ == "" {
++				if err != nil {
++					t.Fatalf("Check: %v, want nil", err)
++				}
++				return
++			}
++			if !errors.Is(err, ErrPrefsChanged) || !strings.HasSuffix(err.Error(), "("+tt.differ+")") {
++				t.Fatalf("Check: %v, want ErrPrefsChanged naming %q", err, tt.differ)
++			}
++		})
++	}
++}
+--- a/ipn/ipnlocal/local.go
++++ b/ipn/ipnlocal/local.go
+@@ -5172,7 +5172,11 @@
+ func (b *LocalBackend) SetUseExitNodeEnabled(actor ipnauth.Actor, v bool) (ipn.PrefsView, error) {
+ 	b.mu.Lock()
+ 	defer b.mu.Unlock()
++	return b.setUseExitNodeEnabledLocked(actor, v)
++}
+ 
++// b.mu must be held.
++func (b *LocalBackend) setUseExitNodeEnabledLocked(actor ipnauth.Actor, v bool) (ipn.PrefsView, error) {
+ 	p0 := b.pm.CurrentPrefs()
+ 	if !buildfeatures.HasUseExitNode {
+ 		return p0, nil
+--- /dev/null
++++ b/ipn/ipnlocal/tailsocks_prefs_if.go
+@@ -0,0 +1,57 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package ipnlocal
++
++// TailSocks desktop: edits with a condition, see ipn/tailsocks_prefs_if.go.
++
++import (
++	"errors"
++
++	"tailscale.com/ipn"
++	"tailscale.com/ipn/ipnauth"
++	"tailscale.com/syncs"
++)
++
++// EditPrefsIfAs is EditPrefsAs that makes the edit only if cond holds, in the
++// same step. A nil cond always holds.
++func (b *LocalBackend) EditPrefsIfAs(mp *ipn.MaskedPrefs, cond *ipn.PrefsIf, actor ipnauth.Actor) (ipn.PrefsView, error) {
++	if mp.SetsInternal() {
++		return ipn.PrefsView{}, errors.New("can't set Internal fields")
++	}
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	if err := b.checkPrefsIfLocked(cond); err != nil {
++		return ipn.PrefsView{}, err
++	}
++	return b.editPrefsLocked(actor, mp)
++}
++
++// SetUseExitNodeEnabledIf is SetUseExitNodeEnabled only if cond holds, in the
++// same step.
++func (b *LocalBackend) SetUseExitNodeEnabledIf(actor ipnauth.Actor, v bool, cond *ipn.PrefsIf) (ipn.PrefsView, error) {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	if err := b.checkPrefsIfLocked(cond); err != nil {
++		return ipn.PrefsView{}, err
++	}
++	return b.setUseExitNodeEnabledLocked(actor, v)
++}
++
++// CheckPrefsIf says whether cond holds now. It decides nothing: LocalAPI asks
++// it only before what EditPrefsIfAs cannot undo, such as the routes of an app
++// connector.
++func (b *LocalBackend) CheckPrefsIf(cond *ipn.PrefsIf) error {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	return b.checkPrefsIfLocked(cond)
++}
++
++func (b *LocalBackend) checkPrefsIfLocked(cond *ipn.PrefsIf) error {
++	syncs.RequiresMutex(&b.mu)
++	if cond == nil {
++		return nil
++	}
++	profile := b.pm.CurrentProfile()
++	return cond.Check(profile.ID(), profile.NodeID(), b.pm.CurrentPrefs())
++}
+--- /dev/null
++++ b/ipn/ipnlocal/tailsocks_prefs_if_test.go
+@@ -0,0 +1,120 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package ipnlocal
++
++import (
++	"errors"
++	"strconv"
++	"sync"
++	"sync/atomic"
++	"testing"
++
++	"tailscale.com/ipn"
++	"tailscale.com/ipn/ipnauth"
++	"tailscale.com/tailcfg"
++)
++
++func TestEditPrefsIf(t *testing.T) {
++	lb := newTestLocalBackend(t)
++	user := &ipnauth.TestActor{}
++	profile := lb.CurrentProfile().ID()
++	dnsIs := func(on bool) *ipn.PrefsIf {
++		return &ipn.PrefsIf{Profile: profile, Prefs: ipn.MaskedPrefs{Prefs: ipn.Prefs{CorpDNS: on}, CorpDNSSet: true}}
++	}
++	lan := func(on bool) *ipn.MaskedPrefs {
++		return &ipn.MaskedPrefs{Prefs: ipn.Prefs{ExitNodeAllowLANAccess: on}, ExitNodeAllowLANAccessSet: true}
++	}
++	dns := lb.Prefs().CorpDNS()
++
++	if _, err := lb.EditPrefsIfAs(lan(true), dnsIs(dns), user); err != nil {
++		t.Fatalf("the condition holds, but: %v", err)
++	}
++	if !lb.Prefs().ExitNodeAllowLANAccess() {
++		t.Fatal("the condition holds, but the edit was not made")
++	}
++
++	// Another client changes DNS in between.
++	if _, err := lb.EditPrefsAs(&ipn.MaskedPrefs{Prefs: ipn.Prefs{CorpDNS: !dns}, CorpDNSSet: true}, user); err != nil {
++		t.Fatal(err)
++	}
++	before := lb.Prefs()
++	if _, err := lb.EditPrefsIfAs(lan(false), dnsIs(dns), user); !errors.Is(err, ipn.ErrPrefsChanged) {
++		t.Fatalf("the condition does not hold, but: %v", err)
++	}
++	if !lb.Prefs().Equals(before) {
++		t.Fatalf("a refused edit has changed the prefs: %v, before %v", lb.Prefs().Pretty(), before.Pretty())
++	}
++	if _, err := lb.EditPrefsIfAs(lan(false), &ipn.PrefsIf{Profile: "another"}, user); !errors.Is(err, ipn.ErrPrefsChanged) {
++		t.Fatalf("another profile, but: %v", err)
++	}
++	if _, err := lb.EditPrefsIfAs(lan(false), &ipn.PrefsIf{Node: "another"}, user); !errors.Is(err, ipn.ErrPrefsChanged) {
++		t.Fatalf("another node, but: %v", err)
++	}
++	if _, err := lb.EditPrefsIfAs(lan(false), nil, user); err != nil || lb.Prefs().ExitNodeAllowLANAccess() {
++		t.Fatalf("without a condition it is EditPrefsAs, but: %v", err)
++	}
++}
++
++func TestSetUseExitNodeEnabledIf(t *testing.T) {
++	lb := newTestLocalBackend(t)
++	user := &ipnauth.TestActor{}
++	if _, err := lb.EditPrefsAs(&ipn.MaskedPrefs{Prefs: ipn.Prefs{ExitNodeID: "foo"}, ExitNodeIDSet: true}, user); err != nil {
++		t.Fatal(err)
++	}
++	exitIs := func(id tailcfg.StableNodeID) *ipn.PrefsIf {
++		return &ipn.PrefsIf{Prefs: ipn.MaskedPrefs{Prefs: ipn.Prefs{ExitNodeID: id}, ExitNodeIDSet: true}}
++	}
++	if _, err := lb.SetUseExitNodeEnabledIf(user, false, exitIs("bar")); !errors.Is(err, ipn.ErrPrefsChanged) {
++		t.Fatalf("the condition does not hold, but: %v", err)
++	}
++	if got := lb.Prefs().ExitNodeID(); got != "foo" {
++		t.Fatalf("a refused change has set the exit node %q", got)
++	}
++	p, err := lb.SetUseExitNodeEnabledIf(user, false, exitIs("foo"))
++	if err != nil {
++		t.Fatalf("the condition holds, but: %v", err)
++	}
++	if p.ExitNodeID() != "" || p.InternalExitNodePrior() != "foo" {
++		t.Fatalf("exit node %q, prior %q; want none and foo", p.ExitNodeID(), p.InternalExitNodePrior())
++	}
++}
++
++// TestEditPrefsIfIsOneStep has many clients count in the host name, each
++// from what it has read. If the check and the edit were two steps, two of
++// them would write the same number, and the count would be less than the
++// edits that were made.
++func TestEditPrefsIfIsOneStep(t *testing.T) {
++	lb := newTestLocalBackend(t)
++	user := &ipnauth.TestActor{}
++	name := func(n int) ipn.Prefs { return ipn.Prefs{Hostname: "n" + strconv.Itoa(n)} }
++	if _, err := lb.EditPrefsAs(&ipn.MaskedPrefs{Prefs: name(0), HostnameSet: true}, user); err != nil {
++		t.Fatal(err)
++	}
++	var made atomic.Int64
++	var wg sync.WaitGroup
++	for range 8 {
++		wg.Go(func() {
++			for range 40 {
++				n, err := strconv.Atoi(lb.Prefs().Hostname()[1:])
++				if err != nil {
++					t.Error(err)
++					return
++				}
++				_, err = lb.EditPrefsIfAs(&ipn.MaskedPrefs{Prefs: name(n + 1), HostnameSet: true},
++					&ipn.PrefsIf{Prefs: ipn.MaskedPrefs{Prefs: name(n), HostnameSet: true}}, user)
++				switch {
++				case err == nil:
++					made.Add(1)
++				case !errors.Is(err, ipn.ErrPrefsChanged):
++					t.Error(err)
++					return
++				}
++			}
++		})
++	}
++	wg.Wait()
++	if got, want := lb.Prefs().Hostname(), "n"+strconv.FormatInt(made.Load(), 10); got != want || made.Load() == 0 {
++		t.Fatalf("host name %q after %d edits, want %q", got, made.Load(), want)
++	}
++}
+--- a/ipn/localapi/localapi.go
++++ b/ipn/localapi/localapi.go
+@@ -1005,7 +1005,17 @@
+ 		if err := json.NewDecoder(r.Body).Decode(mp); err != nil {
+ 			http.Error(w, err.Error(), http.StatusBadRequest)
+ 			return
++		}
++		cond, err := prefsIf(w, r) // TailSocks
++		if err == nil {
++			err = h.b.CheckPrefsIf(cond)
+ 		}
++		if err != nil {
++			w.Header().Set("Content-Type", "application/json")
++			w.WriteHeader(prefsIfStatus(err, http.StatusBadRequest))
++			json.NewEncoder(w).Encode(resJSON{Error: err.Error()})
++			return
++		}
+ 		if buildfeatures.HasAppConnectors {
+ 			if err := h.b.MaybeClearAppConnector(mp); err != nil {
+ 				w.Header().Set("Content-Type", "application/json")
+@@ -1014,11 +1024,10 @@
+ 				return
+ 			}
+ 		}
+-		var err error
+-		prefs, err = h.b.EditPrefsAs(mp, h.Actor)
++		prefs, err = h.b.EditPrefsIfAs(mp, cond, h.Actor)
+ 		if err != nil {
+ 			w.Header().Set("Content-Type", "application/json")
+-			w.WriteHeader(http.StatusBadRequest)
++			w.WriteHeader(prefsIfStatus(err, http.StatusBadRequest))
+ 			json.NewEncoder(w).Encode(resJSON{Error: err.Error()})
+ 			return
+ 		}
+@@ -1505,11 +1514,16 @@
+ 		http.Error(w, "invalid 'enabled' parameter", http.StatusBadRequest)
+ 		return
+ 	}
+-	prefs, err := h.b.SetUseExitNodeEnabled(h.Actor, v)
++	cond, err := prefsIf(w, r) // TailSocks
+ 	if err != nil {
+-		http.Error(w, err.Error(), http.StatusInternalServerError)
++		http.Error(w, err.Error(), http.StatusBadRequest)
+ 		return
+ 	}
++	prefs, err := h.b.SetUseExitNodeEnabledIf(h.Actor, v, cond)
++	if err != nil {
++		http.Error(w, err.Error(), prefsIfStatus(err, http.StatusInternalServerError))
++		return
++	}
+ 	w.Header().Set("Content-Type", "application/json")
+ 	e := json.NewEncoder(w)
+ 	e.SetIndent("", "\t")
+--- /dev/null
++++ b/ipn/localapi/tailsocks_prefs_if.go
+@@ -0,0 +1,39 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package localapi
++
++// TailSocks desktop: edits with a condition, see ipn/tailsocks_prefs_if.go.
++
++import (
++	"encoding/json"
++	"errors"
++	"fmt"
++	"net/http"
++
++	"tailscale.com/ipn"
++)
++
++// prefsIf reads the condition of r, nil without one. With one, the answer
++// says that it is checked, whatever comes.
++func prefsIf(w http.ResponseWriter, r *http.Request) (*ipn.PrefsIf, error) {
++	text := r.Header.Get(ipn.PrefsIfHeader)
++	if text == "" {
++		return nil, nil
++	}
++	cond := new(ipn.PrefsIf)
++	if err := json.Unmarshal([]byte(text), cond); err != nil {
++		return nil, fmt.Errorf("invalid %s: %w", ipn.PrefsIfHeader, err)
++	}
++	w.Header().Set(ipn.PrefsIfAnswer, "checked")
++	return cond, nil
++}
++
++// prefsIfStatus is the status of a refusal: 412 if the condition does not
++// hold, otherwise the one given.
++func prefsIfStatus(err error, otherwise int) int {
++	if errors.Is(err, ipn.ErrPrefsChanged) {
++		return http.StatusPreconditionFailed
++	}
++	return otherwise
++}
+--- /dev/null
++++ b/ipn/localapi/tailsocks_prefs_if_test.go
+@@ -0,0 +1,92 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package localapi
++
++import (
++	"errors"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"tailscale.com/client/local"
++	"tailscale.com/ipn"
++	"tailscale.com/ipn/ipnauth"
++	"tailscale.com/tailcfg"
++)
++
++type handlerTransport struct{ h http.Handler }
++
++func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
++	rec := httptest.NewRecorder()
++	t.h.ServeHTTP(rec, r)
++	return rec.Result(), nil
++}
++
++// withoutIf is a tailscaled that knows no condition: it drops the header and
++// with it the answer.
++type withoutIf struct{ h http.Handler }
++
++func (o withoutIf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
++	r.Header.Del(ipn.PrefsIfHeader)
++	o.h.ServeHTTP(w, r)
++}
++
++func TestPrefsIfOverLocalAPI(t *testing.T) {
++	lb := newTestLocalBackend(t)
++	h := handlerForTest(t, &Handler{b: lb, PermitRead: true, PermitWrite: true})
++	lc := &local.Client{Transport: handlerTransport{h}, OmitAuth: true}
++	ctx := t.Context()
++	user := &ipnauth.TestActor{}
++	dns := lb.Prefs().CorpDNS()
++	dnsIs := &ipn.PrefsIf{Prefs: ipn.MaskedPrefs{Prefs: ipn.Prefs{CorpDNS: dns}, CorpDNSSet: true}}
++	lan := func(on bool) *ipn.MaskedPrefs {
++		return &ipn.MaskedPrefs{Prefs: ipn.Prefs{ExitNodeAllowLANAccess: on}, ExitNodeAllowLANAccessSet: true}
++	}
++
++	p, checked, err := lc.EditPrefsIf(ctx, lan(true), dnsIs)
++	if err != nil || !checked || !p.ExitNodeAllowLANAccess {
++		t.Fatalf("the condition holds: %v, checked %t, prefs %v", err, checked, p.Pretty())
++	}
++
++	if _, err := lb.EditPrefsAs(&ipn.MaskedPrefs{Prefs: ipn.Prefs{CorpDNS: !dns}, CorpDNSSet: true}, user); err != nil {
++		t.Fatal(err)
++	}
++	_, checked, err = lc.EditPrefsIf(ctx, lan(false), dnsIs)
++	if !errors.Is(err, ipn.ErrPrefsChanged) || !checked {
++		t.Fatalf("the condition does not hold: %v, checked %t", err, checked)
++	}
++	if !lb.Prefs().ExitNodeAllowLANAccess() {
++		t.Fatal("a refused edit was made")
++	}
++
++	// The raw answer: 412, and that the condition was checked.
++	rec := httptest.NewRecorder()
++	req := httptest.NewRequest("PATCH", "/localapi/v0/prefs", strings.NewReader("{}"))
++	req.Header.Set(ipn.PrefsIfHeader, `{"Profile":"another"}`)
++	h.servePrefs(rec, req)
++	if rec.Code != http.StatusPreconditionFailed || rec.Header().Get(ipn.PrefsIfAnswer) != "checked" {
++		t.Fatalf("status %d, answer header %q", rec.Code, rec.Header().Get(ipn.PrefsIfAnswer))
++	}
++
++	if _, err := lb.EditPrefsAs(&ipn.MaskedPrefs{Prefs: ipn.Prefs{ExitNodeID: "foo"}, ExitNodeIDSet: true}, user); err != nil {
++		t.Fatal(err)
++	}
++	exitIs := func(id tailcfg.StableNodeID) *ipn.PrefsIf {
++		return &ipn.PrefsIf{Prefs: ipn.MaskedPrefs{Prefs: ipn.Prefs{ExitNodeID: id}, ExitNodeIDSet: true}}
++	}
++	if _, checked, err := lc.SetUseExitNodeIf(ctx, false, exitIs("bar")); !errors.Is(err, ipn.ErrPrefsChanged) || !checked {
++		t.Fatalf("exit node: the condition does not hold: %v, checked %t", err, checked)
++	}
++	if lb.Prefs().ExitNodeID() != "foo" {
++		t.Fatal("a refused change of the exit node was made")
++	}
++
++	// An old tailscaled makes the edit anyway, and the client sees that.
++	old := &local.Client{Transport: handlerTransport{withoutIf{h}}, OmitAuth: true}
++	p, checked, err = old.EditPrefsIf(ctx, lan(false), dnsIs)
++	if err != nil || checked || p.ExitNodeAllowLANAccess {
++		t.Fatalf("old tailscaled: %v, checked %t, prefs %v", err, checked, p.Pretty())
++	}
++}

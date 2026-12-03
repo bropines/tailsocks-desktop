@@ -1,0 +1,39 @@
+# The system service for TUN, see docs/TUN.md. No package installs it yet.
+[Unit]
+Description=TailSocks TUN
+# The official client first: then ours finds it and refuses to start. This
+# neither starts nor stops it. There is no Conflicts= on purpose, as that would
+# silently stop it.
+Wants=network-pre.target tailsocks-block.service
+After=network-pre.target NetworkManager.service systemd-resolved.service
+After=tailscaled.service snap.tailscale.tailscaled.service
+# The block of the kill switch is set up before the network, and stays when
+# this service stops.
+After=tailsocks-block.service
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/tailsocks/tailsocks-service run
+# No ExecStopPost=tailscaled --cleanup: it would also delete the rules of
+# another client, and bring back a DNS that goes around the exit node. The
+# service cleans up itself, see docs/TUN.md for when it may.
+Restart=on-failure
+RestartSec=2
+# The service ends tailscaled (up to 20 s) and cleans up (up to 30 s).
+TimeoutStopSec=90
+# Nothing may be left when the service has crashed. tailscaled cannot use an
+# exit node without a service that answers, so it must not outlive it.
+# hev-socks5-tunnel (TUN via hev) is different: it outlives the service like
+# on macOS and Windows, and the next service adopts it by PID and start time.
+# The service starts it with systemd-run --scope, in a scope of its own that
+# this kill does not reach; its guard (rule 5195, blackhole in table 8420)
+# is in the kernel and stays while the service is stopped.
+KillMode=control-group
+
+StateDirectory=tailsocks
+StateDirectoryMode=0700
+RuntimeDirectory=tailsocks
+RuntimeDirectoryMode=0755
+
+[Install]
+WantedBy=multi-user.target

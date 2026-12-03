@@ -1,0 +1,856 @@
+--- a/cmd/tailscaled/android_loopback.go
++++ b/cmd/tailscaled/android_loopback.go
+@@ -53,6 +53,7 @@
+ 	"io/fs"
+ 	"os"
+ 	"path/filepath"
++	"runtime"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+@@ -60,6 +61,7 @@
+ 	"sync/atomic"
+ 	"time"
+ 
++	"tailscale.com/health"
+ 	"tailscale.com/types/ipproto"
+ 	"tailscale.com/types/logger"
+ 	"tailscale.com/wgengine/netstack"
+@@ -136,6 +138,8 @@
+ 		return q.String() + "; the SOCKS5 proxy takes UDP from any peer"
+ 	}
+ 	switch {
++	case p.failsafe != "" && p.strict: // desktop_reach.go
++		return p.failsafe + "; every local port is closed to the tailnet"
+ 	case p.failsafe != "":
+ 		return fmt.Sprintf("%s; default mode, closed to the tailnet on this node's addresses: %v (the app's own listeners at their default ports)", p.failsafe, p.closed)
+ 	case p.strict && len(p.open) == 0:
+@@ -155,6 +159,9 @@
+ 	file   string           // "" without a socket path: the fail-safe for good
+ 	remote *remoteForwarder // nil without a socket path
+ 
++	desktop    bool             // see desktop_reach.go
++	onFailsafe func(why string) // nil, or called for each read that fails
++
+ 	policy  atomic.Pointer[reachPolicy] // nil before the first read
+ 	readAt  atomic.Int64                // freshNow of the start of the last read; 0 before the first
+ 	reading sync.Mutex                  // held for a read
+@@ -162,8 +169,14 @@
+ 
+ // guardLoopback closes netstack's road to localhost down to the app's
+ // policy. Called by newNetstack after forwardRemoteManagement, before Start.
+-func guardLoopback(logf logger.Logf, ns *netstack.Impl) {
+-	a := newLoopbackAllow(logf, args.socketpath, remoteForward.Load())
++func guardLoopback(logf logger.Logf, ns *netstack.Impl, ht *health.Tracker) {
++	var a *loopbackAllow
++	if runtime.GOOS == "android" {
++		a = newLoopbackAllow(logf, args.socketpath, remoteForward.Load())
++	} else {
++		a = newDesktopReach(logf, os.Getenv("TS_TAILNET_REACH_FILE"), ht)
++		ns.EndClosedFlows(logf, a.allow, a.closes)
++	}
+ 	ns.GuardLoopback(a.allow)
+ 	// The proxies ask the same policy about their own port: see proxy_reach.go.
+ 	reach := func(port uint16) bool { return a.allow(ipproto.TCP, port) }
+@@ -188,7 +201,7 @@
+ // allow is the guard's question: may a peer's flow to this port of the node
+ // reach localhost?
+ func (a *loopbackAllow) allow(proto ipproto.Proto, port uint16) bool {
+-	if proto == ipproto.TCP && port == remoteManagementPort {
++	if !a.desktop && proto == ipproto.TCP && port == remoteManagementPort {
+ 		return a.remote != nil && a.remote.keeps(port)
+ 	}
+ 	return a.current().allows(reachPort{proto, port})
+@@ -219,10 +232,16 @@
+ 	if old == nil || !old.equal(p) {
+ 		a.logf("tailnet: %v", p)
+ 	}
++	if p.failsafe != "" && a.onFailsafe != nil {
++		a.onFailsafe(p.failsafe)
++	}
+ 	return p
+ }
+ 
+ func (a *loopbackAllow) load() *reachPolicy {
++	if a.desktop {
++		return a.loadDesktop()
++	}
+ 	if a.file == "" {
+ 		return failsafe("no socket path, no policy")
+ 	}
+--- a/cmd/tailscaled/android_remote.go
++++ b/cmd/tailscaled/android_remote.go
+@@ -27,6 +27,7 @@
+ 	"net/http"
+ 	"os"
+ 	"path/filepath"
++	"runtime"
+ 	"sync"
+ 	"sync/atomic"
+ 	"time"
+@@ -74,6 +75,9 @@
+ // node's own addresses where it otherwise leaves them to the host. Called by
+ // newNetstack once ProcessLocalIPs is set, before Start.
+ func forwardRemoteManagement(logf logger.Logf, ns *netstack.Impl) {
++	if runtime.GOOS != "android" {
++		return // there is none on a computer; see desktop_reach.go
++	}
+ 	f := newRemoteForwarder(logf, args.socketpath, ns.ProcessLocalIPs)
+ 	if f == nil {
+ 		return
+--- /dev/null
++++ b/cmd/tailscaled/desktop_reach.go
+@@ -0,0 +1,121 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_netstack
++
++package main
++
++// TailSocks Desktop: where the policy of android_loopback.go comes from on a
++// computer, and what happens without it.
++//
++// Several accounts run at once, each in its own daemon, and a peer of one
++// reaches the listeners of all of them on 127.0.0.1. Only the layer knows
++// their ports. It writes them into a file of its own for each daemon and
++// names that file in TS_TAILNET_REACH_FILE. The path is never made from the
++// socket's: on Windows that is a pipe, and any local user could make a pipe
++// "beside" it.
++//
++// Without a usable file the ports of the other accounts are not known, so
++// every local port is closed to the tailnet until the file can be read, and a
++// health warning says why. A line that cannot be read counts too: it may be
++// the one that closes a proxy.
++//
++// Remote management does not exist here, so its port is like any other, and
++// forwardRemoteManagement does nothing. Its switch, too, would be looked for
++// beside the socket, and on Windows any local user could make it.
++
++import (
++	"errors"
++	"fmt"
++	"os"
++	"slices"
++	"sync/atomic"
++	"time"
++
++	"tailscale.com/health"
++	"tailscale.com/types/ipproto"
++	"tailscale.com/types/logger"
++)
++
++// reachPoll is how often the file is read again while it cannot be used.
++// Otherwise it is only read when somebody asks.
++const reachPoll = 2 * time.Second
++
++var reachWarnable = health.Register(&health.Warnable{
++	Code:     "tailsocks-tailnet-reach",
++	Title:    "Local services closed to the tailnet",
++	Severity: health.SeverityMedium,
++	Text: func(a health.Args) string {
++		return "TailSocks cannot read which of its ports must stay closed to the tailnet, so all ports " +
++			"of this computer are closed to it, also those of other programs. Restart the account. " +
++			"The reason: " + a[health.ArgError]
++	},
++})
++
++// newDesktopReach returns the allow list for a daemon on a computer.
++func newDesktopReach(logf logger.Logf, file string, ht *health.Tracker) *loopbackAllow {
++	a := &loopbackAllow{logf: logf, file: file, desktop: true}
++	var warning atomic.Bool
++	a.onFailsafe = func(why string) {
++		if !warning.CompareAndSwap(false, true) {
++			return
++		}
++		// Not here: a connection must not wait for the health tracker's lock.
++		go func() {
++			for ; why != ""; why = a.reread().failsafe {
++				ht.SetUnhealthy(reachWarnable, health.Args{health.ArgError: why})
++				time.Sleep(reachPoll)
++			}
++			ht.SetHealthy(reachWarnable)
++			warning.Store(false)
++		}()
++	}
++	a.reread() // so that the warning does not wait for the first connection
++	return a
++}
++
++// reread reads the policy, even if the last one is not too old yet (see
++// current). Like there, there is one read at a time. The layer opens the
++// proxies of a new account a little more than tailnetReachTTL after it has
++// closed their ports in every policy, so it relies on how fresh counts.
++func (a *loopbackAllow) reread() *reachPolicy {
++	a.reading.Lock()
++	defer a.reading.Unlock()
++	return a.readLocked()
++}
++
++// closes is for netstack.Impl.EndClosedFlows: which ports are closed by name
++// now. These are the proxies of all accounts, except in strict mode and while
++// the policy cannot be used: then nothing is named, new flows are refused, and
++// the others stay.
++func (a *loopbackAllow) closes() func(proto ipproto.Proto, port uint16) bool {
++	p := a.current()
++	return func(proto ipproto.Proto, port uint16) bool {
++		return slices.Contains(p.closed, reachPort{proto, port})
++	}
++}
++
++// loadDesktop is load on a computer.
++func (a *loopbackAllow) loadDesktop() *reachPolicy {
++	closed := func(err error) *reachPolicy { return &reachPolicy{strict: true, failsafe: err.Error()} }
++	if a.file == "" {
++		return closed(errors.New("TS_TAILNET_REACH_FILE is not set"))
++	}
++	b, err := os.ReadFile(a.file)
++	// On Windows the file may be unreadable while the layer replaces it.
++	for try := 0; err != nil && try < 3; try++ {
++		time.Sleep(10 * time.Millisecond)
++		b, err = os.ReadFile(a.file)
++	}
++	if err != nil {
++		return closed(err)
++	}
++	p, bad, err := parseTailnetReach(b)
++	if err == nil && len(bad) > 0 {
++		err = fmt.Errorf("these lines are not known: %q", bad)
++	}
++	if err != nil {
++		return closed(fmt.Errorf("%s: %w", a.file, err))
++	}
++	return p
++}
+--- /dev/null
++++ b/cmd/tailscaled/desktop_reach_test.go
+@@ -0,0 +1,217 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_netstack
++
++package main
++
++import (
++	"encoding/json"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"tailscale.com/health"
++	"tailscale.com/ipn/localapi"
++	"tailscale.com/types/ipproto"
++	"tailscale.com/util/eventbus/eventbustest"
++	"tailscale.com/wgengine/netstack"
++)
++
++func TestDesktopReach(t *testing.T) {
++	ht := health.NewTracker(eventbustest.NewBus(t))
++	ht.SetIPNState("Running", true)
++	file := filepath.Join(t.TempDir(), "policy")
++	write := func(s string) {
++		t.Helper()
++		if err := os.WriteFile(file, []byte(s), 0o600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	const good = "mode default\nclose tcp 41001\n"
++	write(good)
++	a := newDesktopReach(t.Logf, file, ht)
++	asks(t, a, ipproto.TCP, 41001, false)
++	asks(t, a, ipproto.UDP, 41001, true)
++	asks(t, a, ipproto.TCP, 5555, true)
++	asks(t, a, ipproto.TCP, remoteManagementPort, true) // like any other port
++	if ht.IsUnhealthy(reachWarnable) {
++		t.Error("there is a warning about a good file")
++	}
++
++	// Neither the new nor the old ports of other accounts can be trusted.
++	for what, breakIt := range map[string]func(){
++		"empty":         func() { write("") },
++		"no mode":       func() { write("close tcp 41001\n") },
++		"a broken line": func() { write("mode default\nclose tcp 4100x\n") },
++		"no file": func() {
++			if err := os.Remove(file); err != nil {
++				t.Fatal(err)
++			}
++		},
++	} {
++		breakIt()
++		a.expire()
++		for _, port := range []uint16{41001, 41002, 5555, remoteManagementPort} {
++			asks(t, a, ipproto.TCP, port, false)
++			asks(t, a, ipproto.UDP, port, false)
++		}
++		if p := a.policy.Load(); p.failsafe == "" || !strings.Contains(p.String(), "every local port is closed") {
++			t.Errorf("%s: %v", what, p)
++		}
++		waitReachWarning(t, what, ht, true)
++		write(good)
++		waitReachWarning(t, what+", repaired", ht, false) // by itself, nobody asks
++		asks(t, a, ipproto.TCP, 41001, false)
++		asks(t, a, ipproto.TCP, 5555, true)
++	}
++}
++
++// Without a path nothing is open, whatever lies beside the socket.
++func TestDesktopReachWithoutAPath(t *testing.T) {
++	ht := health.NewTracker(eventbustest.NewBus(t))
++	ht.SetIPNState("Running", true)
++	a := newDesktopReach(t.Logf, "", ht)
++	asks(t, a, ipproto.TCP, 5555, false)
++	waitReachWarning(t, "no path", ht, true)
++}
++
++// A policy is trusted for a second from when its read began, and one read does
++// not replace what a later one has found. The layer relies on both. What the
++// system's clock says does not matter: see TestClosingWithTheClockSetBack.
++func TestDesktopReachAge(t *testing.T) {
++	ht := health.NewTracker(eventbustest.NewBus(t))
++	ht.SetIPNState("Running", true)
++	file := filepath.Join(t.TempDir(), "policy")
++	write := func(s string) {
++		t.Helper()
++		if err := os.WriteFile(file, []byte(s), 0o600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	write("mode default\n")
++	a := newDesktopReach(t.Logf, file, ht)
++	asks(t, a, ipproto.TCP, 41001, true)
++	write("mode default\nclose tcp 41001\n")
++	asks(t, a, ipproto.TCP, 41001, true) // the control: it is still trusted
++
++	time.Sleep(tailnetReachTTL + 100*time.Millisecond)
++	asks(t, a, ipproto.TCP, 41001, false)
++
++	// As if this read had taken almost the whole second.
++	write("mode default\nclose tcp 41002\n")
++	a.readAt.Store(freshNow() - int64(tailnetReachTTL))
++	asks(t, a, ipproto.TCP, 41002, false)
++
++	// Whoever asks during a read waits for what it finds.
++	write("mode default\nclose tcp 41003\n")
++	a.expire()
++	a.reading.Lock()
++	answer := make(chan bool)
++	go func() { answer <- a.allow(ipproto.TCP, 41004) }()
++	select {
++	case got := <-answer:
++		a.reading.Unlock()
++		t.Errorf("answered %v without waiting for the read", got)
++	case <-time.After(100 * time.Millisecond):
++		write("mode default\nclose tcp 41004\n")
++		a.reading.Unlock()
++		if <-answer {
++			t.Error("an older policy replaced the new one")
++		}
++	}
++}
++
++// Only what the policy closes by name is taken from flows that already exist.
++func TestDesktopReachCloses(t *testing.T) {
++	ht := health.NewTracker(eventbustest.NewBus(t))
++	ht.SetIPNState("Running", true)
++	file := filepath.Join(t.TempDir(), "policy")
++	if err := os.WriteFile(file, []byte("mode default\n"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	a := newDesktopReach(func(string, ...any) {}, file, ht)
++	for policy, want := range map[string]bool{
++		"mode default\nclose tcp 41001\n": true,
++		"mode strict\nclose tcp 41001\n":  true,
++		"mode default\nclose udp 41001\n": false,
++		"mode default\nclose tcp 41002\n": false,
++		"mode strict\n":                   false, // a new flow is refused
++		"damaged\n":                       false, // and here
++	} {
++		if err := os.WriteFile(file, []byte(policy), 0o600); err != nil {
++			t.Fatal(err)
++		}
++		a.expire()
++		if got := a.closes()(ipproto.TCP, 41001); got != want {
++			t.Errorf("%q: closes it by name: %v, want %v", policy, got, want)
++		}
++	}
++}
++
++// The proxies get everything that they ask about peers, also without a policy.
++func TestGuardLoopbackTellsTheProxies(t *testing.T) {
++	ht := health.NewTracker(eventbustest.NewBus(t))
++	ht.SetIPNState("Running", true)
++	t.Setenv("TS_TAILNET_REACH_FILE", "")
++	clear := func() {
++		proxyTailnetReach.Store(nil)
++		proxyPeerBehind.Store(nil)
++		proxyOwnAddr.Store(nil)
++		proxyUDPOpen.Store(nil)
++	}
++	clear()
++	t.Cleanup(clear)
++	guardLoopback(func(string, ...any) {}, new(netstack.Impl), ht)
++	reach, udpOpen := proxyTailnetReach.Load(), proxyUDPOpen.Load()
++	if reach == nil || udpOpen == nil || proxyPeerBehind.Load() == nil || proxyOwnAddr.Load() == nil {
++		t.Fatal("something is missing, so the proxies would take peers for local apps")
++	}
++	if (*reach)(1080) || (*udpOpen)() {
++		t.Error("something is open without a policy")
++	}
++}
++
++// A switch for remote management beside the socket does nothing on a computer,
++// with a TUN and without. On Windows the socket is a pipe, and any local user
++// could make "its" switch. No pipe is needed here: nothing may look for one.
++func TestNoRemoteManagement(t *testing.T) {
++	oldPath, oldForward := args.socketpath, remoteForward.Swap(nil)
++	t.Cleanup(func() {
++		args.socketpath = oldPath
++		remoteForward.Store(oldForward)
++	})
++	socket, flip := remoteSwitchFor(t)
++	flip(true)
++	for _, path := range []string{socket, `\\.\pipe\tailsocks-test`} {
++		for _, onlyNetstack := range []bool{false, true} { // false is TUN mode
++			remoteForward.Store(nil)
++			args.socketpath = path
++			ns := &netstack.Impl{ProcessLocalIPs: onlyNetstack}
++			forwardRemoteManagement(t.Logf, ns)
++			if ns.ProcessLocalTCPPort != nil || remoteForward.Load() != nil {
++				t.Errorf("%s, only netstack %v: remote management can be switched on", path, onlyNetstack)
++				continue
++			}
++			rec := httptest.NewRecorder()
++			serveRemoteManagementPort(&localapi.Handler{PermitRead: true}, rec,
++				httptest.NewRequest("GET", "/localapi/v0/remote-management-port", nil))
++			var answer struct{ Forwarded bool }
++			if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != 200 || answer.Forwarded {
++				t.Errorf("%s, only netstack %v: the LocalAPI says %d %s", path, onlyNetstack, rec.Code, rec.Body)
++			}
++		}
++	}
++}
++
++func waitReachWarning(t *testing.T, what string, ht *health.Tracker, want bool) {
++	t.Helper()
++	for end := time.Now().Add(3 * reachPoll); ht.IsUnhealthy(reachWarnable) != want; time.Sleep(10 * time.Millisecond) {
++		if time.Now().After(end) {
++			t.Fatalf("%s: the warning is %v, want %v", what, !want, want)
++		}
++	}
++}
+--- a/cmd/tailscaled/netstack.go
++++ b/cmd/tailscaled/netstack.go
+@@ -52,7 +52,7 @@
+ 	forwardRemoteManagement(logf, ns)
+ 	// TailSocks: and what it hands to localhost is only what the app opened;
+ 	// see android_loopback.go.
+-	guardLoopback(logf, ns)
++	guardLoopback(logf, ns, sys.HealthTracker.Get())
+ 	// TailSocks: and on Android's VPN, transparent mode; see android_vpn_egress.go.
+ 	attachAndroidVPNEgress(logf, ns)
+ 	// TailSocks: Taildrive for the app on a unix socket; see android_drive.go.
+--- a/wgengine/netstack/netstack.go
++++ b/wgengine/netstack/netstack.go
+@@ -276,6 +276,8 @@
+ 	//
+ 	// This is currently only used in tests.
+ 	forwardDialFunc netx.DialFunc
++
++	flows *forwardedFlows // TailSocks Desktop: nil without EndClosedFlows
+ 
+ 	// forwardInFlightPerClientDropped is a metric that tracks how many
+ 	// in-flight TCP forward requests were dropped due to the per-client
+@@ -2027,6 +2029,12 @@
+ 		return
+ 	}
+ 	defer client.Close()
++	if isLocal { // TailSocks Desktop: see tailsocks_flows.go
++		defer ns.flows.enter(ipproto.TCP, dialAddr.Port(), func() {
++			backend.Close()
++			client.Close()
++		})()
++	}
+ 
+ 	// As of 2025-07-03, backend is always either a net.TCPConn
+ 	// from stdDialer.DialContext (which has the requisite functions),
+@@ -2347,7 +2355,9 @@
+ 		// wait a few seconds (or zero, really)
+ 		idleTimeout = 30 * time.Second
+ 	}
+-	extend := afterIdle(idleTimeout, func() { // TailSocks: once
++	// TailSocks Desktop: once, also when the flow ends before it is idle. See
++	// afterIdle for why, and tailsocks_flows.go for who else ends it.
++	end := sync.OnceFunc(func() {
+ 		if isLocal {
+ 			ns.pm.UnregisterIPPortIdentity("udp", backendLocalIPPort)
+ 		}
+@@ -2356,6 +2366,13 @@
+ 		client.Close()
+ 		backendConn.Close()
+ 	})
++	extend := afterIdle(idleTimeout, end) // TailSocks: once
++	if isLocal && ns.flows != nil {       // TailSocks Desktop: see tailsocks_flows.go
++		defer ns.flows.enter(ipproto.UDP, port, end)()
++		// One direction is done when this function returns. The other could
++		// still pass on one more packet, and nothing would watch it.
++		defer end()
++	}
+ 	startPacketCopy(ctx, cancel, client, net.UDPAddrFromAddrPort(clientAddr), backendConn, ns.logf, extend)
+ 	startPacketCopy(ctx, cancel, backendConn, backendRemoteAddr, client, ns.logf, extend)
+ 	if isLocal {
+--- /dev/null
++++ b/wgengine/netstack/tailsocks_flows.go
+@@ -0,0 +1,107 @@
++package netstack
++
++// TailSocks Desktop: flows to localhost whose port has been closed since they
++// began.
++//
++// GuardLoopback asks the policy when a flow begins, and the flow then stays.
++// The proxies know the peers of their own daemon (cmd/tailscaled's
++// proxy_peers.go). A peer of another account comes through that account's
++// daemon and looks like a local program to them, and only the daemon that
++// forwards the flow knows better. So it asks again once the flow is connected
++// and before any data passes. Whatever took the time in between, a listener
++// that opened after its port was closed everywhere gets nothing. After that,
++// about every second, it ends the flows to ports that are closed by name.
++// Other flows stay, also where strict mode would refuse a new one.
++//
++// Nothing runs for this while no flow is forwarded to localhost.
++
++import (
++	"sync"
++	"time"
++
++	"tailscale.com/types/ipproto"
++	"tailscale.com/types/logger"
++)
++
++type forwardedFlows struct {
++	logf   logger.Logf
++	allow  func(proto ipproto.Proto, port uint16) bool
++	closed func() func(proto ipproto.Proto, port uint16) bool
++	poll   time.Duration // a second, except in tests
++
++	mu       sync.Mutex
++	flows    map[*forwardedFlow]bool
++	watching bool
++}
++
++type forwardedFlow struct {
++	proto ipproto.Proto
++	port  uint16
++	end   func()
++}
++
++// EndClosedFlows makes ns end flows that it forwards to localhost: at once if
++// allow refuses them after they are connected, and later if closed does. closed
++// is called about every second while there are any, and what it returns is
++// asked about each of them. It must be called before Start.
++func (ns *Impl) EndClosedFlows(logf logger.Logf, allow func(proto ipproto.Proto, port uint16) bool, closed func() func(proto ipproto.Proto, port uint16) bool) {
++	ns.flows = &forwardedFlows{logf: logf, allow: allow, closed: closed, poll: time.Second, flows: map[*forwardedFlow]bool{}}
++}
++
++// enter is called for a flow that is connected, before any data passes. end
++// must close both sides and may be called more than once. It is not called
++// any more after release.
++func (f *forwardedFlows) enter(proto ipproto.Proto, port uint16, end func()) (release func()) {
++	if f == nil {
++		return func() {}
++	}
++	flow := &forwardedFlow{proto, port, end}
++	f.mu.Lock()
++	f.flows[flow] = true
++	if !f.watching {
++		f.watching = true
++		go f.watch()
++	}
++	f.mu.Unlock()
++	if !f.allow(proto, port) {
++		f.logf("netstack: refused a flow from the tailnet: %v port %d was closed while it was connecting", proto, port)
++		end()
++	}
++	return func() {
++		f.mu.Lock()
++		defer f.mu.Unlock()
++		delete(f.flows, flow)
++	}
++}
++
++// watch ends when there are no flows.
++func (f *forwardedFlows) watch() {
++	t := time.NewTicker(f.poll)
++	defer t.Stop()
++	for range t.C {
++		closed := f.closed()
++		ended := 0
++		f.mu.Lock()
++		for flow := range f.flows {
++			if closed(flow.proto, flow.port) {
++				// With the lock: after release the flow's port may be
++				// somebody else's. It only closes sockets and
++				// removes the flow's record.
++				flow.end()
++				delete(f.flows, flow)
++				ended++
++			}
++		}
++		done := len(f.flows) == 0
++		if done {
++			f.watching = false
++		}
++		f.mu.Unlock()
++		if ended > 0 {
++			f.logf("netstack: ended %d flow(s) from the tailnet: their ports are closed now", ended)
++		}
++		if done {
++			return
++		}
++	}
++}
+--- /dev/null
++++ b/wgengine/netstack/tailsocks_flows_test.go
+@@ -0,0 +1,239 @@
++package netstack
++
++import (
++	"context"
++	"io"
++	"net"
++	"net/netip"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"tailscale.com/net/packet"
++	"tailscale.com/types/ipproto"
++	"tailscale.com/types/logger"
++	"tailscale.com/wgengine/filter"
++)
++
++// testFlows is forwardedFlows with one port that is refused at the second
++// look, and one that is closed later.
++type testFlows struct {
++	*forwardedFlows
++	refuse, close, asked atomic.Uint32
++}
++
++func newTestFlows() *testFlows {
++	f := new(testFlows)
++	f.forwardedFlows = &forwardedFlows{
++		logf:  logger.Discard,
++		allow: func(_ ipproto.Proto, port uint16) bool { return uint32(port) != f.refuse.Load() },
++		closed: func() func(ipproto.Proto, uint16) bool {
++			f.asked.Add(1)
++			return func(_ ipproto.Proto, port uint16) bool { return uint32(port) == f.close.Load() }
++		},
++		poll:  10 * time.Millisecond,
++		flows: map[*forwardedFlow]bool{},
++	}
++	return f
++}
++
++func (f *testFlows) wait(t *testing.T, what string, ok func() bool) {
++	t.Helper()
++	for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
++		f.mu.Lock()
++		done := ok()
++		f.mu.Unlock()
++		if done {
++			return
++		}
++		if time.Now().After(end) {
++			t.Fatalf("%s: not so", what)
++		}
++	}
++}
++
++func TestForwardedFlows(t *testing.T) {
++	f := newTestFlows()
++	var ended [5]atomic.Int32
++	enter := func(proto ipproto.Proto, port uint16) func() {
++		return f.enter(proto, port, func() { ended[port].Add(1) })
++	}
++	f.refuse.Store(3)
++	release1, release2, release3, release4 := enter(ipproto.TCP, 1), enter(ipproto.UDP, 2), enter(ipproto.TCP, 3), enter(ipproto.TCP, 4)
++	if n := ended[3].Load(); n != 1 {
++		t.Errorf("refused at the second look: ended %d times before it could pass anything, want 1", n)
++	}
++	release4() // it is over, so it may not be ended any more
++	f.close.Store(1)
++	f.wait(t, "the flow to the closed port ends", func() bool { return len(f.flows) == 2 })
++	f.close.Store(4)
++	time.Sleep(50 * time.Millisecond)
++	for port, want := range []int32{0, 1, 0, 1, 0} {
++		if n := ended[port].Load(); n != want {
++			t.Errorf("port %d: ended %d times, want %d", port, n, want)
++		}
++	}
++
++	release1() // again is fine
++	release2()
++	release3()
++	for range 2 { // and again for a later flow
++		f.wait(t, "nothing runs without flows", func() bool { return !f.watching })
++		before := f.asked.Load()
++		time.Sleep(50 * time.Millisecond)
++		if n := f.asked.Load() - before; n != 0 {
++			t.Errorf("asked %d more times", n)
++		}
++		release := enter(ipproto.UDP, 2)
++		f.wait(t, "a new flow is watched", func() bool { return f.asked.Load() > before })
++		release()
++	}
++
++	var none *forwardedFlows // as on Android
++	none.enter(ipproto.TCP, 1, func() { t.Error("ended without a policy") })()
++}
++
++func TestEndClosedTCPFlows(t *testing.T) {
++	// echo returns its port, and what it has received.
++	echo := func() (uint16, *atomic.Int32) {
++		ln, err := net.Listen("tcp4", "127.0.0.1:0")
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(func() { ln.Close() })
++		received := new(atomic.Int32)
++		go func() {
++			for {
++				c, err := ln.Accept()
++				if err != nil {
++					return
++				}
++				go func() {
++					defer c.Close()
++					b := make([]byte, 16)
++					for {
++						n, err := c.Read(b)
++						if err != nil {
++							return
++						}
++						received.Add(int32(n))
++						c.Write(b[:n])
++					}
++				}()
++			}
++		}()
++		return uint16(ln.Addr().(*net.TCPAddr).Port), received
++	}
++	closing, _ := echo()
++	staying, _ := echo()
++	late, received := echo()
++
++	impl := guardedNetstack(t, new(guardAllow), nil)
++	f := newTestFlows()
++	impl.flows = f.forwardedFlows
++	dial := func(port uint16) (net.Conn, error) {
++		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++		defer cancel()
++		c, err := impl.DialContextTCP(ctx, netip.AddrPortFrom(guardSelf4, port))
++		if err != nil {
++			return nil, err
++		}
++		t.Cleanup(func() { c.Close() })
++		return c, nil
++	}
++	works := func(c net.Conn) error {
++		c.SetDeadline(time.Now().Add(5 * time.Second))
++		if _, err := c.Write([]byte("x")); err != nil {
++			return err
++		}
++		_, err := io.ReadFull(c, make([]byte, 1))
++		return err
++	}
++	var conns [2]net.Conn
++	for i, port := range []uint16{closing, staying} {
++		c, err := dial(port)
++		if err == nil {
++			err = works(c)
++		}
++		if err != nil {
++			t.Fatalf("port %d: %v", port, err)
++		}
++		conns[i] = c
++	}
++	f.close.Store(uint32(closing))
++	conns[0].SetReadDeadline(time.Now().Add(5 * time.Second))
++	_, err := conns[0].Read(make([]byte, 1))
++	if ne, ok := err.(net.Error); err == nil || ok && ne.Timeout() {
++		t.Errorf("the flow to the closed port is still there: %v", err)
++	}
++	if err := works(conns[1]); err != nil {
++		t.Errorf("the flow to another port: %v", err)
++	}
++	f.wait(t, "the other flow is the only one left", func() bool { return len(f.flows) == 1 })
++
++	// The port is closed between the guard's answer and the connection.
++	f.refuse.Store(uint32(late))
++	if c, err := dial(late); err == nil && works(c) == nil {
++		t.Error("the flow works although its port was closed while it was connecting")
++	}
++	time.Sleep(100 * time.Millisecond)
++	if n := received.Load(); n != 0 {
++		t.Errorf("the listener behind the closed port got %d bytes", n)
++	}
++}
++
++func TestEndClosedUDPFlows(t *testing.T) {
++	listen := func() *net.UDPConn {
++		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(func() { c.Close() })
++		return c
++	}
++	port := func(c *net.UDPConn) uint16 { return uint16(c.LocalAddr().(*net.UDPAddr).Port) }
++	closing, staying := listen(), listen()
++	a := new(guardAllow)
++	impl := guardedNetstack(t, a, nil)
++	f := newTestFlows()
++	impl.flows = f.forwardedFlows
++	sport := freeUDPPort(t)
++	// arrives returns from where the text arrived, if it did.
++	arrives := func(to *net.UDPConn, text string, wait time.Duration) (netip.AddrPort, bool) {
++		t.Helper()
++		var p packet.Parsed
++		p.Decode(udp4datagram(t, guardPeer, guardSelf4, sport, port(to), []byte(text)))
++		if resp, _ := impl.injectInbound(&p, impl.tundev, nil); resp != filter.DropSilently {
++			t.Fatalf("inject: got %v, want filter.DropSilently (netstack's)", resp)
++		}
++		to.SetReadDeadline(time.Now().Add(wait))
++		b := make([]byte, 64)
++		n, from, err := to.ReadFromUDPAddrPort(b)
++		return netip.AddrPortFrom(from.Addr().Unmap(), from.Port()), err == nil && string(b[:n]) == text
++	}
++	from, ok := arrives(closing, "one", 5*time.Second)
++	if !ok {
++		t.Fatal("the first datagram did not arrive")
++	}
++	if _, ok := arrives(staying, "one", 5*time.Second); !ok {
++		t.Fatal("the first datagram did not arrive at the other port")
++	}
++
++	// The guard alone would let the old flow go on.
++	a.list(ipproto.UDP, port(closing))
++	if _, ok := arrives(closing, "two", 5*time.Second); !ok {
++		t.Fatal("the old flow is not used, so the rest would prove nothing")
++	}
++	f.close.Store(uint32(port(closing)))
++	f.wait(t, "the old flow ends", func() bool { return len(f.flows) == 1 })
++	if _, ok := arrives(closing, "three", 500*time.Millisecond); ok {
++		t.Error("the port is closed, but the peer still reaches it")
++	}
++	if _, ok := arrives(staying, "three", 5*time.Second); !ok {
++		t.Error("the flow to the other port has ended too")
++	}
++	// What it delivered may still have to be read.
++	if peer, ok := impl.PeerBehind("udp", from); !ok || peer != guardPeer {
++		t.Errorf("behind the ended flow: %v, %v, want %v", peer, ok, guardPeer)
++	}
++}

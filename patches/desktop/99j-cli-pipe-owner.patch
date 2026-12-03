@@ -1,0 +1,166 @@
+--- a/client/local/local.go
++++ b/client/local/local.go
+@@ -131,7 +131,7 @@
+ 		}
+ 	}
+ 	sock := lc.socket()
+-	c, err := safesocket.ConnectContext(ctx, sock)
++	c, err := connectFor(runtime.GOOS, sock)(ctx, sock)
+ 	if runtime.GOOS == "windows" && err != nil && sock == paths.DefaultTailscaledSocket() && errors.Is(err, fs.ErrNotExist) {
+ 		// Nothing is listening on the default pipe. A tailscaled the
+ 		// current user started with --windows-mode=dev listens on a
+--- /dev/null
++++ b/client/local/tailsocks_pipe_owner.go
+@@ -0,0 +1,29 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package local
++
++import (
++	"context"
++	"net"
++	"strings"
++
++	"tailscale.com/paths"
++	"tailscale.com/safesocket"
++)
++
++// connectFor returns how to connect to the socket sock on goos.
++//
++// TailSocks desktop: on Windows, any user may create a named pipe outside
++// the administrators' protected prefix, also with the name of the pipe of a
++// tailscaled that a user runs for themselves while it does not run (such as
++// `tailscale --socket` for a proxy account). The other user would then get
++// what is sent, an auth key on login too. So such a pipe must be the current
++// user's alone, which tailscaled's ListenCurrentUser gives. Names are not
++// case-sensitive in Windows.
++func connectFor(goos, sock string) func(context.Context, string) (net.Conn, error) {
++	if goos == "windows" && !strings.HasPrefix(strings.ToLower(sock), strings.ToLower(paths.WindowsProtectedPipePrefix)) {
++		return safesocket.ConnectCurrentUserContext
++	}
++	return safesocket.ConnectContext
++}
+--- /dev/null
++++ b/client/local/tailsocks_pipe_owner_test.go
+@@ -0,0 +1,36 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package local
++
++import (
++	"reflect"
++	"testing"
++
++	"tailscale.com/paths"
++	"tailscale.com/safesocket"
++)
++
++func TestConnectForChecksOwner(t *testing.T) {
++	checked := reflect.ValueOf(safesocket.ConnectCurrentUserContext).Pointer()
++	plain := reflect.ValueOf(safesocket.ConnectContext).Pointer()
++	for _, tt := range []struct {
++		goos, sock string
++		checked    bool
++	}{
++		{"windows", `\\.\pipe\tailsocks-S-1-5-21-1-1001-0102-0123456789ab`, true},
++		{"windows", `\\.\pipe\tailsocks-tailscaled-S-1-5-21-1-1001`, true},
++		{"windows", `\\.\PIPE\anything`, true},
++		{"windows", paths.WindowsProtectedPipePrefix + `TailSocks\tailscaled`, false},
++		{"windows", `\\.\pipe\protectedprefix\administrators\TailSocks\tailscaled`, false},
++		{"linux", "/run/user/1000/tailsocks-0102/0123456789ab.sock", false},
++		{"darwin", "/tmp/a.sock", false},
++	} {
++		if got := reflect.ValueOf(connectFor(tt.goos, tt.sock)).Pointer() == checked; got != tt.checked {
++			t.Errorf("%s %s: checks the owner: %v, want %v", tt.goos, tt.sock, got, tt.checked)
++		}
++		if !tt.checked && reflect.ValueOf(connectFor(tt.goos, tt.sock)).Pointer() != plain {
++			t.Errorf("%s %s: neither of the two", tt.goos, tt.sock)
++		}
++	}
++}
+--- /dev/null
++++ b/client/local/tailsocks_pipe_owner_windows_test.go
+@@ -0,0 +1,81 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package local
++
++import (
++	"context"
++	"fmt"
++	"net"
++	"net/http"
++	"os"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/tailscale/go-winio"
++	"tailscale.com/safesocket"
++)
++
++// serveStatus answers LocalAPI's status on ln and counts the requests.
++func serveStatus(t *testing.T, ln net.Listener) *atomic.Int32 {
++	t.Helper()
++	var n atomic.Int32
++	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		n.Add(1)
++		w.Header().Set("Content-Type", "application/json")
++		fmt.Fprint(w, "{}")
++	})}
++	go srv.Serve(ln)
++	t.Cleanup(func() { srv.Close() })
++	return &n
++}
++
++func testPipe(name string) string {
++	return fmt.Sprintf(`\\.\pipe\tailsocks-test-local-%d-%d-%s`, os.Getpid(), time.Now().UnixNano(), name)
++}
++
++func askStatus(path string) error {
++	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
++	defer cancel()
++	lc := &Client{Socket: path, UseSocketOnly: true, OmitAuth: true}
++	_, err := lc.Status(ctx)
++	return err
++}
++
++// `tailscale --socket` for a proxy account sends nothing to a pipe that
++// another user may serve. Such a user would own it; only administrators may
++// set another owner, so here it is ours, but anybody may serve it.
++func TestSocketOfAnotherUserGetsNothing(t *testing.T) {
++	path := testPipe("shared")
++	ln, err := winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: "D:P(A;;GA;;;WD)"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	requests := serveStatus(t, ln)
++	err = askStatus(path)
++	if err == nil || !strings.Contains(err.Error(), "refusing to talk to it") {
++		t.Fatalf("got %v; want a refusal", err)
++	}
++	if n := requests.Load(); n != 0 {
++		t.Fatalf("the pipe got %d requests", n)
++	}
++	t.Logf("refused: %v", err)
++}
++
++// CONTROL: the pipe of a tailscaled of the current user works.
++func TestSocketOfCurrentUserWorks(t *testing.T) {
++	path := testPipe("own")
++	ln, err := safesocket.ListenCurrentUser(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	requests := serveStatus(t, ln)
++	if err := askStatus(path); err != nil {
++		t.Fatal(err)
++	}
++	if n := requests.Load(); n != 1 {
++		t.Fatalf("the pipe got %d requests, want 1", n)
++	}
++}

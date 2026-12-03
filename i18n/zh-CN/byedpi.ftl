@@ -1,0 +1,36 @@
+# Messages start with "byedpi-".
+byedpi = ByeDPI
+byedpi-hint = 当到控制服务器或中继服务器的连接因其内容（DPI）而被屏蔽时，它会有帮助。ByeDPI 发起这些连接，并把开头部分切成碎片。如果服务器的地址被屏蔽，它就没有用。
+byedpi-proxy-hint = 开启 ByeDPI 期间，不使用控制服务器代理，但它仍保留。这台电脑、本地网络、tailnet 和 *.ts.net 始终不经 ByeDPI 访问。如果它没有运行，账号在没有它的情况下不会连接公共控制服务器。
+byedpi-local-hint = ByeDPI 没有密码。它只监听这台电脑，tailnet 无法访问其端口。但这台电脑上的任何程序和任何其他用户都可以通过它连接其他地址，就像你自己连接一样。
+byedpi-kill-hint = 它与断网保护配合工作。ByeDPI 只会接收账号在没有它时同样会绕过出口节点发出的内容。你的程序通过账号的代理发送的内容不会经过 ByeDPI。开启期间，断网保护不会直接查询域名，即使你允许过这样做。
+byedpi-tun-hint = TUN 有自己的连接，不使用 ByeDPI。如果 TUN 已开启，ByeDPI 的连接也会经过 TUN。
+byedpi-old-layer = 后台程序较旧，不认识 ByeDPI
+byedpi-missing = 此安装包中没有它。请在下方选择它的程序
+byedpi-off = 关闭
+byedpi-stopped = 随账号一起启动
+byedpi-running = 运行于 { $address }
+byedpi-built-in = 使用内置标志运行。未使用：{ $flags }
+byedpi-ignored = 运行中。未使用：{ $flags }
+byedpi-waiting = 未运行，将重新启动：{ $reason }
+byedpi-failed = 未运行：{ $reason }
+byedpi-unknown = 不知道是否在运行：{ $reason }
+byedpi-program = ByeDPI 程序
+byedpi-program-bundled = 留空则使用此安装包中的
+byedpi-program-none = 它的完整路径
+byedpi-program-hint = 来自 ByeDPI 项目（github.com/hufrea/byedpi）的 ciadpi 的完整路径，提交 e268477。从 ba53229 起的较旧版本也可以使用，但会拒绝较新的标志。发布版 v0.17.3 不可用，尽管所有版本都显示 17.3，因此 TailSocks 无法区分它们。更新的版本中标志可能有所不同。在 Windows 上是 ciadpi.exe。TailSocks 绝不会自己去查找它。
+byedpi-program-rights = TailSocks 不会检查此程序。它以你的权限运行，可以做你能做的一切。
+byedpi-flags = ByeDPI 标志
+byedpi-flags-hint = 留空则为：-o1 -a1 -r-5+se，与 Android 应用相同。只使用会改变连接的标志。其他标志（例如与文件、其他地址或后台运行有关的）会被忽略。如果 ByeDPI 拒绝你的标志，则使用内置标志。复制自身组的 -B 无法保存，因为 ByeDPI 永远无法启动。如果之前已保存，则使用内置标志。
+byedpi-flags-changed = 有些标志在 ByeDPI 中现在的含义与之前以及 Android 应用中不同。因此 -W、带冒号的 -T 和 --timeout 绝不会被使用，也无法保存。请改写为 --await-int=毫秒数（暂停，即旧的 -W）、--tls-timeout=秒数（新的 -W）或 --tcp-timeout=秒数:字节数。只带一个数字的 -T 与之前相同。
+byedpi-flags-system = 并非每个标志在所有地方都有效。伪造数据包（-f、-n）和 -T 在 macOS 上无效，-f 在 Windows 上可能不稳定。-S、-Y 和 -F 仅适用于 Linux。
+byedpi-no-ipv6 = ByeDPI 仅用 IPv4
+byedpi-no-ipv6-hint = 如果通过 IPv6 的连接出问题，请打开它。
+byedpi-save-ask = 保存…
+byedpi-question = 启动此程序？
+byedpi-question-program = TailSocks 会把它作为 ByeDPI 启动：{ $path }
+byedpi-question-rights = TailSocks 不了解也不检查此程序。它以你的权限运行：可以读取、更改和发送你的文件。请只选择你信任的程序。
+byedpi-question-local = 它会在这台电脑上获得一个没有密码的端口（127.0.0.1）。这台电脑上的其他程序和用户可以通过它连接。tailnet 则不能。
+byedpi-start = 启动
+byedpi-in-use = 经由 ByeDPI（{ $proxy }）
+byedpi-in-use-private = 无代理：服务器在私有网络中

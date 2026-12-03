@@ -1,0 +1,36 @@
+# Messages start with "byedpi-".
+byedpi = ByeDPI
+byedpi-hint = 當與控制伺服器或中繼伺服器的連線因內容（DPI）而被封鎖時，可能有幫助。ByeDPI 會建立這些連線，並把開頭切成多段。如果伺服器的位址被封鎖，則沒有幫助。
+byedpi-proxy-hint = 開啟 ByeDPI 時，不會使用控制伺服器的代理，但仍會保留儲存。這台電腦、區域網路、tailnet 和 *.ts.net 一律不經過 ByeDPI 連線。如果它未執行，帳號就不會在沒有它的情況下連線到公開的控制伺服器。
+byedpi-local-hint = ByeDPI 沒有密碼。它只監聽這台電腦，tailnet 無法連到它的連接埠。但這台電腦上的任何程式和任何其他使用者，都可以像你一樣透過它連線到其他位址。
+byedpi-kill-hint = 它與 Kill Switch 搭配運作。ByeDPI 只會收到帳號在沒有它時也會繞過出口節點傳送的內容。你的程式透過帳號代理傳送的內容不會經過 ByeDPI。開啟時，Kill Switch 不會直接查詢名稱，即使你曾允許這樣做。
+byedpi-tun-hint = TUN 有自己的連線，不使用 ByeDPI。如果開啟了 TUN，ByeDPI 的連線也會經過它。
+byedpi-old-layer = 背景程式較舊，不認識 ByeDPI
+byedpi-missing = 此套件中沒有它。請在下方選擇它的程式
+byedpi-off = 關閉
+byedpi-stopped = 隨帳號一起啟動
+byedpi-running = 執行於 { $address }
+byedpi-built-in = 以內建旗標執行。未使用：{ $flags }
+byedpi-ignored = 執行中。未使用：{ $flags }
+byedpi-waiting = 未執行，將會重新啟動：{ $reason }
+byedpi-failed = 未執行：{ $reason }
+byedpi-unknown = 不知道是否正在執行：{ $reason }
+byedpi-program = ByeDPI 程式
+byedpi-program-bundled = 若留空，則使用此套件中的
+byedpi-program-none = 它的完整路徑
+byedpi-program-hint = ByeDPI 專案（github.com/hufrea/byedpi）的 ciadpi 完整路徑，提交 e268477。從 ba53229 起的較舊版本也能運作，但會拒絕較新的旗標。發行版 v0.17.3 無法運作，儘管所有版本都顯示 17.3，因此 TailSocks 無法區分它們。在更新的版本中，旗標可能不同。在 Windows 上是 ciadpi.exe。TailSocks 絕不會自行尋找它。
+byedpi-program-rights = TailSocks 不會檢查此程式。它以你的權限執行，可以做你能做的一切。
+byedpi-flags = ByeDPI 旗標
+byedpi-flags-hint = 若留空：-o1 -a1 -r-5+se，與 Android 應用程式相同。只會使用會改變連線的旗標。其他的，例如與檔案、其他位址或背景執行有關的，會被略過。如果 ByeDPI 拒絕你的旗標，就會使用內建的旗標。無法儲存會複製自身群組的 -B，因為 ByeDPI 將永遠無法啟動。如果先前已儲存，則會使用內建旗標。
+byedpi-flags-changed = 有些旗標在 ByeDPI 中現在的意思與先前以及 Android 應用程式中的不同。因此 -W、帶冒號的 -T 和 --timeout 一律不會使用，也無法儲存。請改為寫 --await-int=毫秒（暫停，即舊的 -W）、--tls-timeout=秒（新的 -W）或 --tcp-timeout=秒:位元組。只帶一個數字的 -T 與先前相同。
+byedpi-flags-system = 並非每個旗標在所有地方都能運作。偽造封包（-f、-n）和 -T 在 macOS 上無法運作，-f 在 Windows 上可能不穩定。-S、-Y 和 -F 只能在 Linux 上運作。
+byedpi-no-ipv6 = ByeDPI 只使用 IPv4
+byedpi-no-ipv6-hint = 如果 IPv6 連線中斷，請開啟此選項。
+byedpi-save-ask = 儲存…
+byedpi-question = 要啟動此程式嗎？
+byedpi-question-program = TailSocks 會將它作為 ByeDPI 啟動：{ $path }
+byedpi-question-rights = TailSocks 不認識也不檢查此程式。它以你的權限執行：可以讀取、變更和傳送你的檔案。請只選擇你信任的程式。
+byedpi-question-local = 它會在這台電腦（127.0.0.1）上取得一個沒有密碼的連接埠。這台電腦上的其他程式和使用者可以透過它連線。tailnet 則不行。
+byedpi-start = 啟動
+byedpi-in-use = 透過 ByeDPI（{ $proxy }）
+byedpi-in-use-private = 無代理：伺服器位於私人網路中

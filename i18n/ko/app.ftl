@@ -1,0 +1,45 @@
+app-accounts = 계정
+app-devices = 기기
+app-exit-nodes = Exit node
+app-serve = Serve / Funnel
+app-settings = 설정
+app-section-network = 네트워크
+app-section-tools = 도구
+app-onboarding = TailSocks에 오신 것을 환영합니다
+app-link-connecting = 시작하는 중…
+app-link-stopped = TailSocks가 꺼져 있습니다.
+app-link-start = 켜기
+app-link-version = 실행 중인 TailSocks 백그라운드 프로그램이 이 창이 이해하지 못하는 다른 버전입니다.
+app-link-replace = 교체
+app-link-failed = TailSocks의 백그라운드 프로그램이 작동하지 않습니다. TailSocks가 계속 시도합니다.
+app-link-retry = 지금 다시 시도
+app-dismiss = 확인
+app-cancel = 취소
+app-working = 처리 중…
+app-close-hide-title = TailSocks는 계속 실행됩니다
+app-close-hide = { $os ->
+        [macos] 창이 닫히고 계정은 계속 실행됩니다. 다시 열거나 TailSocks를 종료하려면 메뉴 막대의 아이콘을 사용하세요.
+       *[other] 창이 닫히고 계정은 계속 실행됩니다. 다시 열려면 트레이의 TailSocks 아이콘을 클릭하거나 TailSocks를 다시 시작하세요. 종료하려면 아이콘의 메뉴를 사용하세요.
+    }
+app-close-hide-button = 창 닫기
+app-close-quit-title = TailSocks가 종료됩니다
+app-close-quit = 시스템에 TailSocks의 트레이 아이콘이 표시되지 않아서 창을 닫으면 종료됩니다. 계정은 계속 실행됩니다. 관리하려면 TailSocks를 다시 시작하세요.
+app-close-quit-gnome = GNOME은 AppIndicator 확장이 있을 때만 트레이 아이콘을 표시합니다.
+app-close-quit-button = 종료
+app-close-not-saved = 닫기에 대한 안내를 확인했다는 사실을 저장할 수 없어서 이 안내가 다시 표시됩니다.
+app-second-no-answer = 다른 TailSocks가 실행 중이지만 응답하지 않아서 이 TailSocks도 열렸습니다.
+app-second-impossible = TailSocks를 다시 시작하면 이 창을 표시할 수 없습니다.
+app-fatal-options = TailSocks가 잘못된 옵션으로 시작되었습니다.
+app-fatal-graphics = 그래픽 문제로 TailSocks가 창을 표시할 수 없습니다.
+app-fatal-graphics-hint = OpenGL 2.0 이상이 필요합니다. 그래픽 드라이버를 업데이트하세요. 원격 세션이나 가상 머신이라면 그래픽이 충분하지 않을 수 있으니 컴퓨터에서 직접 시도해 보세요.
+app-fatal-link = 링크를 열지 못했습니다: TailSocks가 실행 중이지만 응답하지 않습니다.
+app-fatal-panic = 내부 오류로 TailSocks가 종료되어야 합니다.
+app-fatal-other = TailSocks가 계속할 수 없어 종료합니다.
+app-fatal-accounts = 이미 실행 중이던 계정은 계속 실행됩니다.
+app-other-title = 다른 TailSocks가 시작되었지만 이 TailSocks가 실행 중입니다
+app-other-line = 다른 TailSocks를 쓰려면 먼저 이 TailSocks를 종료하세요
+app-other-hint = TailSocks는 한 번에 하나만 실행되므로 다른 TailSocks가 닫혔습니다. 아무것도 교체되지 않았습니다. “종료 방법”은 설정을 열며, 거기서 모든 계정을 중지하고 종료할 수 있습니다. 그런 다음 다른 TailSocks를 다시 시작하세요. 종료만 하면 계정이 이전 파일로 계속 실행됩니다.
+app-other-how = 종료 방법
+app-other-running = 지금 실행 중인 것
+app-other-started = 시작한 것
+app-other-unknown = 알 수 없는 버전

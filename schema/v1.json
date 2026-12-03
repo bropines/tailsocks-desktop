@@ -1,0 +1,7729 @@
+{
+  "version": 1,
+  "requests": [
+    {
+      "id": 1,
+      "method": "hello",
+      "params": {
+        "protocol": 1,
+        "client": "app",
+        "events": true
+      }
+    },
+    {
+      "id": 2,
+      "method": "account.add",
+      "params": {
+        "name": "Home",
+        "control_url": "http://headscale.lan:8080"
+      }
+    },
+    {
+      "id": 3,
+      "method": "account.add",
+      "params": {
+        "name": "Work"
+      }
+    },
+    {
+      "id": 4,
+      "method": "account.remove",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 5,
+      "method": "account.start",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 6,
+      "method": "account.stop",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 7,
+      "method": "account.login",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 8,
+      "method": "account.login",
+      "params": {
+        "id": "0123456789ab",
+        "auth_key": "tskey-auth-example"
+      }
+    },
+    {
+      "id": 9,
+      "method": "account.set",
+      "params": {
+        "id": "0123456789ab",
+        "connected": true
+      }
+    },
+    {
+      "id": 10,
+      "method": "account.set",
+      "params": {
+        "id": "0123456789ab",
+        "exit_node": "nExit"
+      }
+    },
+    {
+      "id": 11,
+      "method": "shutdown",
+      "params": {
+        "stop_accounts": true
+      }
+    },
+    {
+      "id": 12,
+      "method": "account.prefs",
+      "params": {
+        "id": "0123456789ab",
+        "hostname": "pc",
+        "accept_routes": true
+      }
+    },
+    {
+      "id": 13,
+      "method": "account.prefs",
+      "params": {
+        "id": "0123456789ab",
+        "hostname": ""
+      }
+    },
+    {
+      "id": 14,
+      "method": "account.prefs",
+      "params": {
+        "id": "0123456789ab",
+        "shields_up": false
+      }
+    },
+    {
+      "id": 15,
+      "method": "account.rename",
+      "params": {
+        "id": "0123456789ab",
+        "name": "Home"
+      }
+    },
+    {
+      "id": 16,
+      "method": "account.logout",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 17,
+      "method": "account.options",
+      "params": {
+        "id": "0123456789ab",
+        "kill_switch": true
+      }
+    },
+    {
+      "id": 18,
+      "method": "account.options",
+      "params": {
+        "id": "0123456789ab",
+        "kill_switch_dns": true,
+        "kill_switch_cgnat": false
+      }
+    },
+    {
+      "id": 19,
+      "method": "account.proxy_auth",
+      "params": {
+        "id": "0123456789ab",
+        "action": "get"
+      }
+    },
+    {
+      "id": 20,
+      "method": "account.proxy_auth",
+      "params": {
+        "id": "0123456789ab",
+        "action": "set",
+        "user": "user",
+        "password": "a:b"
+      }
+    },
+    {
+      "id": 21,
+      "method": "account.proxy_auth",
+      "params": {
+        "id": "0123456789ab",
+        "action": "generate",
+        "user": "user"
+      }
+    },
+    {
+      "id": 22,
+      "method": "account.proxy_auth",
+      "params": {
+        "id": "0123456789ab",
+        "action": "clear"
+      }
+    },
+    {
+      "id": 23,
+      "method": "hello",
+      "params": {
+        "protocol": 1,
+        "client": "app",
+        "events": false,
+        "brief": true
+      }
+    },
+    {
+      "id": 24,
+      "method": "account.traffic",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 25,
+      "method": "account.device",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 26,
+      "method": "account.suggest_exit_node",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 27,
+      "method": "account.use_exit_node",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 28,
+      "method": "taildrop.send",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "files": [
+          "/home/me/d.txt"
+        ]
+      }
+    },
+    {
+      "id": 29,
+      "method": "taildrop.cancel",
+      "params": {
+        "id": "0123456789ab",
+        "send": "S1"
+      }
+    },
+    {
+      "id": 30,
+      "method": "taildrop.retry",
+      "params": {
+        "id": "0123456789ab",
+        "send": "S1"
+      }
+    },
+    {
+      "id": 31,
+      "method": "taildrop.folder",
+      "params": {
+        "id": "0123456789ab",
+        "folder": "/home/me"
+      }
+    },
+    {
+      "id": 32,
+      "method": "taildrop.save",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 33,
+      "method": "account.control",
+      "params": {
+        "id": "0123456789ab",
+        "proxy": "http://me@proxy.lan:3128",
+        "password": "example"
+      }
+    },
+    {
+      "id": 34,
+      "method": "account.control",
+      "params": {
+        "id": "0123456789ab",
+        "dns_servers": "192.168.1.1,9.9.9.9",
+        "dns_rescue_off": true
+      }
+    },
+    {
+      "id": 35,
+      "method": "diagnostics.logs",
+      "params": {}
+    },
+    {
+      "id": 36,
+      "method": "diagnostics.logs",
+      "params": {
+        "id": "0123456789ab",
+        "before": {
+          "file": "f1",
+          "offset": 42
+        }
+      }
+    },
+    {
+      "id": 37,
+      "method": "diagnostics.logs",
+      "params": {
+        "after": {
+          "file": "",
+          "offset": 0
+        },
+        "wait": true
+      }
+    },
+    {
+      "id": 38,
+      "method": "diagnostics.check",
+      "params": {
+        "client_version": "0.1.0"
+      }
+    },
+    {
+      "id": 39,
+      "method": "diagnostics.report",
+      "params": {}
+    },
+    {
+      "id": 40,
+      "method": "account.web_check",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 41,
+      "method": "account.networks",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 42,
+      "method": "account.allow_networks",
+      "params": {
+        "id": "0123456789ab",
+        "networks": "198.18.0.0/24, fd00:1::/64"
+      }
+    },
+    {
+      "id": 43,
+      "method": "account.allow_networks",
+      "params": {
+        "id": "0123456789ab",
+        "networks": ""
+      }
+    },
+    {
+      "id": 44,
+      "method": "update.proxy",
+      "params": {}
+    },
+    {
+      "id": 45,
+      "method": "update.check",
+      "params": {
+        "version": "0.1.0"
+      }
+    },
+    {
+      "id": 46,
+      "method": "update.check",
+      "params": {
+        "version": "0.1.0-beta.1",
+        "betas": true
+      }
+    },
+    {
+      "id": 47,
+      "method": "account.prefs",
+      "params": {
+        "id": "0123456789ab",
+        "exit_node_lan": true,
+        "tailnet_dns_off": false
+      }
+    },
+    {
+      "id": 48,
+      "method": "account.options",
+      "params": {
+        "id": "0123456789ab",
+        "control_port_80": true
+      }
+    },
+    {
+      "id": 49,
+      "method": "account.settings",
+      "params": {
+        "id": "0123456789ab",
+        "restart_limit": 0,
+        "open_socks": true,
+        "open_http": false
+      }
+    },
+    {
+      "id": 50,
+      "method": "account.settings",
+      "params": {
+        "id": "0123456789ab",
+        "strict": true,
+        "open_ports": "5555,udp:1234"
+      }
+    },
+    {
+      "id": 51,
+      "method": "proxy_presets.list",
+      "params": {}
+    },
+    {
+      "id": 52,
+      "method": "proxy_presets.save",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 53,
+      "method": "proxy_presets.save",
+      "params": {
+        "id": "0123456789ab",
+        "name": "Work"
+      }
+    },
+    {
+      "id": 54,
+      "method": "proxy_presets.remove",
+      "params": {
+        "preset": "p1"
+      }
+    },
+    {
+      "id": 55,
+      "method": "account.use_proxy_preset",
+      "params": {
+        "id": "0123456789ab",
+        "preset": "p1"
+      }
+    },
+    {
+      "id": 56,
+      "method": "account.settings",
+      "params": {
+        "id": "0123456789ab",
+        "open_udp": true
+      }
+    },
+    {
+      "id": 57,
+      "method": "account.settings",
+      "params": {
+        "id": "0123456789ab",
+        "stop_if_open": true
+      }
+    },
+    {
+      "id": 58,
+      "method": "account.ports",
+      "params": {
+        "id": "0123456789ab",
+        "socks": 1080,
+        "http": 0
+      }
+    },
+    {
+      "id": 59,
+      "method": "account.ports",
+      "params": {
+        "id": "0123456789ab",
+        "http": 1080
+      }
+    },
+    {
+      "id": 60,
+      "method": "tun.status",
+      "params": {}
+    },
+    {
+      "id": 61,
+      "method": "tun.on",
+      "params": {}
+    },
+    {
+      "id": 62,
+      "method": "tun.off",
+      "params": {}
+    },
+    {
+      "id": 63,
+      "method": "tun.settings",
+      "params": {
+        "kill_switch": false
+      }
+    },
+    {
+      "id": 64,
+      "method": "tun.settings",
+      "params": {
+        "on_failure": "direct"
+      }
+    },
+    {
+      "id": 65,
+      "method": "account.options",
+      "params": {
+        "id": "0123456789ab",
+        "kill_switch_search": true,
+        "taildrop_watch": false,
+        "http_off": true
+      }
+    },
+    {
+      "id": 66,
+      "method": "tun.settings",
+      "params": {
+        "before_routes": true
+      }
+    },
+    {
+      "id": 67,
+      "method": "tun.settings",
+      "params": {
+        "control_lookup": true
+      }
+    },
+    {
+      "id": 68,
+      "method": "account.control",
+      "params": {
+        "id": "0123456789ab",
+        "dns_without_control_proxy": true
+      }
+    },
+    {
+      "id": 69,
+      "method": "tun.node",
+      "params": {}
+    },
+    {
+      "id": 70,
+      "method": "tun.login",
+      "params": {
+        "control_url": "tailscale"
+      }
+    },
+    {
+      "id": 71,
+      "method": "tun.login",
+      "params": {
+        "control_url": "http://headscale.lan:8080",
+        "auth_key": "tskey-auth-example"
+      }
+    },
+    {
+      "id": 72,
+      "method": "tun.connect",
+      "params": {
+        "connected": false
+      }
+    },
+    {
+      "id": 73,
+      "method": "tun.exit_node",
+      "params": {
+        "id": "nExit",
+        "allow_lan": true
+      }
+    },
+    {
+      "id": 74,
+      "method": "tun.exit_node",
+      "params": {
+        "id": ""
+      }
+    },
+    {
+      "id": 75,
+      "method": "tun.logout",
+      "params": {}
+    },
+    {
+      "id": 76,
+      "method": "account.lock",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 77,
+      "method": "account.lock_sign",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "key": "nodekey:0102"
+      }
+    },
+    {
+      "id": 78,
+      "method": "account.whois",
+      "params": {
+        "id": "0123456789ab",
+        "addr": "127.0.0.1:50123"
+      }
+    },
+    {
+      "id": 79,
+      "method": "drive.list",
+      "params": {
+        "id": "0123456789ab",
+        "path": []
+      }
+    },
+    {
+      "id": 80,
+      "method": "drive.list",
+      "params": {
+        "id": "0123456789ab",
+        "path": [
+          "nas",
+          "docs"
+        ],
+        "after": {
+          "name": "old",
+          "folder": true
+        }
+      }
+    },
+    {
+      "id": 81,
+      "method": "drive.download",
+      "params": {
+        "id": "0123456789ab",
+        "path": [
+          "nas",
+          "docs",
+          "a.txt"
+        ]
+      }
+    },
+    {
+      "id": 82,
+      "method": "drive.download",
+      "params": {
+        "id": "0123456789ab",
+        "path": [
+          "nas",
+          "docs",
+          "a.txt"
+        ],
+        "folder": "/home/me"
+      }
+    },
+    {
+      "id": 83,
+      "method": "drive.cancel",
+      "params": {
+        "id": "0123456789ab",
+        "download": "D1"
+      }
+    },
+    {
+      "id": 84,
+      "method": "account.exposure",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 85,
+      "method": "account.serve_plan",
+      "params": {
+        "id": "0123456789ab",
+        "action": "add",
+        "port": 443,
+        "path": "/app",
+        "listen": "https",
+        "target": "localhost:3000",
+        "funnel": true
+      }
+    },
+    {
+      "id": 86,
+      "method": "account.serve_plan",
+      "params": {
+        "id": "0123456789ab",
+        "action": "add",
+        "port": 80,
+        "listen": "http",
+        "text": "hello"
+      }
+    },
+    {
+      "id": 87,
+      "method": "account.serve_apply",
+      "params": {
+        "change": {
+          "id": "0123456789ab",
+          "action": "add",
+          "port": 443,
+          "path": "/app",
+          "listen": "https",
+          "target": "localhost:3000",
+          "funnel": true
+        },
+        "etag": "etag",
+        "accept": [
+          "internet",
+          "tailnet"
+        ]
+      }
+    },
+    {
+      "id": 88,
+      "method": "account.serve_apply",
+      "params": {
+        "change": {
+          "id": "0123456789ab",
+          "action": "remove",
+          "port": 443,
+          "host": "pc.example.ts.net",
+          "path": "/app"
+        },
+        "etag": "etag"
+      }
+    },
+    {
+      "id": 89,
+      "method": "account.serve_plan",
+      "params": {
+        "id": "0123456789ab",
+        "action": "remove_all"
+      }
+    },
+    {
+      "id": 90,
+      "method": "account.byedpi",
+      "params": {
+        "id": "0123456789ab",
+        "on": true,
+        "flags": "-s1 -d3+s"
+      }
+    },
+    {
+      "id": 91,
+      "method": "account.byedpi",
+      "params": {
+        "id": "0123456789ab",
+        "no_ipv6": false,
+        "program": "/home/me/ciadpi"
+      }
+    },
+    {
+      "id": 92,
+      "method": "account.ping",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 93,
+      "method": "account.netcheck",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 94,
+      "method": "account.dns",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 95,
+      "method": "account.dns_query",
+      "params": {
+        "id": "0123456789ab",
+        "name": "site.example"
+      }
+    },
+    {
+      "id": 96,
+      "method": "account.dns_query",
+      "params": {
+        "id": "0123456789ab",
+        "name": "site.example",
+        "type": "TXT",
+        "accept": [
+          "no_exit_node"
+        ]
+      }
+    },
+    {
+      "id": 97,
+      "method": "account.node_options",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 98,
+      "method": "account.set_node_options",
+      "params": {
+        "id": "0123456789ab",
+        "exit_node": true,
+        "routes": "10.0.0.0/8, fd00::/8",
+        "app_connector": false
+      }
+    },
+    {
+      "id": 99,
+      "method": "account.set_node_options",
+      "params": {
+        "id": "0123456789ab",
+        "tags": "tag:server",
+        "relay": "40000",
+        "posture": true,
+        "ssh": false
+      }
+    },
+    {
+      "id": 100,
+      "method": "account.extra_args",
+      "params": {
+        "id": "0123456789ab",
+        "args": "--shields-up --no-ssh"
+      }
+    },
+    {
+      "id": 101,
+      "method": "account.netmap_cache",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 102,
+      "method": "account.set_netmap_cache",
+      "params": {
+        "id": "0123456789ab",
+        "off": true
+      }
+    },
+    {
+      "id": 103,
+      "method": "account.clear_netmap_cache",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 104,
+      "method": "account.places",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 105,
+      "method": "account.live",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 106,
+      "method": "diagnostics.system_network",
+      "params": {}
+    },
+    {
+      "id": 107,
+      "method": "remote.list",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 108,
+      "method": "remote.probe",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 109,
+      "method": "remote.pair",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "code": "123456"
+      }
+    },
+    {
+      "id": 110,
+      "method": "remote.forget",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 111,
+      "method": "remote.status",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 112,
+      "method": "remote.text",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 113,
+      "method": "remote.text",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "log": true
+      }
+    },
+    {
+      "id": 114,
+      "method": "remote.choices",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 115,
+      "method": "remote.change",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "what": "reconnect"
+      }
+    },
+    {
+      "id": 116,
+      "method": "remote.change",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "what": "setting",
+        "key": "accept_dns",
+        "value": "true",
+        "was": "false",
+        "guarded": true
+      }
+    },
+    {
+      "id": 117,
+      "method": "remote.confirm",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "guard": "g1"
+      }
+    },
+    {
+      "id": 118,
+      "method": "admin.profiles",
+      "params": {}
+    },
+    {
+      "id": 119,
+      "method": "admin.profile_save",
+      "params": {
+        "profile": "p1",
+        "name": "Work",
+        "kind": "tailscale_oauth",
+        "tailnet": "T123CNTRL",
+        "client_id": "kCLIENT",
+        "writable": true,
+        "via": "0123456789ab"
+      }
+    },
+    {
+      "id": 120,
+      "method": "admin.profile_save",
+      "params": {
+        "name": "Home",
+        "kind": "headscale",
+        "url": "http://headscale.lan:8080"
+      }
+    },
+    {
+      "id": 121,
+      "method": "admin.profile_remove",
+      "params": {
+        "profile": "p1"
+      }
+    },
+    {
+      "id": 122,
+      "method": "admin.secret",
+      "params": {
+        "profile": "p1",
+        "secret": "tskey-api-example"
+      }
+    },
+    {
+      "id": 123,
+      "method": "admin.secret",
+      "params": {
+        "profile": "p1"
+      }
+    },
+    {
+      "id": 124,
+      "method": "admin.allow",
+      "params": {
+        "profile": "p1",
+        "key": "k1"
+      }
+    },
+    {
+      "id": 125,
+      "method": "admin.devices",
+      "params": {
+        "profile": "p1",
+        "refresh": true
+      }
+    },
+    {
+      "id": 126,
+      "method": "admin.users",
+      "params": {
+        "profile": "p1"
+      }
+    },
+    {
+      "id": 127,
+      "method": "admin.keys",
+      "params": {
+        "profile": "p1"
+      }
+    },
+    {
+      "id": 128,
+      "method": "admin.preview",
+      "params": {
+        "profile": "p1",
+        "action": "device.set_tags",
+        "targets": [
+          "nExit"
+        ],
+        "values": [
+          "tag:a"
+        ]
+      }
+    },
+    {
+      "id": 129,
+      "method": "admin.preview",
+      "params": {
+        "profile": "p1",
+        "action": "device.rename",
+        "targets": [
+          "nExit"
+        ],
+        "value": "a"
+      }
+    },
+    {
+      "id": 130,
+      "method": "admin.preview",
+      "params": {
+        "profile": "p1",
+        "action": "key.create",
+        "key": {
+          "description": "ci",
+          "days": 7,
+          "reusable": true,
+          "ephemeral": true,
+          "preauthorized": true,
+          "tags": [
+            "tag:a"
+          ],
+          "user": "u1"
+        }
+      }
+    },
+    {
+      "id": 131,
+      "method": "admin.apply",
+      "params": {
+        "profile": "p1",
+        "plan": "plan"
+      }
+    },
+    {
+      "id": 132,
+      "method": "admin.journal",
+      "params": {}
+    },
+    {
+      "id": 133,
+      "method": "account.version",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 134,
+      "method": "account.serve_plan",
+      "params": {
+        "id": "0123456789ab",
+        "action": "change",
+        "port": 443,
+        "path": "/new",
+        "listen": "https",
+        "redirect": "301:https://example.com",
+        "from": {
+          "port": 443,
+          "host": "pc.example.ts.net",
+          "path": "/app"
+        }
+      }
+    },
+    {
+      "id": 135,
+      "method": "account.serve_plan",
+      "params": {
+        "id": "0123456789ab",
+        "action": "change",
+        "port": 5432,
+        "listen": "tls",
+        "proxy_protocol": 2,
+        "from": {
+          "paused": "P1"
+        }
+      }
+    },
+    {
+      "id": 136,
+      "method": "account.serve_plan",
+      "params": {
+        "id": "0123456789ab",
+        "action": "resume",
+        "paused": "P1"
+      }
+    },
+    {
+      "id": 137,
+      "method": "account.serve_cert",
+      "params": {
+        "id": "0123456789ab",
+        "name": "pc.example.ts.net",
+        "path": "/home/me/pc.pem"
+      }
+    },
+    {
+      "id": 138,
+      "method": "account.serve_plan",
+      "params": {
+        "id": "0123456789ab",
+        "action": "change",
+        "port": 80,
+        "listen": "http",
+        "text": "hello",
+        "from": {
+          "port": 81,
+          "host": "web.example.ts.net",
+          "path": "/",
+          "service": "svc:web"
+        },
+        "service": "svc:web"
+      }
+    },
+    {
+      "id": 139,
+      "method": "account.serve_plan",
+      "params": {
+        "id": "0123456789ab",
+        "action": "service_on",
+        "service": "svc:web"
+      }
+    },
+    {
+      "id": 140,
+      "method": "tailcat.save",
+      "params": {
+        "name": "Server",
+        "kind": "client",
+        "address": "tc-example",
+        "forwards": "8080:80",
+        "socks": 1080
+      }
+    },
+    {
+      "id": 141,
+      "method": "tailcat.get",
+      "params": {
+        "id": "0123456789cd"
+      }
+    },
+    {
+      "id": 142,
+      "method": "tailcat.ask",
+      "params": {
+        "id": "0123456789cd"
+      }
+    },
+    {
+      "id": 143,
+      "method": "tailcat.start",
+      "params": {
+        "id": "0123456789cd",
+        "token": "token"
+      }
+    },
+    {
+      "id": 144,
+      "method": "tailcat.stop",
+      "params": {
+        "id": "0123456789cd"
+      }
+    },
+    {
+      "id": 145,
+      "method": "tailcat.remove",
+      "params": {
+        "id": "0123456789cd"
+      }
+    },
+    {
+      "id": 146,
+      "method": "tailcat.forget_relay",
+      "params": {
+        "id": "0123456789cd"
+      }
+    },
+    {
+      "id": 147,
+      "method": "tailcat.copy",
+      "params": {
+        "id": "0123456789cd",
+        "what": "socks"
+      }
+    },
+    {
+      "id": 148,
+      "method": "tailcat.create",
+      "params": {
+        "id": "0123456789ce"
+      }
+    },
+    {
+      "id": 149,
+      "method": "tailcat.save",
+      "params": {
+        "id": "0123456789ce",
+        "name": "This computer",
+        "kind": "server",
+        "ports": "22",
+        "access": "listed",
+        "allow": "nodekey:example"
+      }
+    },
+    {
+      "id": 150,
+      "method": "drive.measure",
+      "params": {
+        "id": "0123456789ab",
+        "path": [
+          "nas",
+          "docs"
+        ]
+      }
+    },
+    {
+      "id": 151,
+      "method": "drive.download",
+      "params": {
+        "id": "0123456789ab",
+        "path": [
+          "nas",
+          "docs"
+        ],
+        "tree": {
+          "files": 5,
+          "folders": 2,
+          "size": 9,
+          "unlisted": 1
+        }
+      }
+    },
+    {
+      "id": 152,
+      "method": "account.cli",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 153,
+      "method": "admin.dns",
+      "params": {
+        "profile": "p1",
+        "refresh": true
+      }
+    },
+    {
+      "id": 154,
+      "method": "admin.settings",
+      "params": {
+        "profile": "p1"
+      }
+    },
+    {
+      "id": 155,
+      "method": "admin.webhooks",
+      "params": {
+        "profile": "p1"
+      }
+    },
+    {
+      "id": 156,
+      "method": "admin.preview",
+      "params": {
+        "profile": "p1",
+        "action": "dns.servers",
+        "targets": [
+          "tailnet"
+        ],
+        "resolvers": [
+          {
+            "address": "1.1.1.1",
+            "exit_node": true
+          },
+          {
+            "address": "9.9.9.9"
+          }
+        ]
+      }
+    },
+    {
+      "id": 157,
+      "method": "admin.preview",
+      "params": {
+        "profile": "p1",
+        "action": "webhook.create",
+        "value": "https://hooks.example.com/x",
+        "values": [
+          "nodeCreated"
+        ],
+        "provider": "slack"
+      }
+    },
+    {
+      "id": 158,
+      "method": "account.listeners",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 159,
+      "method": "admin.policy",
+      "params": {
+        "profile": "p1"
+      }
+    },
+    {
+      "id": 160,
+      "method": "admin.policy_lint",
+      "params": {
+        "profile": "p1",
+        "text": "{}"
+      }
+    },
+    {
+      "id": 161,
+      "method": "admin.policy_review",
+      "params": {
+        "profile": "p1",
+        "text": "{}",
+        "rev": "r1"
+      }
+    },
+    {
+      "id": 162,
+      "method": "admin.policy_merge",
+      "params": {
+        "profile": "p1",
+        "text": "{}",
+        "rev": "r1",
+        "new": "r2"
+      }
+    },
+    {
+      "id": 163,
+      "method": "admin.preview",
+      "params": {
+        "profile": "p1",
+        "action": "policy.save",
+        "targets": [
+          "policy"
+        ],
+        "value": "review"
+      }
+    },
+    {
+      "id": 164,
+      "method": "account.drive_proxy",
+      "params": {
+        "id": "0123456789ab",
+        "on": true,
+        "read_only": false
+      }
+    },
+    {
+      "id": 165,
+      "method": "account.drive_proxy",
+      "params": {
+        "id": "0123456789ab",
+        "new_port": true,
+        "new_password": true
+      }
+    },
+    {
+      "id": 166,
+      "method": "account.drive_proxy_login",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 167,
+      "method": "account.drive_proxy",
+      "params": {
+        "id": "0123456789ab",
+        "allow_redirects": true,
+        "allow_any_pages": false
+      }
+    },
+    {
+      "id": 168,
+      "method": "account.drive_proxy",
+      "params": {
+        "id": "0123456789ab",
+        "allow_redirects": false,
+        "allow_any_pages": true
+      }
+    },
+    {
+      "id": 169,
+      "method": "tv.read",
+      "params": {
+        "code": "TSP2:EXAMPLE"
+      }
+    },
+    {
+      "id": 170,
+      "method": "tv.lookup",
+      "params": {
+        "code": "TSP2:EXAMPLE"
+      }
+    },
+    {
+      "id": 171,
+      "method": "tv.ask",
+      "params": {
+        "code": "TSP2:EXAMPLE",
+        "server": "http://headscale.lan:8080",
+        "lan_only": true
+      }
+    },
+    {
+      "id": 172,
+      "method": "tv.send",
+      "params": {
+        "code": "TSP2:EXAMPLE",
+        "token": "token",
+        "key": "example"
+      }
+    },
+    {
+      "id": 173,
+      "method": "tv.wait",
+      "params": {
+        "send": "0123456789cf",
+        "seen": 3
+      }
+    },
+    {
+      "id": 174,
+      "method": "tv.stop",
+      "params": {
+        "send": "0123456789cf"
+      }
+    },
+    {
+      "id": 175,
+      "method": "drive.shares",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 176,
+      "method": "drive.share_plan",
+      "params": {
+        "id": "0123456789ab",
+        "action": "add",
+        "name": "docs",
+        "folder": "/home/me/docs"
+      }
+    },
+    {
+      "id": 177,
+      "method": "drive.share_plan",
+      "params": {
+        "id": "0123456789ab",
+        "action": "on"
+      }
+    },
+    {
+      "id": 178,
+      "method": "drive.share_apply",
+      "params": {
+        "change": {
+          "id": "0123456789ab",
+          "action": "rename",
+          "name": "docs",
+          "new_name": "papers"
+        },
+        "token": "token"
+      }
+    },
+    {
+      "id": 179,
+      "method": "drive.share_apply",
+      "params": {
+        "change": {
+          "id": "0123456789ab",
+          "action": "off"
+        }
+      }
+    },
+    {
+      "id": 180,
+      "method": "account.lan_addresses",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 181,
+      "method": "account.lan",
+      "params": {
+        "id": "0123456789ab",
+        "addresses": [
+          {
+            "interface": "en0",
+            "address": "192.168.1.5"
+          }
+        ],
+        "return": true,
+        "this_computer": false
+      }
+    },
+    {
+      "id": 182,
+      "method": "account.lan",
+      "params": {
+        "id": "0123456789ab",
+        "addresses": []
+      }
+    },
+    {
+      "id": 183,
+      "method": "admin.attention",
+      "params": {
+        "profile": "p1",
+        "refresh": true
+      }
+    },
+    {
+      "id": 184,
+      "method": "admin.audit_log",
+      "params": {
+        "profile": "p1",
+        "from": 1790000000,
+        "until": 1790003600,
+        "actor": "bob",
+        "target": "nas",
+        "event": "NODE.UPDATE"
+      }
+    },
+    {
+      "id": 185,
+      "method": "admin.flow_log",
+      "params": {
+        "profile": "p1",
+        "from": 1790000000
+      }
+    },
+    {
+      "id": 186,
+      "method": "admin.services",
+      "params": {
+        "profile": "p1"
+      }
+    },
+    {
+      "id": 187,
+      "method": "admin.service_hosts",
+      "params": {
+        "profile": "p1",
+        "id": "svc:web"
+      }
+    },
+    {
+      "id": 188,
+      "method": "admin.preview",
+      "params": {
+        "profile": "p1",
+        "action": "service.create",
+        "value": "svc:web",
+        "service": {
+          "display": "Web",
+          "comment": "a comment",
+          "ports": [
+            "tcp:443"
+          ],
+          "tags": [
+            "tag:web"
+          ],
+          "ip": "100.100.1.1"
+        }
+      }
+    },
+    {
+      "id": 189,
+      "method": "admin.user_invites",
+      "params": {
+        "profile": "p1"
+      }
+    },
+    {
+      "id": 190,
+      "method": "admin.device_invites",
+      "params": {
+        "profile": "p1",
+        "id": "nA"
+      }
+    },
+    {
+      "id": 191,
+      "method": "admin.posture",
+      "params": {
+        "profile": "p1",
+        "refresh": true
+      }
+    },
+    {
+      "id": 192,
+      "method": "admin.preview",
+      "params": {
+        "profile": "p1",
+        "action": "posture.create",
+        "posture": {
+          "provider": "intune",
+          "cloud": "global",
+          "client": "client",
+          "tenant": "tenant"
+        },
+        "secret": "secret"
+      }
+    },
+    {
+      "id": 193,
+      "method": "admin.checks",
+      "params": {
+        "profile": "p1",
+        "on": true
+      }
+    },
+    {
+      "id": 194,
+      "method": "admin.policy_names",
+      "params": {
+        "profile": "p1",
+        "text": "{}"
+      }
+    },
+    {
+      "id": 195,
+      "method": "admin.policy_reach",
+      "params": {
+        "profile": "p1",
+        "text": "{}",
+        "from": {
+          "kind": "user",
+          "value": "bob@example.com"
+        },
+        "to": {
+          "kind": "internet"
+        },
+        "port": 22,
+        "proto": "tcp",
+        "ssh_user": "root"
+      }
+    },
+    {
+      "id": 196,
+      "method": "admin.policy_preview",
+      "params": {
+        "profile": "p1",
+        "text": "{}",
+        "to": {
+          "kind": "address",
+          "value": "100.64.0.2"
+        },
+        "port": 22,
+        "ask": "ipport"
+      }
+    },
+    {
+      "id": 197,
+      "method": "admin.policy_map",
+      "params": {
+        "profile": "p1",
+        "text": "{}",
+        "place": "database",
+        "tailnet": true,
+        "users": true,
+        "groups": true,
+        "devices": true,
+        "policy": true,
+        "comments": true,
+        "logins": "real",
+        "addresses": "replace",
+        "russian": true
+      }
+    },
+    {
+      "id": 198,
+      "method": "admin.policy_templates",
+      "params": {
+        "profile": "p1",
+        "russian": true
+      }
+    },
+    {
+      "id": 199,
+      "method": "admin.policy_plan",
+      "params": {
+        "profile": "p1",
+        "text": "{}",
+        "template": "tailsocks-remote",
+        "values": [
+          {
+            "param": "managers",
+            "items": [
+              "group:a"
+            ]
+          },
+          {
+            "param": "on",
+            "on": true
+          }
+        ],
+        "russian": true
+      }
+    },
+    {
+      "id": 200,
+      "method": "admin.policy_model",
+      "params": {
+        "profile": "p1",
+        "text": "{}"
+      }
+    },
+    {
+      "id": 201,
+      "method": "admin.policy_edit",
+      "params": {
+        "profile": "p1",
+        "text": "{}",
+        "op": "change",
+        "section": "groups",
+        "path": "/groups/group:a",
+        "name": "group:b",
+        "comment": "",
+        "values": [
+          {
+            "key": "values",
+            "items": [
+              "bob@example.com"
+            ]
+          },
+          {
+            "key": "none"
+          }
+        ]
+      }
+    },
+    {
+      "id": 202,
+      "method": "admin.policy_edit",
+      "params": {
+        "profile": "p1",
+        "text": "{}",
+        "op": "up",
+        "section": "acls",
+        "path": "/acls/1"
+      }
+    },
+    {
+      "id": 203,
+      "method": "backup.create",
+      "params": {
+        "password": "example",
+        "app": {
+          "theme": "dark"
+        }
+      }
+    },
+    {
+      "id": 204,
+      "method": "backup.inspect",
+      "params": {
+        "data": "ZmlsZQ==",
+        "password": "example",
+        "targets": [
+          "",
+          "0123456789ab"
+        ]
+      }
+    },
+    {
+      "id": 205,
+      "method": "backup.restore",
+      "params": {
+        "data": "ZmlsZQ==",
+        "password": "example",
+        "hash": "hash",
+        "account": 1,
+        "target": "0123456789ab",
+        "plan": "plan",
+        "allow": [
+          "open_socks"
+        ],
+        "keep": [
+          "strict"
+        ]
+      }
+    },
+    {
+      "id": 206,
+      "method": "managed.set",
+      "params": {
+        "id": "0123456789ab",
+        "on": true
+      }
+    },
+    {
+      "id": 207,
+      "method": "managed.end",
+      "params": {}
+    },
+    {
+      "id": 208,
+      "method": "managed.page",
+      "params": {
+        "id": "0123456789ab",
+        "code": "W1"
+      }
+    },
+    {
+      "id": 209,
+      "method": "managed.page",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 210,
+      "method": "managed.code",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 211,
+      "method": "managed.hide",
+      "params": {
+        "id": "0123456789ab",
+        "code": "W1"
+      }
+    },
+    {
+      "id": 212,
+      "method": "managed.remove",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 213,
+      "method": "managed.seen",
+      "params": {
+        "id": "0123456789ab",
+        "last": 2
+      }
+    },
+    {
+      "id": 214,
+      "method": "account.lan",
+      "params": {
+        "id": "0123456789ab",
+        "close": [
+          "192.168.1.5",
+          "fd12::5"
+        ]
+      }
+    },
+    {
+      "id": 215,
+      "method": "managed.set",
+      "params": {
+        "id": "0123456789ab",
+        "on": true,
+        "rights": {
+          "owner": [
+            "status",
+            "exit_node.set"
+          ],
+          "guest": [
+            "status"
+          ]
+        }
+      }
+    },
+    {
+      "id": 216,
+      "method": "managed.code",
+      "params": {
+        "id": "0123456789ab",
+        "rights": {
+          "owner": [
+            "status",
+            "exit_node.set"
+          ],
+          "guest": [
+            "status"
+          ]
+        }
+      }
+    },
+    {
+      "id": 217,
+      "method": "managed.access",
+      "params": {
+        "id": "0123456789ab",
+        "rights": {
+          "owner": [
+            "status",
+            "exit_node.set"
+          ],
+          "guest": [
+            "status"
+          ]
+        }
+      }
+    },
+    {
+      "id": 218,
+      "method": "managed.access",
+      "params": {
+        "id": "0123456789ab",
+        "guest_exit": true,
+        "rights": {
+          "owner": [
+            "status",
+            "exit_node.set"
+          ],
+          "guest": [
+            "status"
+          ]
+        }
+      }
+    },
+    {
+      "id": 219,
+      "method": "managed.access",
+      "params": {
+        "id": "0123456789ab",
+        "guest_exit": false
+      }
+    },
+    {
+      "id": 220,
+      "method": "managed.keep",
+      "params": {
+        "id": "0123456789ab",
+        "change": "g1"
+      }
+    },
+    {
+      "id": 221,
+      "method": "managed.undo",
+      "params": {
+        "id": "0123456789ab",
+        "change": "g1"
+      }
+    },
+    {
+      "id": 222,
+      "method": "managed.access",
+      "params": {
+        "id": "0123456789ab",
+        "rights": {
+          "owner": [
+            "status",
+            "exit_node.set"
+          ],
+          "guest": [
+            "status"
+          ]
+        },
+        "full": true
+      }
+    },
+    {
+      "id": 223,
+      "method": "account.speed",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 224,
+      "method": "account.history",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 225,
+      "method": "taildrop.history",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 226,
+      "method": "drive.download_all",
+      "params": {
+        "id": "0123456789ab",
+        "folder": "/home/me",
+        "items": [
+          {
+            "path": [
+              "nas",
+              "docs",
+              "a.txt"
+            ]
+          },
+          {
+            "path": [
+              "nas",
+              "docs"
+            ],
+            "tree": {
+              "files": 5,
+              "folders": 2,
+              "size": 9,
+              "unlisted": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 227,
+      "method": "drive.settings",
+      "params": {
+        "id": "0123456789ab",
+        "folder": "nas"
+      }
+    },
+    {
+      "id": 228,
+      "method": "drive.settings",
+      "params": {
+        "id": "0123456789ab",
+        "at_once": 4
+      }
+    },
+    {
+      "id": 229,
+      "method": "account.add",
+      "params": {
+        "name": "Work",
+        "way": {
+          "byedpi": true
+        }
+      }
+    },
+    {
+      "id": 230,
+      "method": "account.add",
+      "params": {
+        "name": "Work",
+        "way": {
+          "proxy": "http://me@h:1",
+          "password": "secret"
+        }
+      }
+    },
+    {
+      "id": 231,
+      "method": "account.add",
+      "params": {
+        "name": "Work",
+        "way": {
+          "preset": "p1"
+        }
+      }
+    },
+    {
+      "id": 232,
+      "method": "byedpi.available",
+      "params": {}
+    },
+    {
+      "id": 233,
+      "method": "admin.policy_after",
+      "params": {
+        "profile": "p1",
+        "review": "review"
+      }
+    },
+    {
+      "id": 234,
+      "method": "admin.policy_covers",
+      "params": {
+        "profile": "p1",
+        "text": "{}",
+        "path": "/acls/1"
+      }
+    },
+    {
+      "id": 235,
+      "method": "admin.policy_derp",
+      "params": {
+        "profile": "p1",
+        "text": "{}"
+      }
+    },
+    {
+      "id": 236,
+      "method": "admin.policy_region",
+      "params": {
+        "profile": "p1",
+        "text": "{}",
+        "id": "4",
+        "exclude": true
+      }
+    },
+    {
+      "id": 237,
+      "method": "tailcat.copy",
+      "params": {
+        "id": "0123456789ce",
+        "what": "address",
+        "for": "anyone"
+      }
+    },
+    {
+      "id": 238,
+      "method": "tailcat.log",
+      "params": {
+        "id": "0123456789cd"
+      }
+    },
+    {
+      "id": 239,
+      "method": "managed.seen",
+      "params": {
+        "id": "0123456789ab",
+        "last": 9,
+        "events": [
+          9,
+          7
+        ]
+      }
+    },
+    {
+      "id": 240,
+      "method": "agents.page",
+      "params": {}
+    },
+    {
+      "id": 241,
+      "method": "agents.create",
+      "params": {
+        "name": "Claude Code",
+        "level": "ask",
+        "accounts": [
+          "0123456789ab"
+        ],
+        "lifetime": 3600,
+        "allow": true
+      }
+    },
+    {
+      "id": 242,
+      "method": "agents.change",
+      "params": {
+        "id": "t1",
+        "rev": 2,
+        "name": "pc",
+        "level": "read",
+        "accounts": [],
+        "lifetime": 3600,
+        "allow": true
+      }
+    },
+    {
+      "id": 243,
+      "method": "agents.change",
+      "params": {
+        "id": "t1",
+        "rev": 3,
+        "name": "pc"
+      }
+    },
+    {
+      "id": 244,
+      "method": "agents.revoke",
+      "params": {
+        "id": "t1"
+      }
+    },
+    {
+      "id": 245,
+      "method": "agents.end",
+      "params": {}
+    },
+    {
+      "id": 246,
+      "method": "agents.answer",
+      "params": {
+        "id": "q1",
+        "yes": true
+      }
+    },
+    {
+      "id": 247,
+      "method": "agents.answer",
+      "params": {
+        "id": "q2",
+        "yes": false
+      }
+    },
+    {
+      "id": 248,
+      "method": "hello",
+      "params": {
+        "protocol": 1,
+        "client": "app",
+        "events": true,
+        "questions": true
+      }
+    },
+    {
+      "id": 249,
+      "method": "admin.device_network",
+      "params": {
+        "profile": "p1",
+        "id": "nA"
+      }
+    },
+    {
+      "id": 250,
+      "method": "admin.policy_tags",
+      "params": {
+        "profile": "p1"
+      }
+    },
+    {
+      "id": 251,
+      "method": "admin.rights",
+      "params": {
+        "profile": "p1"
+      }
+    },
+    {
+      "id": 252,
+      "method": "admin.profile_save",
+      "params": {
+        "name": "Work",
+        "kind": "tailscale_token",
+        "via": "socks5",
+        "socks_address": "proxy.lan:1080",
+        "socks_user": "me"
+      }
+    },
+    {
+      "id": 253,
+      "method": "admin.socks_password",
+      "params": {
+        "profile": "p1",
+        "address": "proxy.lan:1080",
+        "user": "me",
+        "password": "secret"
+      }
+    },
+    {
+      "id": 254,
+      "method": "admin.socks_password",
+      "params": {
+        "profile": "p1",
+        "address": "proxy.lan:1080",
+        "user": "me"
+      }
+    },
+    {
+      "id": 255,
+      "method": "admin.preview",
+      "params": {
+        "profile": "p1",
+        "action": "client.create",
+        "client": {
+          "description": "ci",
+          "scopes": [
+            "auth_keys",
+            "dns:read"
+          ],
+          "tags": [
+            "tag:ci"
+          ]
+        }
+      }
+    },
+    {
+      "id": 256,
+      "method": "account.serve_plan",
+      "params": {
+        "id": "0123456789ab",
+        "action": "change",
+        "port": 5432,
+        "listen": "tcp",
+        "target": "5432",
+        "from": {
+          "port": 5432
+        },
+        "ports": [
+          5433
+        ],
+        "also": [
+          {
+            "port": 5434
+          }
+        ]
+      }
+    },
+    {
+      "id": 257,
+      "method": "admin.hosted",
+      "params": {
+        "account": "0123456789ab",
+        "names": [
+          "svc:web"
+        ]
+      }
+    },
+    {
+      "id": 258,
+      "method": "admin.preview",
+      "params": {
+        "profile": "p1",
+        "action": "service.approve",
+        "targets": [
+          "svc:web"
+        ],
+        "value": "nSelf",
+        "account": "0123456789ab"
+      }
+    },
+    {
+      "id": 259,
+      "method": "admin.preview",
+      "params": {
+        "profile": "p1",
+        "action": "device.register",
+        "register": {
+          "link": "https://hs.example.com/register/hskey-authreq-example",
+          "user": "4"
+        }
+      }
+    },
+    {
+      "id": 260,
+      "method": "admin.server_keys",
+      "params": {
+        "profile": "p1",
+        "refresh": true
+      }
+    },
+    {
+      "id": 261,
+      "method": "admin.preview",
+      "params": {
+        "profile": "p1",
+        "action": "server_key.create",
+        "days": 30
+      }
+    },
+    {
+      "id": 262,
+      "method": "backup.proxy_presets",
+      "params": {
+        "data": "ZmlsZQ==",
+        "password": "example",
+        "hash": "hash",
+        "plan": "plan",
+        "replace": [
+          1
+        ]
+      }
+    },
+    {
+      "id": 263,
+      "method": "account.exit_direct",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 264,
+      "method": "account.exit_return",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 265,
+      "method": "account.settings",
+      "params": {
+        "id": "0123456789ab",
+        "exit_direct_auto": true
+      }
+    },
+    {
+      "id": 266,
+      "method": "admin.policy_templates_update",
+      "params": {
+        "profile": "p1",
+        "russian": true
+      }
+    },
+    {
+      "id": 267,
+      "method": "account.wake",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "mac": "00:11:22:33:44:55"
+      }
+    },
+    {
+      "id": 268,
+      "method": "remote.change",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "what": "reconnect_relays"
+      }
+    },
+    {
+      "id": 269,
+      "method": "remote.change",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "what": "permission",
+        "key": "storage"
+      }
+    },
+    {
+      "id": 270,
+      "method": "remote.change",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "what": "elevate",
+        "value": "3600"
+      }
+    },
+    {
+      "id": 271,
+      "method": "remote.files",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 272,
+      "method": "remote.storage",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 273,
+      "method": "remote.storage",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "path": "/storage/emulated/0",
+        "offset": 500
+      }
+    },
+    {
+      "id": 274,
+      "method": "remote.change",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "what": "file_delete",
+        "key": "note.txt"
+      }
+    },
+    {
+      "id": 275,
+      "method": "remote.change",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "what": "save_received"
+      }
+    },
+    {
+      "id": 276,
+      "method": "remote.change",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "what": "receive_folder_default"
+      }
+    },
+    {
+      "id": 277,
+      "method": "remote.change",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "what": "storage_send",
+        "key": "/storage/emulated/0/a.txt"
+      }
+    },
+    {
+      "id": 278,
+      "method": "remote.change",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "what": "share_add",
+        "key": "Docs",
+        "value": "/storage/emulated/0/Docs"
+      }
+    },
+    {
+      "id": 279,
+      "method": "remote.change",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "what": "share_remove",
+        "key": "Docs"
+      }
+    },
+    {
+      "id": 280,
+      "method": "account.options",
+      "params": {
+        "id": "0123456789ab",
+        "lan_auth_delay_off": false
+      }
+    },
+    {
+      "id": 281,
+      "method": "admin.profile_save",
+      "params": {
+        "profile": "p1",
+        "name": "Work",
+        "kind": "tailscale_token",
+        "keep_secret": true
+      }
+    },
+    {
+      "id": 282,
+      "method": "tailcat.save",
+      "params": {
+        "name": "DNS",
+        "kind": "client",
+        "address": "tc-example",
+        "udp_forwards": "5353:53",
+        "socks": 1080
+      }
+    },
+    {
+      "id": 283,
+      "method": "tailcat.save",
+      "params": {
+        "id": "0123456789ce",
+        "name": "This computer",
+        "kind": "server",
+        "udp_ports": "53, 51820",
+        "access": "listed",
+        "allow": "nodekey:example"
+      }
+    },
+    {
+      "id": 284,
+      "method": "account.options",
+      "params": {
+        "id": "0123456789ab",
+        "lan_auth_delay_off": false
+      }
+    },
+    {
+      "id": 285,
+      "method": "account.settings",
+      "params": {
+        "id": "0123456789ab",
+        "managed_port_open": false
+      }
+    },
+    {
+      "id": 286,
+      "method": "drive.share_apply",
+      "params": {
+        "change": {
+          "id": "0123456789ab",
+          "action": "read_only",
+          "name": "docs",
+          "read_only": false
+        }
+      }
+    },
+    {
+      "id": 287,
+      "method": "account.trusted_network",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 288,
+      "method": "account.set_trusted_network",
+      "params": {
+        "id": "0123456789ab",
+        "on": true
+      }
+    },
+    {
+      "id": 289,
+      "method": "account.pac",
+      "params": {
+        "id": "0123456789ab"
+      }
+    },
+    {
+      "id": 290,
+      "method": "account.set_pac",
+      "params": {
+        "id": "0123456789ab",
+        "on": true
+      }
+    },
+    {
+      "id": 291,
+      "method": "managed.elevate",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "seconds": 3600
+      }
+    },
+    {
+      "id": 292,
+      "method": "managed.elevate_no",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit",
+        "why": "cancelled"
+      }
+    },
+    {
+      "id": 293,
+      "method": "managed.elevate_end",
+      "params": {
+        "id": "0123456789ab",
+        "node": "nExit"
+      }
+    },
+    {
+      "id": 294,
+      "method": "account.control",
+      "params": {
+        "id": "0123456789ab",
+        "no_system_proxy": true
+      }
+    },
+    {
+      "id": 295,
+      "method": "update.proxy",
+      "params": {
+        "route": {
+          "mode": "custom",
+          "address": "socks5h://proxy.lan:1080"
+        }
+      }
+    },
+    {
+      "id": 296,
+      "method": "update.check",
+      "params": {
+        "version": "0.1.0",
+        "route": {
+          "mode": "account",
+          "account": "0123456789ab"
+        }
+      }
+    },
+    {
+      "id": 297,
+      "method": "dns_bridge.set",
+      "params": {
+        "on": true,
+        "account": "0123456789ab",
+        "address": "127.0.0.1",
+        "port": 1053
+      }
+    },
+    {
+      "id": 298,
+      "method": "dns_bridge.set",
+      "params": {
+        "on": false
+      }
+    },
+    {
+      "id": 299,
+      "method": "diagnostics.route_check",
+      "params": {}
+    },
+    {
+      "id": 300,
+      "method": "tun.hev_on",
+      "params": {
+        "id": "0123456789ab",
+        "lan": true
+      }
+    },
+    {
+      "id": 301,
+      "method": "tun.hev_off",
+      "params": {}
+    },
+    {
+      "id": 302,
+      "method": "drive.mkdir",
+      "params": {
+        "id": "0123456789ab",
+        "path": [
+          "nas",
+          "docs",
+          "new"
+        ]
+      }
+    },
+    {
+      "id": 303,
+      "method": "drive.rename",
+      "params": {
+        "id": "0123456789ab",
+        "path": [
+          "nas",
+          "docs",
+          "a.txt"
+        ],
+        "to": [
+          "nas",
+          "docs",
+          "old",
+          "b.txt"
+        ]
+      }
+    },
+    {
+      "id": 304,
+      "method": "drive.delete",
+      "params": {
+        "id": "0123456789ab",
+        "paths": [
+          [
+            "nas",
+            "docs",
+            "a.txt"
+          ],
+          [
+            "nas",
+            "docs",
+            "old"
+          ]
+        ]
+      }
+    },
+    {
+      "id": 305,
+      "method": "drive.read",
+      "params": {
+        "id": "0123456789ab",
+        "path": [
+          "nas",
+          "docs",
+          "a.txt"
+        ],
+        "limit": 4194304
+      }
+    },
+    {
+      "id": 306,
+      "method": "drive.upload",
+      "params": {
+        "id": "0123456789ab",
+        "folder": [
+          "nas",
+          "docs"
+        ],
+        "files": [
+          "/home/me/a.txt",
+          "/home/me/docs"
+        ]
+      }
+    },
+    {
+      "id": 307,
+      "method": "drive.cancel_upload",
+      "params": {
+        "id": "0123456789ab",
+        "upload": "U1"
+      }
+    }
+  ],
+  "hello": {
+    "id": 1,
+    "result": {
+      "protocol": 1,
+      "version": "0.1.0",
+      "snapshot": {
+        "seq": 7,
+        "accounts": [
+          {
+            "id": "0123456789ab",
+            "name": "Home",
+            "control_url": "http://headscale.lan:8080",
+            "socks_addr": "127.0.0.1:1055",
+            "http_addr": "127.0.0.1:1056",
+            "http_port": 8080,
+            "process": "running",
+            "pid": 42,
+            "state": "Running",
+            "user": "user@example.com",
+            "self": {
+              "id": "nSelf",
+              "name": "pc.example.ts.net",
+              "os": "windows",
+              "ips": [
+                "100.64.0.1",
+                "fd7a:115c:a1e0::1"
+              ],
+              "online": true
+            },
+            "exit_node": "nExit",
+            "peers": [
+              {
+                "id": "nExit",
+                "name": "exit.example.ts.net",
+                "online": false,
+                "exit_node_option": true,
+                "taildrop": "available"
+              },
+              {
+                "id": "nShared",
+                "name": "phone.other.ts.net",
+                "os": "android",
+                "online": false,
+                "last_seen": 1790000000,
+                "key_expiry": 1800000000,
+                "expired": true,
+                "owner": "bob@example.com",
+                "tags": [
+                  "tag:server"
+                ],
+                "shared": "in",
+                "app": "tailsocks"
+              },
+              {
+                "id": "nMullvad",
+                "name": "se-got-wg-001.mullvad.ts.net",
+                "online": true,
+                "exit_node_option": true,
+                "country": "Sweden",
+                "country_code": "SE",
+                "city": "Gothenburg",
+                "city_code": "GOT",
+                "priority": 70
+              }
+            ],
+            "prefs": {
+              "hostname": "pc",
+              "accept_routes": false,
+              "shields_up": true,
+              "exit_node_lan": true,
+              "tailnet_dns_off": true
+            },
+            "options": {
+              "kill_switch": true,
+              "kill_switch_dns": true,
+              "kill_switch_cgnat": false,
+              "proxy_auth": true,
+              "control_proxy": "http://me@proxy.lan:3128",
+              "control_proxy_password": true,
+              "dns_servers": "192.168.1.1,9.9.9.9",
+              "dns_rescue_off": true,
+              "kill_switch_allow": "198.18.0.0/24,fd00:1::/64",
+              "control_port_80": true,
+              "kill_switch_search": true,
+              "taildrop_watch": true,
+              "dns_without_control_proxy": true,
+              "no_system_proxy": true,
+              "byedpi": true,
+              "byedpi_flags": "-s1 -d3+s",
+              "byedpi_no_ipv6": true,
+              "byedpi_program": "/home/me/ciadpi",
+              "netmap_cache_off": true,
+              "lan_auth_delay_off": true,
+              "http_off": true
+            },
+            "kill_switch": {
+              "blocking": true,
+              "direct_dns": false
+            },
+            "taildrop": {
+              "folder": "/home/me/Downloads/TailSocks/Home-012345",
+              "own_folder": true,
+              "problem": "the reason",
+              "waiting": 1,
+              "incoming": [
+                {
+                  "name": "a.iso",
+                  "from": "phone",
+                  "size": 1000,
+                  "received": 500,
+                  "speed": 100,
+                  "stalled": true
+                }
+              ],
+              "received": [
+                {
+                  "id": "R2",
+                  "name": "b.txt",
+                  "path": "/home/me/b (1).txt",
+                  "from": "phone",
+                  "size": 5,
+                  "at": 1790000000,
+                  "note": "the note"
+                },
+                {
+                  "id": "R1",
+                  "name": "c.txt",
+                  "size": 0,
+                  "at": 1780000000,
+                  "error": "the reason"
+                },
+                {
+                  "id": "R9",
+                  "name": "half.txt",
+                  "size": 9,
+                  "at": 1790000000,
+                  "error": "the transfer stopped after 4 bytes",
+                  "reason": "incomplete"
+                }
+              ],
+              "sends": [
+                {
+                  "id": "S1",
+                  "node": "nExit",
+                  "node_name": "exit",
+                  "name": "d.txt",
+                  "size": 9,
+                  "sent": 4,
+                  "speed": 2,
+                  "state": "failed",
+                  "error": "the reason",
+                  "busy": true,
+                  "reason": "busy"
+                },
+                {
+                  "id": "S2",
+                  "node": "nExit",
+                  "node_name": "exit",
+                  "name": "e.txt",
+                  "size": 3,
+                  "sent": 3,
+                  "speed": 0,
+                  "state": "done",
+                  "at": 1790000100
+                },
+                {
+                  "id": "S3",
+                  "node": "nExit",
+                  "node_name": "exit",
+                  "name": "f.txt",
+                  "size": 3,
+                  "sent": 3,
+                  "speed": 0,
+                  "state": "failed",
+                  "error": "the reason",
+                  "at": 1790000100,
+                  "unsure": true
+                }
+              ],
+              "problem_code": "folder"
+            },
+            "control_proxy_in_use": "",
+            "control_problem": {
+              "reason": "connection refused",
+              "since": 1796064738,
+              "network_works": true
+            },
+            "health": [
+              {
+                "code": "no-derp-home",
+                "severity": "medium",
+                "title": "No home relay server",
+                "text": "The reason.",
+                "since": 1790000000,
+                "connectivity": true
+              },
+              {
+                "code": "control-health.1",
+                "severity": "low",
+                "title": "A message",
+                "text": ""
+              }
+            ],
+            "control_proxy_ignored": [
+              "http://127.0.0.1:1056"
+            ],
+            "settings": {
+              "restart_limit": 5,
+              "open_socks": true,
+              "open_http": false,
+              "strict": true,
+              "open_ports": "5555,udp:1234",
+              "open_udp": true,
+              "stop_if_open": true,
+              "exit_direct_auto": true
+            },
+            "remote_paired": 1,
+            "drive": {
+              "downloads": [
+                {
+                  "id": "D1",
+                  "path": [
+                    "nas",
+                    "docs",
+                    "a.txt"
+                  ],
+                  "folder": "/home/me",
+                  "size": 9,
+                  "loaded": 4,
+                  "speed": 2,
+                  "state": "failed",
+                  "saved": "/home/me/a.txt",
+                  "note": "the note",
+                  "problem": "broken",
+                  "error": "the reason"
+                },
+                {
+                  "id": "D2",
+                  "path": [
+                    "nas",
+                    "docs",
+                    "a.txt"
+                  ],
+                  "size": -1,
+                  "loaded": 0,
+                  "speed": 0,
+                  "state": "queued"
+                },
+                {
+                  "id": "D3",
+                  "path": [
+                    "nas",
+                    "docs"
+                  ],
+                  "size": 9,
+                  "loaded": 4,
+                  "speed": 0,
+                  "state": "canceled",
+                  "saved": "/home/me/docs",
+                  "tree": {
+                    "all_files": 5,
+                    "all_folders": 2,
+                    "files": 1,
+                    "folders": 2,
+                    "skipped": 1,
+                    "failed": 2,
+                    "unlisted": 1
+                  }
+                }
+              ],
+              "folder": "/home/me",
+              "at_once": 3,
+              "uploads": [
+                {
+                  "id": "U1",
+                  "path": [
+                    "nas",
+                    "docs",
+                    "a.txt"
+                  ],
+                  "local": "/home/me/a.txt",
+                  "size": 9,
+                  "loaded": 4,
+                  "speed": 2,
+                  "state": "failed",
+                  "problem": "exists",
+                  "reason": "the reason",
+                  "error": "the error"
+                },
+                {
+                  "id": "U2",
+                  "path": [
+                    "nas",
+                    "docs"
+                  ],
+                  "local": "/home/me/docs",
+                  "size": -1,
+                  "loaded": 0,
+                  "speed": 0,
+                  "state": "queued",
+                  "tree": {
+                    "all_files": 5,
+                    "all_folders": 2,
+                    "files": 1,
+                    "folders": 2,
+                    "skipped": 1,
+                    "failed": 1,
+                    "unlisted": 1
+                  }
+                }
+              ]
+            },
+            "byedpi": {
+              "state": "running",
+              "addr": "127.0.0.1:20001",
+              "built_in": true,
+              "ignored": [
+                "-i",
+                "0.0.0.0"
+              ]
+            },
+            "drive_proxy": {
+              "on": true,
+              "read_only": true,
+              "state": "failed",
+              "addr": "127.0.0.1:20002",
+              "problem": "the reason",
+              "allow_redirects": true,
+              "allow_any_pages": true
+            },
+            "sharing": {
+              "on": true,
+              "served": 1,
+              "problem": "share_failed",
+              "reason": "the reason"
+            },
+            "lan": {
+              "addresses": [
+                {
+                  "interface": "en0",
+                  "address": "192.168.1.5",
+                  "state": "open"
+                },
+                {
+                  "interface": "en0",
+                  "address": "fd12::5",
+                  "state": "closed",
+                  "why": "address",
+                  "reason": "the reason"
+                }
+              ],
+              "return": true,
+              "this_computer": true,
+              "problem": "the reason"
+            },
+            "lan_known": true,
+            "managed": {
+              "on": true,
+              "state": "failed",
+              "problem": "the reason",
+              "paired": 1,
+              "code": true,
+              "unsaved": "no space",
+              "notices": [
+                {
+                  "id": 1,
+                  "time": 1790000000,
+                  "node": "nExit",
+                  "name": "phone",
+                  "class": "owner",
+                  "op": "identify",
+                  "ok": true,
+                  "count": 3
+                }
+              ],
+              "change": {
+                "id": "g1",
+                "key": "exit_node",
+                "old": "auto:any",
+                "new": "nExit",
+                "node": "nPhone",
+                "name": "phone",
+                "class": "guest",
+                "left": 60,
+                "waits": true,
+                "problem": "the reason",
+                "problem_code": "protected"
+              },
+              "change_lost": "damaged",
+              "guest_exit": true,
+              "full": true,
+              "elevate_asks": 1
+            },
+            "problem_code": "port",
+            "exit_direct": {
+              "node": "nExit",
+              "name": "amsterdam",
+              "auto": true,
+              "ending": true,
+              "problem": "the reason"
+            }
+          },
+          {
+            "id": "ba9876543210",
+            "name": "Work",
+            "socks_addr": "127.0.0.1:1057",
+            "http_addr": "127.0.0.1:1058",
+            "process": "failed",
+            "problem": "the reason",
+            "login_url": "https://login.example.com/a/1",
+            "options": {
+              "kill_switch": false,
+              "kill_switch_dns": false,
+              "kill_switch_cgnat": false
+            },
+            "control_proxy_in_use": "http://me@proxy.lan:3128",
+            "reach": {
+              "state": "may_be_open",
+              "reason": "the reason",
+              "reason_code": "disk"
+            },
+            "reach_stopped": {
+              "reason": "the reason",
+              "reason_code": "reach_write",
+              "not_saved": "no space",
+              "not_saved_code": "disk"
+            },
+            "drive": {},
+            "byedpi": {
+              "state": "failed",
+              "problem": "the reason",
+              "problem_code": "byedpi_start",
+              "bundled": true
+            },
+            "drive_proxy": {
+              "state": "off"
+            },
+            "managed": {
+              "state": "off"
+            }
+          }
+        ],
+        "tailcat": {
+          "tunnels": [
+            {
+              "id": "0123456789cd",
+              "name": "Server",
+              "kind": "client",
+              "state": "connected",
+              "problem": "the reason",
+              "path": "direct",
+              "latency_ms": 12,
+              "active": 3,
+              "forwards": [
+                {
+                  "from": "127.0.0.1:8080",
+                  "to": "80"
+                },
+                {
+                  "from": "127.0.0.1:5353",
+                  "to": "53",
+                  "udp": true
+                }
+              ],
+              "socks": "127.0.0.1:1080",
+              "relays": [
+                "derp.lan:8443 (192.168.1.2)"
+              ],
+              "looked_up": true
+            },
+            {
+              "id": "0123456789ce",
+              "name": "This computer",
+              "kind": "server",
+              "state": "serving",
+              "active": 3,
+              "targets": [
+                "127.0.0.1:22"
+              ],
+              "udp_targets": [
+                "127.0.0.1:53"
+              ],
+              "access": "listed",
+              "keys": 1,
+              "address": true,
+              "served": 9,
+              "clients": 2
+            }
+          ],
+          "problem": "the reason"
+        },
+        "admin": [
+          {
+            "profile": "p1",
+            "name": "Work",
+            "news": 3,
+            "waiting": 2
+          },
+          {
+            "profile": "p2",
+            "name": "Home",
+            "news": 0
+          }
+        ],
+        "agents": {
+          "tokens": 2,
+          "problem": "the reason",
+          "unsaved": "what may come back",
+          "questions": [
+            {
+              "id": "q1",
+              "agent": "Claude Code",
+              "tool": "select_exit_node",
+              "class": "risky",
+              "account": "0123456789ab",
+              "account_name": "Home",
+              "details": [
+                {
+                  "key": "exit_node",
+                  "value": "exit.example.ts.net"
+                }
+              ],
+              "until": 1790000120
+            },
+            {
+              "id": "q2",
+              "agent": "Codex",
+              "tool": "check_network",
+              "class": "normal",
+              "until": 1790000120
+            }
+          ]
+        },
+        "dns_bridge": {
+          "on": true,
+          "account": "0123456789ab",
+          "address": "127.0.0.1",
+          "port": 1053,
+          "state": "on",
+          "listen": "127.0.0.1:1053",
+          "problem": "the account is stopped",
+          "queries": 12,
+          "failures": 3
+        }
+      },
+      "build": "20261201021800",
+      "capabilities": [
+        "tun_preview"
+      ]
+    }
+  },
+  "messages": [
+    {
+      "id": 363,
+      "result": {
+        "on": true,
+        "account": "0123456789ab",
+        "address": "127.0.0.1",
+        "port": 1053,
+        "state": "on",
+        "listen": "127.0.0.1:1053",
+        "problem": "the account is stopped",
+        "queries": 12,
+        "failures": 3
+      }
+    },
+    {
+      "id": 362,
+      "result": {
+        "on": true,
+        "domains": [
+          "example.test"
+        ],
+        "cgnat": false,
+        "url": "http://127.0.0.1:20001/proxy.pac",
+        "state": "open"
+      }
+    },
+    {
+      "id": 360,
+      "result": {
+        "on": true,
+        "networks": [
+          "ssid:home"
+        ],
+        "key": "ssid:home",
+        "name": "home",
+        "source": "wifi",
+        "trusted": true
+      }
+    },
+    {
+      "id": 2,
+      "result": {
+        "id": "ba9876543210",
+        "name": "Work",
+        "socks_addr": "127.0.0.1:1057",
+        "http_addr": "127.0.0.1:1058",
+        "process": "failed",
+        "problem": "the reason",
+        "login_url": "https://login.example.com/a/1",
+        "options": {
+          "kill_switch": false,
+          "kill_switch_dns": false,
+          "kill_switch_cgnat": false
+        },
+        "control_proxy_in_use": "http://me@proxy.lan:3128",
+        "reach": {
+          "state": "may_be_open",
+          "reason": "the reason",
+          "reason_code": "disk"
+        },
+        "reach_stopped": {
+          "reason": "the reason",
+          "reason_code": "reach_write",
+          "not_saved": "no space",
+          "not_saved_code": "disk"
+        },
+        "drive": {},
+        "byedpi": {
+          "state": "failed",
+          "problem": "the reason",
+          "problem_code": "byedpi_start",
+          "bundled": true
+        },
+        "drive_proxy": {
+          "state": "off"
+        },
+        "managed": {
+          "state": "off"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "result": {}
+    },
+    {
+      "id": 5,
+      "error": {
+        "code": "not_found",
+        "message": "there is no account"
+      }
+    },
+    {
+      "event": "snapshot",
+      "snapshot": {
+        "seq": 7,
+        "accounts": [
+          {
+            "id": "0123456789ab",
+            "name": "Home",
+            "control_url": "http://headscale.lan:8080",
+            "socks_addr": "127.0.0.1:1055",
+            "http_addr": "127.0.0.1:1056",
+            "http_port": 8080,
+            "process": "running",
+            "pid": 42,
+            "state": "Running",
+            "user": "user@example.com",
+            "self": {
+              "id": "nSelf",
+              "name": "pc.example.ts.net",
+              "os": "windows",
+              "ips": [
+                "100.64.0.1",
+                "fd7a:115c:a1e0::1"
+              ],
+              "online": true
+            },
+            "exit_node": "nExit",
+            "peers": [
+              {
+                "id": "nExit",
+                "name": "exit.example.ts.net",
+                "online": false,
+                "exit_node_option": true,
+                "taildrop": "available"
+              },
+              {
+                "id": "nShared",
+                "name": "phone.other.ts.net",
+                "os": "android",
+                "online": false,
+                "last_seen": 1790000000,
+                "key_expiry": 1800000000,
+                "expired": true,
+                "owner": "bob@example.com",
+                "tags": [
+                  "tag:server"
+                ],
+                "shared": "in",
+                "app": "tailsocks"
+              },
+              {
+                "id": "nMullvad",
+                "name": "se-got-wg-001.mullvad.ts.net",
+                "online": true,
+                "exit_node_option": true,
+                "country": "Sweden",
+                "country_code": "SE",
+                "city": "Gothenburg",
+                "city_code": "GOT",
+                "priority": 70
+              }
+            ],
+            "prefs": {
+              "hostname": "pc",
+              "accept_routes": false,
+              "shields_up": true,
+              "exit_node_lan": true,
+              "tailnet_dns_off": true
+            },
+            "options": {
+              "kill_switch": true,
+              "kill_switch_dns": true,
+              "kill_switch_cgnat": false,
+              "proxy_auth": true,
+              "control_proxy": "http://me@proxy.lan:3128",
+              "control_proxy_password": true,
+              "dns_servers": "192.168.1.1,9.9.9.9",
+              "dns_rescue_off": true,
+              "kill_switch_allow": "198.18.0.0/24,fd00:1::/64",
+              "control_port_80": true,
+              "kill_switch_search": true,
+              "taildrop_watch": true,
+              "dns_without_control_proxy": true,
+              "no_system_proxy": true,
+              "byedpi": true,
+              "byedpi_flags": "-s1 -d3+s",
+              "byedpi_no_ipv6": true,
+              "byedpi_program": "/home/me/ciadpi",
+              "netmap_cache_off": true,
+              "lan_auth_delay_off": true,
+              "http_off": true
+            },
+            "kill_switch": {
+              "blocking": true,
+              "direct_dns": false
+            },
+            "taildrop": {
+              "folder": "/home/me/Downloads/TailSocks/Home-012345",
+              "own_folder": true,
+              "problem": "the reason",
+              "waiting": 1,
+              "incoming": [
+                {
+                  "name": "a.iso",
+                  "from": "phone",
+                  "size": 1000,
+                  "received": 500,
+                  "speed": 100,
+                  "stalled": true
+                }
+              ],
+              "received": [
+                {
+                  "id": "R2",
+                  "name": "b.txt",
+                  "path": "/home/me/b (1).txt",
+                  "from": "phone",
+                  "size": 5,
+                  "at": 1790000000,
+                  "note": "the note"
+                },
+                {
+                  "id": "R1",
+                  "name": "c.txt",
+                  "size": 0,
+                  "at": 1780000000,
+                  "error": "the reason"
+                },
+                {
+                  "id": "R9",
+                  "name": "half.txt",
+                  "size": 9,
+                  "at": 1790000000,
+                  "error": "the transfer stopped after 4 bytes",
+                  "reason": "incomplete"
+                }
+              ],
+              "sends": [
+                {
+                  "id": "S1",
+                  "node": "nExit",
+                  "node_name": "exit",
+                  "name": "d.txt",
+                  "size": 9,
+                  "sent": 4,
+                  "speed": 2,
+                  "state": "failed",
+                  "error": "the reason",
+                  "busy": true,
+                  "reason": "busy"
+                },
+                {
+                  "id": "S2",
+                  "node": "nExit",
+                  "node_name": "exit",
+                  "name": "e.txt",
+                  "size": 3,
+                  "sent": 3,
+                  "speed": 0,
+                  "state": "done",
+                  "at": 1790000100
+                },
+                {
+                  "id": "S3",
+                  "node": "nExit",
+                  "node_name": "exit",
+                  "name": "f.txt",
+                  "size": 3,
+                  "sent": 3,
+                  "speed": 0,
+                  "state": "failed",
+                  "error": "the reason",
+                  "at": 1790000100,
+                  "unsure": true
+                }
+              ],
+              "problem_code": "folder"
+            },
+            "control_proxy_in_use": "",
+            "control_problem": {
+              "reason": "connection refused",
+              "since": 1796064738,
+              "network_works": true
+            },
+            "health": [
+              {
+                "code": "no-derp-home",
+                "severity": "medium",
+                "title": "No home relay server",
+                "text": "The reason.",
+                "since": 1790000000,
+                "connectivity": true
+              },
+              {
+                "code": "control-health.1",
+                "severity": "low",
+                "title": "A message",
+                "text": ""
+              }
+            ],
+            "control_proxy_ignored": [
+              "http://127.0.0.1:1056"
+            ],
+            "settings": {
+              "restart_limit": 5,
+              "open_socks": true,
+              "open_http": false,
+              "strict": true,
+              "open_ports": "5555,udp:1234",
+              "open_udp": true,
+              "stop_if_open": true,
+              "exit_direct_auto": true
+            },
+            "remote_paired": 1,
+            "drive": {
+              "downloads": [
+                {
+                  "id": "D1",
+                  "path": [
+                    "nas",
+                    "docs",
+                    "a.txt"
+                  ],
+                  "folder": "/home/me",
+                  "size": 9,
+                  "loaded": 4,
+                  "speed": 2,
+                  "state": "failed",
+                  "saved": "/home/me/a.txt",
+                  "note": "the note",
+                  "problem": "broken",
+                  "error": "the reason"
+                },
+                {
+                  "id": "D2",
+                  "path": [
+                    "nas",
+                    "docs",
+                    "a.txt"
+                  ],
+                  "size": -1,
+                  "loaded": 0,
+                  "speed": 0,
+                  "state": "queued"
+                },
+                {
+                  "id": "D3",
+                  "path": [
+                    "nas",
+                    "docs"
+                  ],
+                  "size": 9,
+                  "loaded": 4,
+                  "speed": 0,
+                  "state": "canceled",
+                  "saved": "/home/me/docs",
+                  "tree": {
+                    "all_files": 5,
+                    "all_folders": 2,
+                    "files": 1,
+                    "folders": 2,
+                    "skipped": 1,
+                    "failed": 2,
+                    "unlisted": 1
+                  }
+                }
+              ],
+              "folder": "/home/me",
+              "at_once": 3,
+              "uploads": [
+                {
+                  "id": "U1",
+                  "path": [
+                    "nas",
+                    "docs",
+                    "a.txt"
+                  ],
+                  "local": "/home/me/a.txt",
+                  "size": 9,
+                  "loaded": 4,
+                  "speed": 2,
+                  "state": "failed",
+                  "problem": "exists",
+                  "reason": "the reason",
+                  "error": "the error"
+                },
+                {
+                  "id": "U2",
+                  "path": [
+                    "nas",
+                    "docs"
+                  ],
+                  "local": "/home/me/docs",
+                  "size": -1,
+                  "loaded": 0,
+                  "speed": 0,
+                  "state": "queued",
+                  "tree": {
+                    "all_files": 5,
+                    "all_folders": 2,
+                    "files": 1,
+                    "folders": 2,
+                    "skipped": 1,
+                    "failed": 1,
+                    "unlisted": 1
+                  }
+                }
+              ]
+            },
+            "byedpi": {
+              "state": "running",
+              "addr": "127.0.0.1:20001",
+              "built_in": true,
+              "ignored": [
+                "-i",
+                "0.0.0.0"
+              ]
+            },
+            "drive_proxy": {
+              "on": true,
+              "read_only": true,
+              "state": "failed",
+              "addr": "127.0.0.1:20002",
+              "problem": "the reason",
+              "allow_redirects": true,
+              "allow_any_pages": true
+            },
+            "sharing": {
+              "on": true,
+              "served": 1,
+              "problem": "share_failed",
+              "reason": "the reason"
+            },
+            "lan": {
+              "addresses": [
+                {
+                  "interface": "en0",
+                  "address": "192.168.1.5",
+                  "state": "open"
+                },
+                {
+                  "interface": "en0",
+                  "address": "fd12::5",
+                  "state": "closed",
+                  "why": "address",
+                  "reason": "the reason"
+                }
+              ],
+              "return": true,
+              "this_computer": true,
+              "problem": "the reason"
+            },
+            "lan_known": true,
+            "managed": {
+              "on": true,
+              "state": "failed",
+              "problem": "the reason",
+              "paired": 1,
+              "code": true,
+              "unsaved": "no space",
+              "notices": [
+                {
+                  "id": 1,
+                  "time": 1790000000,
+                  "node": "nExit",
+                  "name": "phone",
+                  "class": "owner",
+                  "op": "identify",
+                  "ok": true,
+                  "count": 3
+                }
+              ],
+              "change": {
+                "id": "g1",
+                "key": "exit_node",
+                "old": "auto:any",
+                "new": "nExit",
+                "node": "nPhone",
+                "name": "phone",
+                "class": "guest",
+                "left": 60,
+                "waits": true,
+                "problem": "the reason",
+                "problem_code": "protected"
+              },
+              "change_lost": "damaged",
+              "guest_exit": true,
+              "full": true,
+              "elevate_asks": 1
+            },
+            "problem_code": "port",
+            "exit_direct": {
+              "node": "nExit",
+              "name": "amsterdam",
+              "auto": true,
+              "ending": true,
+              "problem": "the reason"
+            }
+          },
+          {
+            "id": "ba9876543210",
+            "name": "Work",
+            "socks_addr": "127.0.0.1:1057",
+            "http_addr": "127.0.0.1:1058",
+            "process": "failed",
+            "problem": "the reason",
+            "login_url": "https://login.example.com/a/1",
+            "options": {
+              "kill_switch": false,
+              "kill_switch_dns": false,
+              "kill_switch_cgnat": false
+            },
+            "control_proxy_in_use": "http://me@proxy.lan:3128",
+            "reach": {
+              "state": "may_be_open",
+              "reason": "the reason",
+              "reason_code": "disk"
+            },
+            "reach_stopped": {
+              "reason": "the reason",
+              "reason_code": "reach_write",
+              "not_saved": "no space",
+              "not_saved_code": "disk"
+            },
+            "drive": {},
+            "byedpi": {
+              "state": "failed",
+              "problem": "the reason",
+              "problem_code": "byedpi_start",
+              "bundled": true
+            },
+            "drive_proxy": {
+              "state": "off"
+            },
+            "managed": {
+              "state": "off"
+            }
+          }
+        ],
+        "tailcat": {
+          "tunnels": [
+            {
+              "id": "0123456789cd",
+              "name": "Server",
+              "kind": "client",
+              "state": "connected",
+              "problem": "the reason",
+              "path": "direct",
+              "latency_ms": 12,
+              "active": 3,
+              "forwards": [
+                {
+                  "from": "127.0.0.1:8080",
+                  "to": "80"
+                },
+                {
+                  "from": "127.0.0.1:5353",
+                  "to": "53",
+                  "udp": true
+                }
+              ],
+              "socks": "127.0.0.1:1080",
+              "relays": [
+                "derp.lan:8443 (192.168.1.2)"
+              ],
+              "looked_up": true
+            },
+            {
+              "id": "0123456789ce",
+              "name": "This computer",
+              "kind": "server",
+              "state": "serving",
+              "active": 3,
+              "targets": [
+                "127.0.0.1:22"
+              ],
+              "udp_targets": [
+                "127.0.0.1:53"
+              ],
+              "access": "listed",
+              "keys": 1,
+              "address": true,
+              "served": 9,
+              "clients": 2
+            }
+          ],
+          "problem": "the reason"
+        },
+        "admin": [
+          {
+            "profile": "p1",
+            "name": "Work",
+            "news": 3,
+            "waiting": 2
+          },
+          {
+            "profile": "p2",
+            "name": "Home",
+            "news": 0
+          }
+        ],
+        "agents": {
+          "tokens": 2,
+          "problem": "the reason",
+          "unsaved": "what may come back",
+          "questions": [
+            {
+              "id": "q1",
+              "agent": "Claude Code",
+              "tool": "select_exit_node",
+              "class": "risky",
+              "account": "0123456789ab",
+              "account_name": "Home",
+              "details": [
+                {
+                  "key": "exit_node",
+                  "value": "exit.example.ts.net"
+                }
+              ],
+              "until": 1790000120
+            },
+            {
+              "id": "q2",
+              "agent": "Codex",
+              "tool": "check_network",
+              "class": "normal",
+              "until": 1790000120
+            }
+          ]
+        },
+        "dns_bridge": {
+          "on": true,
+          "account": "0123456789ab",
+          "address": "127.0.0.1",
+          "port": 1053,
+          "state": "on",
+          "listen": "127.0.0.1:1053",
+          "problem": "the account is stopped",
+          "queries": 12,
+          "failures": 3
+        }
+      }
+    },
+    {
+      "event": "snapshot",
+      "snapshot": {
+        "seq": 8,
+        "accounts": []
+      }
+    },
+    {
+      "event": "shutdown"
+    },
+    {
+      "id": 19,
+      "result": {
+        "user": "user",
+        "password": "a:b"
+      }
+    },
+    {
+      "id": 28,
+      "result": {
+        "sends": [
+          "S1"
+        ]
+      }
+    },
+    {
+      "id": 36,
+      "result": {
+        "lines": [
+          {
+            "text": "from bob@example.com",
+            "hidden": "from [email]"
+          },
+          {
+            "text": "up"
+          }
+        ],
+        "unfinished": {
+          "text": "half a l"
+        },
+        "start": {
+          "file": "f1",
+          "offset": 7
+        },
+        "end": {
+          "file": "f1",
+          "offset": 42
+        },
+        "more": true,
+        "gap": true
+      }
+    },
+    {
+      "id": 37,
+      "result": {
+        "lines": [],
+        "start": {
+          "file": "",
+          "offset": 0
+        },
+        "end": {
+          "file": "",
+          "offset": 0
+        }
+      }
+    },
+    {
+      "id": 38,
+      "result": {
+        "checks": [
+          {
+            "name": "layer",
+            "state": "ok",
+            "code": "layer-ok",
+            "text": "It fits."
+          },
+          {
+            "name": "ports",
+            "state": "problem",
+            "account": "0123456789ab",
+            "code": "port-busy",
+            "args": {
+              "port": "1055"
+            },
+            "text": "It is busy.",
+            "advice": "Stop it."
+          }
+        ]
+      }
+    },
+    {
+      "id": 40,
+      "result": {
+        "found": [
+          {
+            "network": "100.90.0.0/16",
+            "interface": "wt0",
+            "program": "NetBird",
+            "tailnet": [
+              "nas.example.ts.net"
+            ]
+          }
+        ],
+        "found_error": "the reason",
+        "allowed": [
+          {
+            "network": "198.18.0.0/24",
+            "public": true,
+            "dns": [
+              "198.18.0.53"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 40,
+      "result": {
+        "found": [],
+        "allowed": [],
+        "tailnet_unknown": true
+      }
+    },
+    {
+      "id": 6,
+      "error": {
+        "code": "failed",
+        "message": "the reason",
+        "reason_code": "keep_unknown"
+      }
+    },
+    {
+      "id": 1,
+      "error": {
+        "code": "protocol_mismatch",
+        "message": "the reason"
+      },
+      "layer": {
+        "version": "0.2.0",
+        "build": "20261201021800"
+      }
+    }
+  ],
+  "nodes": {
+    "traffic": {
+      "devices": [
+        {
+          "id": "nExit",
+          "path": "direct",
+          "addr": "192.0.2.1:41641",
+          "rx": 1,
+          "tx": 2,
+          "session": 1790000000000000001
+        },
+        {
+          "id": "nShared",
+          "path": "idle",
+          "rx": 3
+        },
+        {
+          "id": "nPhone",
+          "path": "relay",
+          "addr": "fra",
+          "relay_name": "Frankfurt"
+        }
+      ],
+      "read": {
+        "clock": "clock",
+        "run": "1 2 3",
+        "at": 5,
+        "within": 1,
+        "unix": 1790000000000000,
+        "sleeps": 1
+      }
+    },
+    "device": {
+      "os_version": "6.1.0",
+      "distro": "debian 12",
+      "model": "Example 1",
+      "version": "1.90.0",
+      "user": "bob@example.com",
+      "node_key": "nodekey:0102",
+      "routes": [
+        "192.0.2.0/24"
+      ],
+      "relay": "fra",
+      "peer_api": [
+        "http://100.64.0.2:1234"
+      ],
+      "ssh": true,
+      "capabilities": [
+        "funnel"
+      ],
+      "grants": [
+        "example.com/cap/drive"
+      ],
+      "services": [
+        {
+          "port": 443
+        },
+        {
+          "port": 8080,
+          "name": "nginx"
+        }
+      ],
+      "created": 1790000000,
+      "last_write": 1790000001,
+      "last_handshake": 1790000002,
+      "relay_name": "Frankfurt"
+    },
+    "suggestion": {
+      "status": "found",
+      "id": "nExit",
+      "name": "exit.example.ts.net",
+      "country": "Germany",
+      "city": "Berlin",
+      "rule": "nearest"
+    },
+    "web_check": [
+      {
+        "url": "http://exit.example.ts.net/",
+        "result": "answered",
+        "status": 302,
+        "redirect": "/login"
+      },
+      {
+        "url": "http://100.64.0.2/",
+        "result": "refused",
+        "error": "the reason"
+      }
+    ],
+    "updates": {
+      "proxy": [
+        {},
+        {
+          "proxy": "socks5h://proxy.lan:1080",
+          "source": "env"
+        },
+        {
+          "error": "the reason"
+        }
+      ],
+      "check": [
+        {
+          "result": "available",
+          "release": {
+            "tag": "v0.2.0-beta.1",
+            "beta": true,
+            "title": "TailSocks v0.2.0-beta.1",
+            "notes": "- one\n- two",
+            "page": "https://github.com/bropines/tailsocks-desktop/releases/tag/v0.2.0-beta.1"
+          }
+        },
+        {
+          "result": "limited",
+          "status": 403,
+          "retry_at": 1800000000,
+          "proxy": "http://proxy.lan:3128",
+          "source": "system"
+        },
+        {
+          "result": "failed",
+          "error": "the reason"
+        }
+      ]
+    },
+    "proxy_presets": [
+      {
+        "presets": [
+          {
+            "id": "p1",
+            "name": "Work",
+            "proxy": "http://me@proxy.lan:3128",
+            "password": true
+          },
+          {
+            "id": "p2",
+            "name": "127.0.0.1:1080",
+            "proxy": "socks5://127.0.0.1:1080"
+          }
+        ]
+      },
+      {
+        "presets": [],
+        "problem": "the reason"
+      }
+    ],
+    "tun": [
+      {
+        "service": "answers",
+        "you": "1000",
+        "owner": "you",
+        "status": {
+          "state": "waiting",
+          "enabled": true,
+          "owner": "1000",
+          "owner_note": "the owner's note",
+          "problem": "the reason",
+          "warning": "the warning",
+          "warning_code": "exit_node_lost",
+          "ssh": true,
+          "kill_switch": true,
+          "on_failure": "direct",
+          "block": "unknown",
+          "block_lan": true,
+          "block_note": "the block's note",
+          "block_code": "other_program",
+          "limits": [
+            "noticed_late"
+          ],
+          "before_routes": false,
+          "control_lookup": false,
+          "lookup_note": "the last lookup",
+          "lookup_after": "2026-12-01T10:00:00Z",
+          "hev": {
+            "enabled": true,
+            "account": "a1b2c3d4e5f6",
+            "name": "Home",
+            "port": 1080,
+            "lan": true,
+            "state": "running",
+            "problem": "the reason",
+            "warning": "the warning",
+            "guard": "on"
+          }
+        },
+        "commands": [
+          {
+            "name": "take",
+            "lines": [
+              "sudo tailsocks-service take 1000"
+            ]
+          }
+        ]
+      },
+      {
+        "service": "absent",
+        "problem": "the reason",
+        "installed": true
+      }
+    ],
+    "logout": [
+      {},
+      {
+        "unconfirmed": "the reason"
+      }
+    ],
+    "tun_node": [
+      {
+        "state": "Running",
+        "profile": "saved",
+        "control_url": "",
+        "user": "me@example.com",
+        "tailnet": "example.com",
+        "self": {
+          "id": "nSelf",
+          "name": "pc.example.ts.net",
+          "ips": [
+            "100.64.0.1"
+          ],
+          "online": true,
+          "key_expiry": 1800000000
+        },
+        "exit": {
+          "status": "selected",
+          "id": "nExit",
+          "name": "exit.example.ts.net",
+          "peer": "online",
+          "allow_lan": false
+        },
+        "exit_nodes": [
+          {
+            "id": "nExit",
+            "name": "exit.example.ts.net",
+            "online": true,
+            "suggested": true
+          }
+        ],
+        "health": [
+          "a warning"
+        ]
+      },
+      {
+        "state": "NeedsLogin",
+        "login_url": "https://login.example/a",
+        "profile": "none",
+        "control_url": "http://headscale.lan:8080",
+        "exit": {
+          "status": "none",
+          "allow_lan": true
+        },
+        "health": []
+      },
+      {
+        "profile": "unknown",
+        "exit": {
+          "status": "unknown"
+        },
+        "problem": "the reason"
+      }
+    ],
+    "remote": {
+      "list": [
+        {
+          "devices": [
+            {
+              "node": "nTV",
+              "name": "living-room-tv",
+              "class": "guest",
+              "kind": "tv",
+              "since": 1790000000,
+              "until": 1790086400
+            },
+            {
+              "node": "nPhone",
+              "class": "owner"
+            }
+          ]
+        },
+        {
+          "devices": [],
+          "problem": "the reason"
+        }
+      ],
+      "probe": [
+        {
+          "name": "living-room-tv",
+          "kind": "tv",
+          "pairing": true
+        },
+        {
+          "refused": {
+            "code": "closed"
+          }
+        }
+      ],
+      "pair": [
+        {
+          "device": {
+            "node": "nTV",
+            "name": "living-room-tv",
+            "class": "guest",
+            "kind": "tv",
+            "since": 1790000000,
+            "until": 1790086400
+          }
+        },
+        {
+          "refused": {
+            "code": "wrong"
+          },
+          "attempts_left": 4
+        }
+      ],
+      "forget": [
+        {},
+        {
+          "unconfirmed": {
+            "code": "unreachable",
+            "message": "the reason",
+            "after": 3,
+            "unknown": true
+          }
+        }
+      ],
+      "status": [
+        {
+          "status": {
+            "state": "Running",
+            "version": "1.104.1",
+            "app_version": "6.6.4",
+            "exit_node": {
+              "id": "nExit",
+              "name": "exit",
+              "place": "Berlin, Germany",
+              "online": true
+            },
+            "health": [
+              "a warning"
+            ],
+            "class": "owner",
+            "rights_left": 60,
+            "rights_full": true,
+            "rights_no_files": true,
+            "left": 3600,
+            "level": "full",
+            "files": "open",
+            "ops": [
+              {
+                "op": "exit_node.set"
+              },
+              {
+                "op": "permission.request"
+              },
+              {
+                "op": "elevate.request",
+                "denied": "forbidden"
+              },
+              {
+                "op": "diag.log",
+                "denied": "needs_full"
+              }
+            ],
+            "caps": [
+              "report",
+              "permissions",
+              "relays",
+              "diag",
+              "identify",
+              "elevate"
+            ],
+            "model": "Example TV",
+            "android": "14",
+            "mode": "proxy",
+            "key_expiry": 1800000000,
+            "advertise": {
+              "exit_node": true,
+              "approved": true,
+              "routes": [
+                {
+                  "network": "192.168.5.0/24",
+                  "approved": true
+                },
+                {
+                  "network": "10.0.0.0/8"
+                }
+              ]
+            },
+            "guard": {
+              "id": "g1",
+              "key": "exit_node",
+              "left": 60,
+              "after": 5
+            },
+            "permissions": [
+              {
+                "id": "storage",
+                "state": "missing",
+                "ask": true
+              },
+              {
+                "id": "vpn",
+                "state": "na"
+              }
+            ],
+            "asked": {
+              "id": "storage",
+              "result": "notified",
+              "age": 42
+            },
+            "receive": {
+              "state": "ready",
+              "folder": "Download/Taildrop",
+              "free": 1024,
+              "waiting": 1
+            },
+            "saved": [
+              {
+                "name": "a.txt",
+                "size": 5,
+                "time": 1790000000,
+                "folder": "Download/Taildrop"
+              }
+            ],
+            "folders": [
+              {
+                "name": "Downloads",
+                "path": "/storage/emulated/0/Download"
+              }
+            ],
+            "folder_count": 1,
+            "fetch": {
+              "id": "t1",
+              "name": "film.mkv",
+              "size": 1000,
+              "state": "sending"
+            }
+          }
+        },
+        {
+          "status": {
+            "state": "Stopped",
+            "class": "guest",
+            "left": -1,
+            "ops": []
+          }
+        },
+        {
+          "refused": {
+            "code": "unauthorized"
+          }
+        }
+      ],
+      "text": [
+        {
+          "lines": [
+            "one",
+            "two"
+          ],
+          "hidden": 17
+        },
+        {
+          "refused": {
+            "code": "unauthorized"
+          }
+        }
+      ],
+      "choices": [
+        {
+          "current": {
+            "id": "nGone"
+          },
+          "exit_nodes": [
+            {
+              "id": "nExit",
+              "name": "exit",
+              "place": "Berlin, Germany",
+              "online": true,
+              "suggested": true
+            }
+          ],
+          "settings": [
+            {
+              "key": "advertise_routes",
+              "kind": "cidrs",
+              "value": "10.0.0.0/8",
+              "one_way": true,
+              "clear_only": true
+            },
+            {
+              "key": "accept_dns",
+              "kind": "bool",
+              "value": "true",
+              "guarded": true
+            },
+            {
+              "key": "tun_mode",
+              "kind": "bool",
+              "lock": "unknown"
+            }
+          ],
+          "guarded": true
+        },
+        {
+          "refused": {
+            "code": "unauthorized"
+          }
+        }
+      ],
+      "changed": [
+        {},
+        {
+          "guard": {
+            "id": "g1",
+            "key": "exit_node",
+            "left": 60,
+            "after": 5
+          },
+          "refused": {
+            "code": "pending",
+            "unknown": true
+          }
+        },
+        {
+          "unguarded": true
+        },
+        {
+          "shown": "waiting"
+        },
+        {
+          "fetch": {
+            "id": "t1",
+            "name": "film.mkv",
+            "size": 1000,
+            "state": "sending"
+          }
+        }
+      ],
+      "confirmed": [
+        {},
+        {
+          "refused": {
+            "code": "too_early",
+            "after": 5
+          }
+        }
+      ],
+      "files": [
+        {
+          "files": [
+            {
+              "name": "note.txt",
+              "size": 12,
+              "mod_time": 1790000000
+            }
+          ]
+        },
+        {
+          "refused": {
+            "code": "unauthorized"
+          }
+        }
+      ],
+      "storage": [
+        {
+          "roots": [
+            {
+              "kind": "primary",
+              "name": "Internal storage",
+              "path": "/storage/emulated/0",
+              "free": 1024,
+              "total": 4096
+            }
+          ]
+        },
+        {
+          "path": "/storage/emulated/0",
+          "entries": [
+            {
+              "name": "Download",
+              "dir": true,
+              "size": 0
+            },
+            {
+              "name": "a.txt",
+              "size": 5,
+              "time": 1790000000
+            }
+          ],
+          "truncated": true,
+          "limited": true
+        },
+        {
+          "refused": {
+            "code": "unauthorized"
+          }
+        }
+      ]
+    },
+    "lock": [
+      {
+        "state": "on",
+        "key": "tlpub:0304",
+        "node_key": "nodekey:0506",
+        "signed": true,
+        "trusted": true,
+        "keys": [
+          {
+            "key": "tlpub:0304",
+            "votes": 1,
+            "own": true
+          },
+          {
+            "key": "tlpub:0708",
+            "votes": 2,
+            "auth_key": true
+          }
+        ],
+        "waiting": [
+          {
+            "id": "nExit",
+            "name": "new.example.ts.net",
+            "ips": [
+              "100.64.0.7"
+            ],
+            "key": "nodekey:0102"
+          }
+        ],
+        "refused": [
+          {
+            "id": "nOld",
+            "name": "old.example.ts.net",
+            "key": "nodekey:090a"
+          }
+        ],
+        "more": 3
+      },
+      {
+        "state": "off",
+        "key": "tlpub:0304",
+        "node_key": "nodekey:0506"
+      },
+      {
+        "state": "unavailable"
+      }
+    ],
+    "whois": [
+      {
+        "found": false
+      },
+      {
+        "found": true,
+        "node": "nExit",
+        "name": "exit.example.ts.net",
+        "ips": [
+          "100.64.0.2"
+        ],
+        "user": "bob@example.com",
+        "tags": [
+          "tag:a"
+        ],
+        "grants": [
+          "example.com/cap/drive"
+        ]
+      }
+    ],
+    "wake": [
+      {
+        "state": "sent",
+        "sent_to": [
+          "eth0"
+        ],
+        "errors": [
+          "the reason"
+        ]
+      },
+      {
+        "state": "refused",
+        "detail": "no WoL access"
+      }
+    ],
+    "drive": [
+      {
+        "entries": [
+          {
+            "name": "old",
+            "folder": true,
+            "size": -1,
+            "modified": 1790000000
+          },
+          {
+            "name": "a.txt",
+            "size": 9
+          }
+        ],
+        "more": true,
+        "skipped": 1
+      },
+      {
+        "entries": [],
+        "problem": "not_allowed",
+        "reason": "the reason"
+      }
+    ],
+    "exposure": [
+      {
+        "serve": {
+          "host": "pc.example.ts.net",
+          "https": true,
+          "entries": [
+            {
+              "address": "https://pc.example.ts.net/app",
+              "listen": "https",
+              "kind": "proxy",
+              "target": "http://localhost:3000",
+              "port": 443,
+              "host": "pc.example.ts.net",
+              "path": "/app",
+              "internet": true,
+              "unused": true,
+              "other_name": true,
+              "own_proxy": true,
+              "fixed": "foreground"
+            },
+            {
+              "address": "web.example.ts.net:443",
+              "listen": "tcp",
+              "kind": "forward",
+              "port": 443,
+              "fixed": "service"
+            }
+          ],
+          "funnel": {
+            "ports": [
+              443
+            ]
+          },
+          "fixed": "unknown_parts",
+          "paused": [
+            {
+              "id": "P1",
+              "entry": {
+                "address": "pc.example.ts.net:5432",
+                "listen": "tls",
+                "kind": "forward",
+                "target": "localhost:5432",
+                "port": 5432,
+                "proxy_protocol": 2,
+                "short": true,
+                "cert": "pc.example.ts.net",
+                "service": "svc:web",
+                "group": 1
+              }
+            }
+          ],
+          "services": {
+            "blocked": "untagged",
+            "list": [
+              {
+                "name": "svc:web",
+                "host": "web.example.ts.net",
+                "configured": true,
+                "advertised": true,
+                "approved": true,
+                "ips": [
+                  "100.100.4.20"
+                ]
+              },
+              {
+                "name": "svc:db",
+                "approved": false
+              },
+              {
+                "name": "svc:new"
+              }
+            ]
+          },
+          "several_ports": true
+        },
+        "node": {
+          "shields_up": true,
+          "routes": [
+            "10.0.0.0/8"
+          ],
+          "routes_waiting": [
+            "10.0.0.0/8"
+          ],
+          "exit_node": true,
+          "exit_node_waiting": true,
+          "ssh": true,
+          "taildrop": true,
+          "more": [
+            "web_client"
+          ]
+        }
+      },
+      {
+        "serve": {
+          "https": false,
+          "entries": [],
+          "funnel": {
+            "blocked": "server"
+          },
+          "paused_problem": "the reason"
+        },
+        "node_problem": "the reason"
+      },
+      {
+        "serve_problem": "the reason",
+        "node": {
+          "shields_up": false,
+          "exit_node": false,
+          "ssh": false,
+          "taildrop": false
+        }
+      }
+    ],
+    "serve_plan": [
+      {
+        "etag": "etag",
+        "opens": [
+          {
+            "address": "https://pc.example.ts.net/app",
+            "listen": "https",
+            "kind": "proxy",
+            "target": "http://localhost:3000",
+            "port": 443,
+            "host": "pc.example.ts.net",
+            "path": "/app",
+            "internet": true,
+            "unused": true,
+            "other_name": true,
+            "own_proxy": true,
+            "fixed": "foreground"
+          }
+        ],
+        "closes": [
+          {
+            "address": "https://pc.example.ts.net/app",
+            "listen": "https",
+            "kind": "proxy",
+            "target": "http://localhost:3000",
+            "port": 443,
+            "host": "pc.example.ts.net",
+            "path": "/app",
+            "internet": true,
+            "unused": true,
+            "other_name": true,
+            "own_proxy": true,
+            "fixed": "foreground"
+          }
+        ],
+        "risks": [
+          "internet",
+          "proxy"
+        ],
+        "proxy": "socks5://proxy.lan:1080",
+        "advertises": [
+          "svc:web"
+        ],
+        "withdraws": [
+          "svc:db"
+        ]
+      },
+      {
+        "etag": "etag"
+      }
+    ],
+    "ping": [
+      {
+        "status": "answered",
+        "path": "relay",
+        "addr": "fra",
+        "latency_ms": 12.5,
+        "relay_name": "Frankfurt"
+      },
+      {
+        "status": "refused",
+        "error": "the reason"
+      }
+    ],
+    "netcheck": [
+      {
+        "status": "done",
+        "at": 1800000000,
+        "udp": true,
+        "ipv4": true,
+        "ipv6": false,
+        "ipv6_os": true,
+        "hard_nat": false,
+        "port_mapping": "UPnP, PCP",
+        "public_v4": "192.0.2.7",
+        "public_v6": "2001:db8::7",
+        "relays": [
+          {
+            "id": 4,
+            "code": "fra",
+            "name": "Frankfurt",
+            "latency_ms": 12.5,
+            "home": true
+          },
+          {
+            "id": 900
+          }
+        ],
+        "interface": "eth0",
+        "mtu": 1280,
+        "mtu_needed": 1340
+      },
+      {
+        "status": "no_report",
+        "at": 1800000000,
+        "relays": []
+      }
+    ],
+    "dns": [
+      {
+        "off": true,
+        "magic_dns": true,
+        "suffix": "example.ts.net",
+        "servers": [
+          {
+            "addr": "192.0.2.53",
+            "with_exit_node": true
+          }
+        ],
+        "routes": [
+          {
+            "domain": "corp.example",
+            "servers": [
+              {
+                "addr": "10.0.0.53"
+              }
+            ]
+          },
+          {
+            "domain": "a.example"
+          }
+        ],
+        "search": [
+          "example.ts.net"
+        ],
+        "records": 2,
+        "cut": true,
+        "proxies": "tailscaled",
+        "backup": [
+          "1.1.1.1"
+        ]
+      },
+      {
+        "proxies": "doh",
+        "doh": "https://dns.example/dns-query"
+      }
+    ],
+    "dns_answer": [
+      {
+        "ask": [
+          "direct_dns",
+          "networks"
+        ]
+      },
+      {
+        "code": "NOERROR",
+        "records": [
+          {
+            "name": "site.example.",
+            "type": "A",
+            "ttl": 60,
+            "value": "192.0.2.7"
+          }
+        ],
+        "cut": true,
+        "servers": [
+          {
+            "addr": "192.0.2.53"
+          }
+        ],
+        "latency_ms": 12.5,
+        "at": 1800000000
+      }
+    ],
+    "node_options": [
+      {
+        "profile": true,
+        "exit_node": true,
+        "routes": [
+          "10.0.0.0/8"
+        ],
+        "learned": 2,
+        "app_connector": true,
+        "tags": [
+          "tag:server"
+        ],
+        "relay": 40000,
+        "relay_addresses": [
+          "203.0.113.7:40000"
+        ],
+        "posture": true,
+        "ssh": true,
+        "can_ssh": true,
+        "ssh_user": "me",
+        "can_posture": true,
+        "known": true,
+        "exit_node_waiting": true,
+        "routes_waiting": [
+          "10.0.0.0/8"
+        ],
+        "tags_now": [
+          "tag:old"
+        ],
+        "relay_refused": true,
+        "ssh_refused": true
+      },
+      {
+        "profile": false,
+        "exit_node": false,
+        "routes": [],
+        "app_connector": false,
+        "tags": [],
+        "posture": false,
+        "ssh": false,
+        "can_ssh": false,
+        "can_posture": false,
+        "known": false
+      }
+    ],
+    "extra_args": [
+      {
+        "applied": [
+          "--shields-up"
+        ],
+        "problems": [
+          {
+            "arg": "--ssh",
+            "code": "elsewhere",
+            "detail": "offers"
+          },
+          {
+            "code": "not_flag",
+            "detail": "3"
+          }
+        ]
+      },
+      {
+        "applied": [],
+        "problems": [
+          {
+            "code": "secret"
+          }
+        ]
+      }
+    ],
+    "netmap_cache": [
+      {
+        "known": true,
+        "allowed": true,
+        "without_control": true,
+        "problem": "the reason"
+      },
+      {
+        "known": false
+      }
+    ],
+    "places": {
+      "devices": [
+        {
+          "id": "nExit",
+          "routes": [
+            "192.168.1.0/24",
+            "10.0.0.0/8"
+          ],
+          "routes_more": 3
+        },
+        {
+          "id": "nBerlin",
+          "location": {
+            "country": "Germany",
+            "country_code": "DE",
+            "city": "Berlin",
+            "city_code": "BER",
+            "lat": 52.52,
+            "lon": 13.405,
+            "priority": 100
+          }
+        }
+      ]
+    },
+    "live": [
+      {
+        "at": 1800000000,
+        "wanted": true,
+        "process": "running",
+        "state": "Running",
+        "started": 1790000000,
+        "network": {
+          "relay": "fra",
+          "direct": 1,
+          "relayed": 2,
+          "peer_relay": 3,
+          "unknown": 4,
+          "rx": 5,
+          "tx": 6,
+          "relay_name": "Frankfurt"
+        },
+        "problem": "the reason"
+      },
+      {
+        "at": 0,
+        "wanted": false,
+        "process": "stopped"
+      }
+    ],
+    "system_network": [
+      {
+        "routes": [
+          {
+            "family": "ipv4",
+            "state": "mixed",
+            "interfaces": [
+              "utun4",
+              "en0"
+            ]
+          },
+          {
+            "family": "ipv6",
+            "state": "unknown",
+            "problem": "the reason"
+          }
+        ],
+        "dns": [
+          {
+            "source": "/etc/resolv.conf",
+            "servers": [
+              "192.0.2.53"
+            ]
+          },
+          {
+            "source": "wt0",
+            "servers": []
+          }
+        ],
+        "dns_from": "file",
+        "dns_problem": "the reason"
+      },
+      {
+        "routes": [],
+        "dns": [],
+        "dns_from": "adapters"
+      }
+    ],
+    "route_check": [
+      {
+        "os": "darwin",
+        "routes": [
+          {
+            "kind": "default",
+            "dest": "0.0.0.0/0",
+            "state": "ok",
+            "interface": "en0",
+            "gateway": "192.168.1.1"
+          },
+          {
+            "kind": "default",
+            "dest": "0.0.0.0/0",
+            "state": "ok",
+            "interface": "utun4",
+            "tailscale": true,
+            "scoped": true
+          },
+          {
+            "kind": "public",
+            "dest": "1.1.1.1",
+            "state": "ok",
+            "interface": "utun4",
+            "tailscale": true
+          },
+          {
+            "kind": "range",
+            "dest": "100.64.0.0/10",
+            "probe": "100.127.255.254",
+            "state": "none"
+          },
+          {
+            "kind": "peer",
+            "dest": "100.64.0.7",
+            "state": "unknown",
+            "problem": "the reason"
+          },
+          {
+            "kind": "resolver",
+            "dest": "192.0.2.53",
+            "state": "ok",
+            "interface": "ppp0",
+            "vpn": true
+          }
+        ],
+        "tailscale": [
+          "utun4"
+        ],
+        "rules": [
+          "100: from all lookup 100"
+        ],
+        "dns": {
+          "resolvers": [
+            {
+              "address": "192.0.2.53",
+              "interface": "en0"
+            }
+          ],
+          "rules": [
+            {
+              "domain": "ts.net",
+              "servers": [
+                "100.100.100.100"
+              ],
+              "interface": "utun4"
+            }
+          ],
+          "search": [
+            "example.test"
+          ],
+          "magicdns": "split",
+          "problem": "the reason"
+        },
+        "proxy": [
+          {
+            "source": "system",
+            "kind": "http",
+            "value": "192.0.2.8:3128"
+          }
+        ],
+        "verdicts": [
+          {
+            "code": "dns_leak",
+            "subject": "192.0.2.53",
+            "reason": "the reason"
+          },
+          {
+            "code": "all_tun"
+          }
+        ],
+        "sources": [
+          {
+            "name": "route",
+            "state": "ok"
+          },
+          {
+            "name": "scutil --dns",
+            "state": "failed",
+            "problem": "the reason"
+          }
+        ]
+      },
+      {
+        "os": "",
+        "routes": [],
+        "tailscale": [],
+        "dns": {
+          "resolvers": [],
+          "rules": [],
+          "search": [],
+          "magicdns": "unknown"
+        },
+        "proxy": [],
+        "verdicts": [],
+        "sources": []
+      }
+    ],
+    "admin": {
+      "profiles": [
+        {
+          "profiles": [
+            {
+              "id": "p1",
+              "name": "Work",
+              "kind": "tailscale_oauth",
+              "tailnet": "T123CNTRL",
+              "client_id": "kCLIENT",
+              "writable": true,
+              "secret": true,
+              "proxy": "http://proxy.lan:3128",
+              "checks": {
+                "stopped": "errors",
+                "next": 1790000000,
+                "at": 1780000000,
+                "waiting": 2,
+                "unknown": [
+                  "keys"
+                ],
+                "error": "the reason"
+              }
+            },
+            {
+              "id": "p2",
+              "name": "Home",
+              "kind": "headscale",
+              "url": "http://headscale.example",
+              "via": "0123456789ab",
+              "problem": "the reason",
+              "checks": {}
+            },
+            {
+              "id": "p3",
+              "name": "Test",
+              "kind": "tailscale_token",
+              "ask": {
+                "key": "k1",
+                "guards": [
+                  {
+                    "id": "0123456789ab",
+                    "name": "Home"
+                  }
+                ],
+                "plain": true
+              }
+            },
+            {
+              "id": "p4",
+              "name": "Proxy",
+              "kind": "tailscale_token",
+              "via": "socks5",
+              "proxy": "socks5://proxy.lan:1080",
+              "socks_address": "proxy.lan:1080",
+              "socks_user": "me",
+              "socks_password": true
+            }
+          ]
+        },
+        {
+          "profiles": [],
+          "lasting": true
+        }
+      ],
+      "devices": {
+        "list": {
+          "at": 1790000000,
+          "unread": 1,
+          "cut": 2,
+          "server": "0.29.4",
+          "actions": [
+            "device.delete"
+          ],
+          "key_owner": true
+        },
+        "devices": [
+          {
+            "id": "nA",
+            "name": "a.example.ts.net",
+            "hostname": "a",
+            "ips": [
+              "100.64.0.1"
+            ],
+            "user": "me@example.com",
+            "os": "linux",
+            "version": "1.104.0",
+            "update": true,
+            "created": 1780000000,
+            "online": true,
+            "last_seen": 1790000000,
+            "key_expiry": 1800000000,
+            "never_expires": true,
+            "authorized": false,
+            "external": true,
+            "ephemeral": true,
+            "copied": true,
+            "lock_error": "the reason",
+            "tags": [
+              "tag:a"
+            ],
+            "advertised": [
+              "10.0.0.0/8",
+              "0.0.0.0/0"
+            ],
+            "enabled": [],
+            "own": "Home",
+            "exit": "Work"
+          },
+          {
+            "id": "2",
+            "name": "b"
+          }
+        ]
+      },
+      "users": {
+        "list": {
+          "at": 1790000000,
+          "actions": []
+        },
+        "users": [
+          {
+            "id": "u1",
+            "login": "me@example.com",
+            "name": "Me",
+            "role": "admin",
+            "status": "active",
+            "type": "member",
+            "devices": 2,
+            "last_seen": 1790000000,
+            "online": true,
+            "own": true
+          },
+          {
+            "id": "2",
+            "login": "bob"
+          }
+        ]
+      },
+      "keys": {
+        "list": {
+          "at": 1790000000,
+          "unread": 1,
+          "cut": 2,
+          "server": "0.29.4",
+          "actions": [
+            "device.delete"
+          ],
+          "key_owner": true
+        },
+        "keys": [
+          {
+            "id": "k1",
+            "type": "auth",
+            "description": "ci",
+            "user": "u1",
+            "created": 1780000000,
+            "expires": 1800000000,
+            "revoked": 1790000000,
+            "invalid": true,
+            "reusable": true,
+            "ephemeral": true,
+            "preauthorized": true,
+            "tags": [
+              "tag:a"
+            ],
+            "scopes": [
+              "all:read"
+            ],
+            "own": true
+          },
+          {
+            "id": "k2"
+          }
+        ]
+      },
+      "preview": [
+        {
+          "plan": "plan",
+          "action": "device.add_tags",
+          "targets": [
+            {
+              "id": "nA",
+              "name": "a",
+              "before": [
+                "tag:a"
+              ],
+              "after": [
+                "tag:a",
+                "tag:b"
+              ],
+              "warnings": [
+                {
+                  "code": "this_device",
+                  "account": "Home"
+                },
+                {
+                  "code": "user_devices",
+                  "count": 2
+                }
+              ]
+            },
+            {
+              "id": "nB",
+              "name": "b",
+              "skip": "unchanged"
+            }
+          ]
+        },
+        {
+          "action": "user.create",
+          "targets": [
+            {
+              "name": "carol"
+            }
+          ]
+        },
+        {
+          "plan": "plan",
+          "action": "device.register",
+          "targets": [
+            {
+              "name": "http://headscale.lan:8080",
+              "after": [
+                "carol"
+              ],
+              "warnings": [
+                {
+                  "code": "register_other_server"
+                }
+              ],
+              "register": {
+                "server": "http://headscale.lan:8080",
+                "link": "https://hs.example.com",
+                "key": "…2yw0qr00",
+                "user": "carol"
+              }
+            }
+          ]
+        }
+      ],
+      "applied": [
+        {
+          "results": [
+            {
+              "id": "nA",
+              "name": "a",
+              "result": "done",
+              "checked": true,
+              "device": "a, 100.64.0.3"
+            },
+            {
+              "id": "nB",
+              "name": "b",
+              "result": "unknown",
+              "code": "admin_no_answer",
+              "error": "the reason"
+            }
+          ],
+          "left": 1
+        },
+        {
+          "results": [
+            {
+              "name": "ci",
+              "result": "done"
+            }
+          ],
+          "secret": "tskey-auth-example"
+        }
+      ],
+      "journal": [
+        {
+          "entries": [
+            {
+              "at": 1790000000,
+              "profile": "Work",
+              "action": "device.rename",
+              "target": "a",
+              "id": "nA",
+              "before": "a",
+              "after": "b",
+              "result": "failed",
+              "error": "the reason",
+              "request": "req-1"
+            },
+            {
+              "at": 1780000000,
+              "profile": "Home",
+              "action": "user.create",
+              "target": "carol",
+              "result": "done"
+            }
+          ],
+          "problem": "the reason"
+        },
+        {
+          "entries": []
+        }
+      ],
+      "version": [
+        {
+          "version": "1.104.0",
+          "at": 1790000000,
+          "profile": "Work"
+        },
+        {}
+      ],
+      "dns": [
+        {
+          "list": {
+            "at": 1790000000,
+            "unread": 1,
+            "cut": 2,
+            "server": "0.29.4",
+            "actions": [
+              "device.delete"
+            ],
+            "key_owner": true
+          },
+          "dns": {
+            "servers": [
+              {
+                "address": "1.1.1.1",
+                "exit_node": true
+              },
+              {
+                "address": "9.9.9.9"
+              }
+            ],
+            "split": [
+              {
+                "domain": "corp.example",
+                "servers": [
+                  {
+                    "address": "10.0.0.53"
+                  }
+                ]
+              }
+            ],
+            "search": [
+              "corp.example"
+            ],
+            "magic": true,
+            "override": false
+          }
+        },
+        {
+          "list": {
+            "at": 1790000000,
+            "unread": 1,
+            "cut": 2,
+            "server": "0.29.4",
+            "actions": [
+              "device.delete"
+            ],
+            "key_owner": true
+          },
+          "dns": {
+            "servers": [],
+            "split": [],
+            "search": []
+          }
+        }
+      ],
+      "settings": {
+        "list": {
+          "at": 1790000000,
+          "unread": 1,
+          "cut": 2,
+          "server": "0.29.4",
+          "actions": [
+            "device.delete"
+          ],
+          "key_owner": true
+        },
+        "settings": [
+          {
+            "name": "devicesApprovalOn",
+            "value": "true"
+          }
+        ]
+      },
+      "webhooks": {
+        "list": {
+          "at": 1790000000,
+          "unread": 1,
+          "cut": 2,
+          "server": "0.29.4",
+          "actions": [
+            "device.delete"
+          ],
+          "key_owner": true
+        },
+        "webhooks": [
+          {
+            "id": "12345",
+            "host": "hooks.example.com",
+            "provider": "slack",
+            "creator": "me@example.com",
+            "created": 1780000000,
+            "events": [
+              "nodeCreated"
+            ]
+          },
+          {
+            "id": "2",
+            "events": []
+          }
+        ]
+      },
+      "pages": {
+        "attention": [
+          {
+            "parts": [
+              {
+                "name": "devices",
+                "at": 1790000000,
+                "until": 1790000900,
+                "unknown": [
+                  "failed"
+                ],
+                "code": "admin_limited",
+                "error": "the reason"
+              },
+              {
+                "name": "users",
+                "unknown": [
+                  "missing"
+                ]
+              },
+              {
+                "name": "keys",
+                "at": 1790000000
+              }
+            ],
+            "items": [
+              {
+                "kind": "credential_refused",
+                "part": "credential"
+              },
+              {
+                "kind": "device_expiry",
+                "part": "devices",
+                "id": "nA",
+                "name": "a",
+                "at": 1790000000
+              },
+              {
+                "kind": "routes",
+                "part": "devices",
+                "id": "nA",
+                "name": "a",
+                "routes": [
+                  "10.0.0.0/8"
+                ]
+              }
+            ],
+            "cut": 3
+          },
+          {
+            "parts": [],
+            "items": []
+          }
+        ],
+        "audit": [
+          {
+            "log": {
+              "from": 1780000000,
+              "until": 1790000000,
+              "unread": 1,
+              "cut": 2
+            },
+            "entries": [
+              {
+                "at": 1790000000,
+                "local": "2026-09-21 15:06:40",
+                "origin": "ADMIN_CONSOLE",
+                "actor": "me@example.com",
+                "actor_type": "USER",
+                "action": "UPDATE",
+                "type": "NODE",
+                "target": "a",
+                "property": "MACHINE_NAME",
+                "details": "details",
+                "error": "the reason",
+                "changes": [
+                  {
+                    "path": "a.b",
+                    "before": "1",
+                    "after": "2"
+                  },
+                  {
+                    "after": "3"
+                  }
+                ],
+                "cut": 2
+              },
+              {}
+            ]
+          },
+          {
+            "log": {
+              "from": 1780000000,
+              "until": 1790000000
+            },
+            "entries": []
+          }
+        ],
+        "flows": [
+          {
+            "log": {
+              "from": 1780000000,
+              "until": 1790000000,
+              "unread": 1,
+              "cut": 2
+            },
+            "flows": [
+              {
+                "at": 1790000000,
+                "local": "2026-09-21 15:06:40",
+                "device": "a",
+                "kind": "virtual",
+                "proto": 6,
+                "src": "100.64.0.1:22",
+                "dst": "100.64.0.2:1000",
+                "sent": 10,
+                "got": 20
+              },
+              {
+                "at": 1790000000,
+                "local": "2026-09-21 15:06:40",
+                "device": "a",
+                "kind": "exit"
+              }
+            ],
+            "collecting": false
+          },
+          {
+            "log": {
+              "from": 1780000000,
+              "until": 1790000000,
+              "unread": 1,
+              "cut": 2
+            },
+            "flows": []
+          }
+        ],
+        "services": {
+          "list": {
+            "at": 1790000000,
+            "unread": 1,
+            "cut": 2,
+            "server": "0.29.4",
+            "actions": [
+              "device.delete"
+            ],
+            "key_owner": true
+          },
+          "services": [
+            {
+              "name": "svc:web",
+              "display": "Web",
+              "comment": "a comment",
+              "ips": [
+                "100.100.1.1"
+              ],
+              "ports": [
+                "tcp:443"
+              ],
+              "tags": [
+                "tag:web"
+              ]
+            },
+            {
+              "name": "svc:db",
+              "ports": [],
+              "tags": []
+            }
+          ]
+        },
+        "hosts": [
+          {
+            "at": 1790000000,
+            "unread": 1,
+            "hosts": [
+              {
+                "id": "nA",
+                "name": "a",
+                "approval": "approved:auto",
+                "approved": true,
+                "configured": "ready"
+              },
+              {
+                "id": "nB"
+              }
+            ]
+          },
+          {
+            "at": 0,
+            "hosts": []
+          }
+        ],
+        "invites": {
+          "list": {
+            "at": 1790000000,
+            "unread": 1,
+            "cut": 2,
+            "server": "0.29.4",
+            "actions": [
+              "device.delete"
+            ],
+            "key_owner": true
+          },
+          "invites": [
+            {
+              "id": "1",
+              "email": "bob@example.com",
+              "role": "member",
+              "sent": 1780000000
+            },
+            {
+              "id": "2"
+            }
+          ]
+        },
+        "shares": [
+          {
+            "at": 1790000000,
+            "unread": 1,
+            "shares": [
+              {
+                "id": "1",
+                "email": "bob@example.com",
+                "created": 1780000000,
+                "sent": 1790000000,
+                "accepted": true,
+                "by": "bob@example.com",
+                "multi": false,
+                "exit": true
+              },
+              {
+                "id": "2"
+              }
+            ]
+          },
+          {
+            "at": 0,
+            "shares": []
+          }
+        ],
+        "posture": {
+          "list": {
+            "at": 1790000000,
+            "unread": 1,
+            "cut": 2,
+            "server": "0.29.4",
+            "actions": [
+              "device.delete"
+            ],
+            "key_owner": true
+          },
+          "integrations": [
+            {
+              "id": "1",
+              "provider": "intune",
+              "cloud": "global",
+              "client": "client",
+              "tenant": "tenant",
+              "updated": 1780000000,
+              "synced": 1790000000,
+              "error": "the reason",
+              "hosts": 2,
+              "matched": 2
+            },
+            {
+              "id": "2"
+            }
+          ]
+        },
+        "network": [
+          {
+            "at": 1790000000,
+            "reported": true,
+            "unread": true,
+            "relay": "Frankfurt",
+            "milliseconds": 2,
+            "fastest": true,
+            "udp": true,
+            "ipv6": false,
+            "upnp": true,
+            "pmp": false,
+            "pcp": true,
+            "varies": false,
+            "endpoints": [
+              "192.0.2.1:41641"
+            ],
+            "endpoints_more": 3,
+            "blocks": true
+          },
+          {
+            "at": 1790000000
+          }
+        ],
+        "tags": [
+          {
+            "at": 1790000000,
+            "unclear": true,
+            "tags": [
+              "tag:web"
+            ],
+            "more": 2
+          },
+          {
+            "at": 1790000000,
+            "issue": {
+              "kind": "syntax",
+              "line": 1,
+              "column": 2,
+              "text": "x"
+            }
+          }
+        ],
+        "rights": [
+          {
+            "at": 1790000000,
+            "areas": [
+              {
+                "scope": "dns",
+                "access": "write"
+              }
+            ],
+            "other": [
+              "new"
+            ],
+            "tags": [
+              "tag:ci"
+            ]
+          },
+          {
+            "at": 1790000000,
+            "why": "no_scopes"
+          }
+        ],
+        "scopes": [
+          {
+            "scope": "devices:core"
+          },
+          {
+            "scope": "devices:routes"
+          },
+          {
+            "scope": "devices:posture_attributes"
+          },
+          {
+            "scope": "device_invites"
+          },
+          {
+            "scope": "auth_keys"
+          },
+          {
+            "scope": "oauth_keys"
+          },
+          {
+            "scope": "api_access_tokens"
+          },
+          {
+            "scope": "federated_keys"
+          },
+          {
+            "scope": "dns"
+          },
+          {
+            "scope": "policy_file"
+          },
+          {
+            "scope": "users"
+          },
+          {
+            "scope": "webhooks"
+          },
+          {
+            "scope": "logs:configuration",
+            "read_only": true
+          },
+          {
+            "scope": "logs:network"
+          },
+          {
+            "scope": "log_streaming"
+          },
+          {
+            "scope": "feature_settings"
+          },
+          {
+            "scope": "networking_settings"
+          },
+          {
+            "scope": "account_settings"
+          },
+          {
+            "scope": "services"
+          }
+        ]
+      }
+    },
+    "tailcat_plan": [
+      {
+        "id": "0123456789cd",
+        "token": "token",
+        "name": "Server",
+        "kind": "client",
+        "forwards": [
+          {
+            "from": "127.0.0.1:8080",
+            "to": "80"
+          },
+          {
+            "from": "127.0.0.1:5353",
+            "to": "53",
+            "udp": true
+          }
+        ],
+        "socks": "127.0.0.1:1080",
+        "relays": [
+          "derp.lan"
+        ],
+        "insecure": true,
+        "protected": [
+          "Home"
+        ],
+        "proxy": "http://proxy.lan:3128"
+      },
+      {
+        "id": "0123456789cd",
+        "token": "token",
+        "name": "Server",
+        "kind": "client",
+        "site": "tailcat.dev"
+      },
+      {
+        "id": "0123456789ce",
+        "token": "token",
+        "name": "This computer",
+        "kind": "server",
+        "relays": [
+          "derp.lan"
+        ],
+        "targets": [
+          "127.0.0.1:22"
+        ],
+        "udp_targets": [
+          "127.0.0.1:53"
+        ],
+        "access": "listed",
+        "keys": 1
+      }
+    ],
+    "tailcat_text": {
+      "text": "example"
+    },
+    "drive_measure": [
+      {
+        "tree": {
+          "files": 5,
+          "folders": 2,
+          "size": 9,
+          "skipped": 1,
+          "unlisted": 1
+        },
+        "limits": {
+          "depth": 20,
+          "entries": 5000,
+          "size": 107374182400
+        },
+        "over": "size"
+      },
+      {
+        "tree": {
+          "files": 0,
+          "folders": 0,
+          "size": 0
+        },
+        "limits": {
+          "depth": 20,
+          "entries": 5000,
+          "size": 107374182400
+        },
+        "problem": "offline",
+        "reason": "the reason"
+      }
+    ],
+    "cli": [
+      {
+        "program": "/opt/tailsocks/tailscale",
+        "socket": "/run/user/1000/tailsocks-0102/0123456789ab.sock"
+      },
+      {
+        "problem": "windows"
+      }
+    ],
+    "listeners": [
+      {
+        "ports": [
+          {
+            "port": 22,
+            "state": "open"
+          },
+          {
+            "port": 1055,
+            "process": "tailscaled",
+            "state": "closed",
+            "own": true
+          }
+        ],
+        "incomplete": true,
+        "more": 3
+      },
+      {
+        "ports": []
+      }
+    ],
+    "admin_policy": {
+      "policy": [
+        {
+          "text": "{}",
+          "rev": "r1",
+          "at": 1790000000,
+          "place": "database",
+          "locked": "no_etag",
+          "default": true,
+          "unguarded": true,
+          "server": "0.29.4"
+        },
+        {
+          "text": "{}",
+          "rev": "r2",
+          "at": 1790000000,
+          "place": "tailscale"
+        }
+      ],
+      "lint": [
+        {
+          "findings": [
+            {
+              "level": "error",
+              "code": "bad_address",
+              "detail": "x",
+              "line": 2
+            }
+          ],
+          "more": true
+        },
+        {
+          "issue": {
+            "kind": "missing_colon",
+            "line": 2,
+            "column": 5,
+            "text": "x"
+          }
+        },
+        {}
+      ],
+      "review": [
+        {
+          "review": "review",
+          "same": true,
+          "risks": [
+            {
+              "code": "all_allowed"
+            }
+          ],
+          "changes": [
+            {
+              "kind": "changed",
+              "section": "acls",
+              "name": "name",
+              "line": 4,
+              "wider": true,
+              "details": [
+                "+ src: x"
+              ]
+            },
+            {
+              "kind": "removed",
+              "section": "hosts"
+            }
+          ],
+          "unclear": [
+            {
+              "code": "server_version",
+              "detail": "the reason"
+            }
+          ],
+          "not_evaluated": [
+            "nodeAttrs"
+          ],
+          "lines": [
+            {
+              "kind": "removed",
+              "old": 1,
+              "text": "{}"
+            },
+            {
+              "kind": "added",
+              "new": 1,
+              "text": "{ }"
+            },
+            {
+              "kind": "skipped",
+              "skipped": 9
+            }
+          ],
+          "added": 1,
+          "removed": 1,
+          "lint": {},
+          "lockout": {
+            "outcome": "unknown",
+            "ways": [
+              {
+                "account": "Home",
+                "kind": "port",
+                "target": "22",
+                "outcome": "lost",
+                "reasons": [
+                  {
+                    "code": "account"
+                  }
+                ]
+              }
+            ],
+            "reasons": [
+              {
+                "code": "account",
+                "detail": "Work"
+              }
+            ]
+          },
+          "check": {
+            "result": "refused",
+            "messages": [
+              "the reason"
+            ]
+          },
+          "server": {
+            "result": "lost",
+            "reasons": [
+              {
+                "code": "limit",
+                "detail": "2"
+              }
+            ],
+            "asks": [
+              {
+                "account": "Home",
+                "ask": "ipport",
+                "for": "100.64.0.2:22",
+                "result": "lost",
+                "lost": {
+                  "devices": [
+                    {
+                      "name": "nas",
+                      "ports": "22",
+                      "both": "80"
+                    }
+                  ],
+                  "words": [
+                    "svc:x"
+                  ],
+                  "wildcard": "22",
+                  "more": 3
+                },
+                "gained": {
+                  "words": [
+                    "svc:y"
+                  ]
+                },
+                "rewritten": true
+              },
+              {
+                "account": "Home",
+                "ask": "user",
+                "result": "unknown",
+                "error": "the reason"
+              }
+            ],
+            "rev": "r2"
+          }
+        },
+        {
+          "newer": {
+            "text": "{}",
+            "rev": "r1",
+            "at": 1790000000,
+            "place": "database",
+            "locked": "no_etag",
+            "default": true,
+            "unguarded": true,
+            "server": "0.29.4"
+          }
+        },
+        {
+          "issue": {
+            "kind": "missing_colon",
+            "line": 2,
+            "column": 5,
+            "text": "x"
+          }
+        }
+      ],
+      "merged": [
+        {
+          "text": "{}"
+        },
+        {
+          "conflicts": [
+            {
+              "first": 6,
+              "last": 7
+            }
+          ]
+        }
+      ],
+      "names": [
+        {
+          "devices": [
+            {
+              "id": "nA",
+              "name": "a.example.ts.net"
+            }
+          ],
+          "users": [
+            "bob@example.com"
+          ],
+          "groups": [
+            "group:a"
+          ],
+          "tags": [
+            "tag:a"
+          ],
+          "hosts": [
+            "nas"
+          ],
+          "ipsets": [
+            "ipset:a"
+          ],
+          "postures": [
+            "posture:a"
+          ],
+          "missing": [
+            {
+              "code": "users",
+              "detail": "the reason"
+            }
+          ],
+          "more": true
+        },
+        {
+          "issue": {
+            "kind": "missing_colon",
+            "line": 2,
+            "column": 5,
+            "text": "x"
+          }
+        }
+      ],
+      "reach": [
+        {
+          "answers": [
+            {
+              "device": {
+                "id": "nA",
+                "name": "a.example.ts.net"
+              },
+              "answer": "yes",
+              "rules": [
+                {
+                  "section": "acls",
+                  "line": 4,
+                  "answer": "unknown",
+                  "reasons": [
+                    {
+                      "level": "error",
+                      "code": "bad_address",
+                      "detail": "x",
+                      "line": 2
+                    }
+                  ]
+                }
+              ],
+              "ssh_check": true,
+              "more": true
+            },
+            {
+              "answer": "unknown",
+              "reasons": [
+                {
+                  "level": "error",
+                  "code": "bad_address",
+                  "detail": "x",
+                  "line": 2
+                }
+              ]
+            }
+          ],
+          "unlisted": 3,
+          "missing": [
+            {
+              "code": "users",
+              "detail": "the reason"
+            }
+          ],
+          "not_evaluated": [
+            "device_state"
+          ]
+        },
+        {
+          "unknown": true,
+          "not_evaluated": []
+        }
+      ],
+      "preview": [
+        {
+          "ask": "user",
+          "for": "bob@example.com",
+          "matches": [
+            {
+              "users": [
+                "*"
+              ],
+              "ports": [
+                "*:22"
+              ],
+              "line": 4
+            }
+          ],
+          "more": true
+        },
+        {
+          "ask": "ipport",
+          "for": "100.64.0.2:22"
+        }
+      ],
+      "map": [
+        {
+          "text": "# Map",
+          "missing": [
+            {
+              "code": "users",
+              "detail": "the reason"
+            }
+          ]
+        },
+        {
+          "text": "# Map"
+        }
+      ],
+      "templates": {
+        "templates": [
+          {
+            "id": "tailsocks-remote",
+            "category": "remote-management",
+            "title": "Title",
+            "description": "More",
+            "downloaded": true,
+            "version": 3,
+            "partial": true,
+            "note": "the note",
+            "params": [
+              {
+                "id": "managers",
+                "kind": "selector",
+                "label": "Who",
+                "help": "More",
+                "required": true,
+                "multi": true,
+                "items": [
+                  "group:a"
+                ],
+                "on": true,
+                "takes": [
+                  "group"
+                ],
+                "autogroups": [
+                  "autogroup:member"
+                ],
+                "options": [
+                  {
+                    "value": "ro",
+                    "label": "Read"
+                  }
+                ]
+              },
+              {
+                "id": "on",
+                "kind": "bool",
+                "label": "On"
+              }
+            ]
+          }
+        ],
+        "unusable": 2,
+        "remote": {
+          "url": "https://example.com/index.json",
+          "checked_at": 1790000000,
+          "updated_at": 1780000000,
+          "error": "the reason",
+          "used": 1
+        }
+      },
+      "plan": [
+        {
+          "hints": [
+            {
+              "code": "undefined",
+              "param": "managers",
+              "value": "group:a"
+            }
+          ],
+          "noted": [
+            {
+              "text": "It is open",
+              "lines": [
+                4
+              ],
+              "devices": [
+                {
+                  "code": "too_old",
+                  "detail": "nas"
+                }
+              ],
+              "broad": [
+                "*"
+              ]
+            }
+          ],
+          "kept": 1,
+          "text": "{}",
+          "diff": {
+            "same": true
+          },
+          "missing": [
+            {
+              "code": "users",
+              "detail": "the reason"
+            }
+          ]
+        },
+        {
+          "problems": [
+            {
+              "code": "conflict",
+              "param": "host",
+              "value": "10.0.0.1",
+              "existing": "10.0.0.2"
+            }
+          ]
+        }
+      ],
+      "templates_update": [
+        {
+          "added": 1,
+          "newer": 2,
+          "skipped": [
+            {
+              "file": "bad.json",
+              "reason": "the reason"
+            }
+          ],
+          "not_kept": "the reason"
+        },
+        {
+          "added": 0,
+          "newer": 0
+        }
+      ],
+      "model": [
+        {
+          "unclear": [
+            "ACLs"
+          ],
+          "forms": [
+            {
+              "section": "groups",
+              "named": true,
+              "rules": true,
+              "single": true,
+              "prefix": "group:",
+              "fields": [
+                {
+                  "key": "values",
+                  "list": true,
+                  "required": true,
+                  "takes": [
+                    "user"
+                  ],
+                  "autogroups": [
+                    "autogroup:member"
+                  ],
+                  "options": [
+                    "tcp"
+                  ]
+                },
+                {
+                  "key": "proto"
+                }
+              ],
+              "items": [
+                {
+                  "path": "/groups/group:a",
+                  "line": 3,
+                  "name": "group:a",
+                  "note": "the note",
+                  "values": [
+                    {
+                      "key": "values",
+                      "items": [
+                        "bob@example.com"
+                      ]
+                    }
+                  ],
+                  "extra": [
+                    "app"
+                  ],
+                  "issues": [
+                    "not_a_list"
+                  ],
+                  "uses": 2,
+                  "also": [
+                    "ip"
+                  ]
+                },
+                {
+                  "path": "/acls/1"
+                }
+              ],
+              "others": 1,
+              "suggested": [
+                {
+                  "id": "faster-start",
+                  "before": true,
+                  "title": "Title",
+                  "russian": "Заголовок"
+                }
+              ]
+            },
+            {
+              "section": "acls",
+              "fields": []
+            }
+          ],
+          "rest": [
+            {
+              "key": "derpMap",
+              "line": 9
+            }
+          ]
+        },
+        {
+          "issue": {
+            "kind": "missing_colon",
+            "line": 2,
+            "column": 5,
+            "text": "x"
+          }
+        }
+      ],
+      "edited": [
+        {
+          "text": "{}",
+          "path": "/acls/1",
+          "diff": {
+            "same": true
+          }
+        },
+        {
+          "refused": {
+            "level": "error",
+            "code": "bad_address",
+            "detail": "x",
+            "line": 2
+          }
+        }
+      ],
+      "covers": [
+        {
+          "sides": [
+            {
+              "key": "src",
+              "count": 2,
+              "names": [
+                "nas"
+              ],
+              "unresolved": [
+                "autogroup:admin"
+              ],
+              "more": 3
+            },
+            {
+              "key": "dst",
+              "count": 0
+            }
+          ],
+          "conditions": [
+            "srcPosture"
+          ],
+          "missing": [
+            {
+              "code": "users",
+              "detail": "the reason"
+            }
+          ],
+          "out": [
+            {
+              "code": "too_old",
+              "detail": "nas"
+            }
+          ],
+          "out_more": 2,
+          "broad": [
+            "*"
+          ]
+        },
+        {
+          "unknown": true
+        }
+      ],
+      "derp": [
+        {
+          "line": 3,
+          "account": "Home",
+          "regions": [
+            {
+              "id": "4",
+              "code": "fra",
+              "name": "Frankfurt",
+              "servers": 2,
+              "known": true,
+              "left": "own",
+              "homes": [
+                "nas"
+              ],
+              "homes_more": 3
+            },
+            {
+              "id": "28",
+              "excluded": true,
+              "line": 5
+            }
+          ],
+          "own": [
+            {
+              "id": "900",
+              "odd": true,
+              "line": 6
+            }
+          ]
+        },
+        {
+          "lock": "spelling",
+          "omit": true,
+          "why": {
+            "code": "account",
+            "detail": "the reason"
+          }
+        },
+        {
+          "issue": {
+            "kind": "missing_colon",
+            "line": 2,
+            "column": 5,
+            "text": "x"
+          }
+        }
+      ]
+    },
+    "tv_target": [
+      {
+        "id": "K7Q2M",
+        "addresses": [
+          "192.168.1.50:51234"
+        ],
+        "relay": 303,
+        "relays": [
+          "derp.lan"
+        ]
+      },
+      {
+        "error": "malformed"
+      }
+    ],
+    "tv_plan": [
+      {
+        "token": "token",
+        "id": "K7Q2M",
+        "addresses": [
+          "192.168.1.50:51234"
+        ],
+        "relays": [
+          "derp.lan"
+        ],
+        "insecure": true,
+        "proxy": "http://proxy.lan:3128",
+        "server": "http://headscale.lan:8080",
+        "name": "laptop",
+        "protected": [
+          "Home"
+        ]
+      },
+      {
+        "token": "token",
+        "id": "K7Q2M"
+      }
+    ],
+    "tv_status": [
+      {
+        "send": "0123456789cf",
+        "revision": 3,
+        "state": "awaiting",
+        "path": "lan",
+        "address": "192.168.1.50:51234",
+        "digits": "012345"
+      },
+      {
+        "send": "0123456789cf",
+        "revision": 4,
+        "state": "relay_unavailable",
+        "outcome": "not_sent",
+        "path": "relay",
+        "changed": true,
+        "problem": "the reason"
+      }
+    ],
+    "drive_shares": [
+      {
+        "on": true,
+        "known": true,
+        "shares": [
+          {
+            "name": "docs",
+            "path": "/home/me",
+            "real": "/data/me",
+            "state": "served",
+            "reason": "the reason",
+            "read_only": true,
+            "data": true,
+            "home": true,
+            "system": true,
+            "access": {
+              "read": 1,
+              "write": 1,
+              "unchecked": 2,
+              "devices": [
+                {
+                  "name": "phone.example.ts.net",
+                  "user": "bob@example.com",
+                  "write": true
+                },
+                {
+                  "name": "nas.example.ts.net"
+                }
+              ]
+            }
+          },
+          {
+            "name": "old",
+            "path": "/media/usb",
+            "state": "gone"
+          }
+        ],
+        "shields_up": true
+      },
+      {
+        "on": true,
+        "known": false,
+        "shares": [],
+        "problem": "not_connected",
+        "reason": "the reason"
+      }
+    ],
+    "drive_share_plan": [
+      {
+        "token": "token",
+        "name": "docs",
+        "opens": [
+          {
+            "name": "docs",
+            "path": "/home/me",
+            "real": "/data/me",
+            "state": "served",
+            "reason": "the reason",
+            "read_only": true,
+            "data": true,
+            "home": true,
+            "system": true,
+            "access": {
+              "read": 1,
+              "write": 1,
+              "unchecked": 2,
+              "devices": [
+                {
+                  "name": "phone.example.ts.net",
+                  "user": "bob@example.com",
+                  "write": true
+                },
+                {
+                  "name": "nas.example.ts.net"
+                }
+              ]
+            }
+          }
+        ],
+        "shields_up": true
+      },
+      {
+        "token": "token",
+        "opens": [
+          {
+            "name": "docs",
+            "path": "/home/me/docs",
+            "state": "served",
+            "access": {
+              "problem": "the reason"
+            }
+          }
+        ]
+      }
+    ],
+    "lan": [
+      {
+        "offers": [
+          {
+            "interface": "en0",
+            "address": "192.168.1.5",
+            "kind": "physical"
+          },
+          {
+            "interface": "bridge100",
+            "address": "192.168.64.1",
+            "kind": "virtual"
+          }
+        ]
+      },
+      {
+        "offers": []
+      }
+    ],
+    "backup_file": {
+      "data": "ZmlsZQ==",
+      "hash": "hash",
+      "unknown": [
+        "Work"
+      ],
+      "has_proxy_presets": true
+    },
+    "backup": {
+      "hash": "hash",
+      "app_version": "0.2.0",
+      "app": {
+        "theme": "dark"
+      },
+      "accounts": [
+        {
+          "name": "Home",
+          "control_url": "http://headscale.lan:8080",
+          "plan": "plan",
+          "changes": [
+            {
+              "key": "kill_switch",
+              "now": false,
+              "new": true
+            },
+            {
+              "key": "control_proxy",
+              "now": "",
+              "new": "socks5://proxy.lan:1080",
+              "weaker": true,
+              "login": true
+            },
+            {
+              "key": "open_socks",
+              "now": false,
+              "new": true,
+              "weaker": true,
+              "blocked": "needs_password"
+            },
+            {
+              "key": "open_ports",
+              "now": "",
+              "new": "1055",
+              "weaker": true,
+              "blocked": "port",
+              "reason": "the reason"
+            },
+            {
+              "key": "shields_up",
+              "new": false,
+              "weaker": true
+            },
+            {
+              "key": "proxy_password",
+              "now": true,
+              "new": true,
+              "weaker": true,
+              "login": true,
+              "closes_lan": true
+            }
+          ]
+        },
+        {
+          "name": "Work",
+          "target": "0123456789ab",
+          "problem": "the reason",
+          "changes": []
+        }
+      ],
+      "proxy_presets": [
+        {
+          "name": "home",
+          "proxy": "socks5://proxy.lan:1080",
+          "action": "add"
+        },
+        {
+          "name": "work",
+          "proxy": "http://proxy.lan:3128",
+          "login": true,
+          "action": "replace",
+          "here": "other",
+          "now": "http://old.lan:3128"
+        }
+      ],
+      "proxy_presets_plan": "plan",
+      "proxy_presets_problem": "the reason"
+    },
+    "backup_restored": {
+      "id": "0123456789ab",
+      "warning": "the reason"
+    },
+    "backup_proxy_presets": {
+      "added": 1,
+      "replaced": 2,
+      "warning": "the reason"
+    },
+    "managed": {
+      "page": [
+        {
+          "managed": {
+            "on": true,
+            "state": "open",
+            "paired": 1,
+            "code": true
+          },
+          "devices": [
+            {
+              "node": "nExit",
+              "name": "phone",
+              "login": "me@example.com",
+              "class": "guest",
+              "created": 1790000000,
+              "last_used": 1790000100,
+              "left": 3600,
+              "elevated_left": 1800
+            }
+          ],
+          "events": [
+            {
+              "id": 2,
+              "time": 1790000100,
+              "node": "nShared",
+              "name": "phone",
+              "class": "guest",
+              "op": "denied",
+              "detail": "wrong_token"
+            },
+            {
+              "id": 1,
+              "time": 1790000000,
+              "node": "nExit",
+              "name": "phone",
+              "class": "owner",
+              "op": "identify",
+              "ok": true,
+              "count": 3
+            }
+          ],
+          "window": {
+            "left": 600,
+            "attempts_left": 4,
+            "last_wrong": "tv"
+          },
+          "ended": {
+            "result": "paired",
+            "name": "phone",
+            "class": "guest"
+          },
+          "unreachable": "the reason",
+          "rights": {
+            "owner": [
+              "status",
+              "unpair"
+            ],
+            "guest": [
+              "status"
+            ]
+          },
+          "offers": {
+            "same": {
+              "owner": [
+                "status",
+                "exit_node.set"
+              ],
+              "guest": [
+                "status"
+              ]
+            },
+            "guest_exit": {
+              "owner": [
+                "status",
+                "exit_node.set"
+              ],
+              "guest": [
+                "status"
+              ]
+            },
+            "more": true,
+            "full": {
+              "owner": [
+                "status",
+                "exit_node.set"
+              ],
+              "guest": [
+                "status"
+              ]
+            }
+          },
+          "elevate_asks": [
+            {
+              "node": "nExit",
+              "name": "tv",
+              "seconds": 3600,
+              "left": 240
+            }
+          ]
+        },
+        {
+          "managed": {
+            "state": "off"
+          },
+          "devices": [],
+          "events": [],
+          "rights": {
+            "owner": [],
+            "guest": []
+          }
+        }
+      ],
+      "code": {
+        "id": "W1",
+        "code": "012345",
+        "qr": "tsremote:1?c=012345\u0026n=nSelf",
+        "left": 600
+      }
+    },
+    "speed": [
+      {
+        "clock": "CLOCK",
+        "run": "42 1790000000",
+        "at": 5000000,
+        "within": 120,
+        "unix": 1790000000000000,
+        "sleeps": 1,
+        "rx": {
+          "direct": 1,
+          "relay": 2,
+          "peer_relay": 3,
+          "other": 4
+        },
+        "tx": {
+          "relay": 5
+        }
+      },
+      {
+        "problem": "not_connected"
+      }
+    ],
+    "history": [
+      {
+        "now": 1790000060000,
+        "events": [
+          {
+            "at": 1790000000000,
+            "kind": "connected",
+            "seen": true,
+            "exit_node": "nExit"
+          },
+          {
+            "at": 1790000030000,
+            "kind": "unknown"
+          }
+        ]
+      },
+      {
+        "now": 1790000060000,
+        "events": []
+      }
+    ],
+    "taildrop_history": [
+      {
+        "entries": [
+          {
+            "id": "S1",
+            "direction": "sent",
+            "name": "d.txt",
+            "device": "exit",
+            "size": 3,
+            "at": 1790000100,
+            "state": "unknown",
+            "error": "the reason",
+            "reason": "maybe_there"
+          },
+          {
+            "id": "R1",
+            "direction": "received",
+            "name": "a.txt",
+            "size": -1,
+            "state": "done"
+          }
+        ],
+        "limit": 500
+      },
+      {
+        "entries": [],
+        "limit": 500,
+        "problem": "the reason"
+      }
+    ],
+    "drive_begun": {
+      "items": [
+        {
+          "download": "D4"
+        },
+        {
+          "error": "the reason"
+        }
+      ]
+    },
+    "tailcat_log": [
+      {
+        "events": [
+          {
+            "at": 1790000000,
+            "state": "starting"
+          },
+          {
+            "at": 1790000001,
+            "state": "connected",
+            "problem": "the reason",
+            "path": "direct"
+          }
+        ]
+      },
+      {
+        "events": []
+      }
+    ],
+    "agents": {
+      "page": [
+        {
+          "agents": {
+            "tokens": 2
+          },
+          "tokens": [
+            {
+              "id": "t1",
+              "rev": 2,
+              "name": "Claude Code",
+              "level": "read",
+              "accounts": [
+                "0123456789ab"
+              ],
+              "created": 1790000000,
+              "expires": 1790003600,
+              "expired": true,
+              "last_call": {
+                "at": 1790000100,
+                "token": "t1",
+                "name": "Claude Code",
+                "tool": "get_health",
+                "account": "0123456789ab",
+                "result": "done",
+                "count": 3
+              }
+            },
+            {
+              "id": "t2",
+              "rev": 1,
+              "name": "Codex",
+              "level": "read",
+              "created": 1790000000
+            }
+          ],
+          "events": [
+            {
+              "at": 1790000200,
+              "token": "",
+              "tool": "unknown",
+              "result": "refused",
+              "count": 1
+            },
+            {
+              "at": 1790000100,
+              "token": "t1",
+              "name": "Claude Code",
+              "tool": "get_health",
+              "account": "0123456789ab",
+              "result": "done",
+              "count": 3
+            }
+          ],
+          "events_problem": "the reason"
+        },
+        {
+          "agents": {
+            "tokens": 0,
+            "problem": "the reason"
+          },
+          "tokens": [],
+          "events": []
+        }
+      ],
+      "created": {
+        "id": "t1",
+        "token": "tsmcp-example"
+      },
+      "tools": {
+        "name": "Claude Code",
+        "level": "read",
+        "accounts": [
+          "0123456789ab"
+        ],
+        "expires": 1790003600,
+        "tools": []
+      },
+      "result": {
+        "text": "{\"error\":{}}",
+        "error": true,
+        "level": "read"
+      }
+    },
+    "admin_hosted": [
+      {
+        "profile": "p1",
+        "name": "Work",
+        "writable": true,
+        "at": 1790000000,
+        "node": "nSelf",
+        "all": [
+          "svc:web"
+        ],
+        "services": [
+          {
+            "name": "svc:web",
+            "state": "approved",
+            "auto": true,
+            "service": {
+              "name": "svc:web",
+              "ports": [
+                "tcp:443"
+              ],
+              "tags": []
+            }
+          },
+          {
+            "name": "svc:db",
+            "error": "the reason"
+          }
+        ],
+        "problems": [
+          {
+            "name": "Home",
+            "error": "the reason"
+          }
+        ]
+      },
+      {}
+    ],
+    "admin_server_keys": [
+      {
+        "list": {
+          "at": 1790000000,
+          "actions": [
+            "server_key.end"
+          ]
+        },
+        "keys": [
+          {
+            "prefix": "AbCd-EfGh123",
+            "created": 1790000000,
+            "expires": 1797776000,
+            "last_seen": 1790000100,
+            "own": true
+          },
+          {
+            "prefix": "abcdefg"
+          }
+        ],
+        "own_known": true
+      },
+      {
+        "list": {
+          "at": 0,
+          "actions": []
+        },
+        "keys": []
+      }
+    ],
+    "drive_change": [
+      {},
+      {
+        "problem": "exists",
+        "reason": "the reason"
+      }
+    ],
+    "drive_deleted": {
+      "items": [
+        {
+          "path": [
+            "nas",
+            "docs",
+            "a.txt"
+          ]
+        },
+        {
+          "path": [
+            "nas",
+            "docs"
+          ],
+          "problem": "denied",
+          "reason": "the reason"
+        }
+      ]
+    },
+    "drive_read": [
+      {
+        "data": "dGhlIGZpbGU=",
+        "size": 9,
+        "more": true
+      },
+      {
+        "size": 0
+      },
+      {
+        "size": -1,
+        "problem": "not_file",
+        "reason": "the reason"
+      }
+    ],
+    "drive_uploads_begun": {
+      "items": [
+        {
+          "upload": "U3"
+        },
+        {
+          "error": "the reason"
+        }
+      ]
+    }
+  }
+}

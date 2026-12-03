@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100">
+<defs>
+<clipPath id="shape"><rect x="8" y="8" width="84" height="84" rx="20"/></clipPath>
+<radialGradient id="hex_tile-background-0" gradientUnits="userSpaceOnUse" cx="54" cy="40" r="68"><stop offset="0" stop-color="#282B35" stop-opacity="1"/><stop offset="1" stop-color="#14161C" stop-opacity="1"/></radialGradient>
+<radialGradient id="hex_tile-foreground-0" gradientUnits="userSpaceOnUse" cx="45" cy="35" r="50"><stop offset="0" stop-color="#625E8A" stop-opacity="1"/><stop offset="1" stop-color="#3A374F" stop-opacity="1"/></radialGradient>
+<radialGradient id="hex_tile-foreground-1" gradientUnits="userSpaceOnUse" cx="54.9" cy="53.2" r="6.5"><stop offset="0" stop-color="#F3CDB6" stop-opacity="1"/><stop offset="1" stop-color="#DFA88F" stop-opacity="1"/></radialGradient>
+</defs>
+<g clip-path="url(#shape)"><g transform="translate(8 8) scale(1.166667) translate(-18 -18)">
+<path d="M0,0h108v108h-108Z" fill="url(#hex_tile-background-0)"/>
+<path d="M49.50 28.10A9.00 9.00 0 0 1 58.50 28.10L74.18 37.15A9.00 9.00 0 0 1 78.68 44.95L78.68 63.05A9.00 9.00 0 0 1 74.18 70.85L58.50 79.90A9.00 9.00 0 0 1 49.50 79.90L33.82 70.85A9.00 9.00 0 0 1 29.32 63.05L29.32 44.95A9.00 9.00 0 0 1 33.82 37.15Z" fill="url(#hex_tile-foreground-0)"/>
+<path d="M43.00 38.00L63.00 37.00" fill="none" stroke="#77719E" stroke-opacity="1" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M63.00 37.00L71.00 56.00" fill="none" stroke="#77719E" stroke-opacity="1" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M71.00 56.00L58.00 71.00" fill="none" stroke="#77719E" stroke-opacity="1" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M58.00 71.00L40.00 64.00" fill="none" stroke="#77719E" stroke-opacity="1" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M40.00 64.00L43.00 38.00" fill="none" stroke="#77719E" stroke-opacity="1" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M56.50 55.00L43.00 38.00" fill="none" stroke="#77719E" stroke-opacity="1" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M56.50 55.00L63.00 37.00" fill="none" stroke="#77719E" stroke-opacity="1" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M56.50 55.00L71.00 56.00" fill="none" stroke="#77719E" stroke-opacity="1" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M56.50 55.00L58.00 71.00" fill="none" stroke="#77719E" stroke-opacity="1" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M56.50 55.00L40.00 64.00" fill="none" stroke="#77719E" stroke-opacity="1" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M40.2,38a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0Z" fill="#8A84B4" fill-opacity="1"/>
+<path d="M60.2,37a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0Z" fill="#8A84B4" fill-opacity="1"/>
+<path d="M68.2,56a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0Z" fill="#8A84B4" fill-opacity="1"/>
+<path d="M55.2,71a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0Z" fill="#8A84B4" fill-opacity="1"/>
+<path d="M37.2,64a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0Z" fill="#8A84B4" fill-opacity="1"/>
+<path d="M47,55a9.5,9.5 0,1 0,19,0a9.5,9.5 0,1 0,-19,0Z" fill="#E8B9A1" fill-opacity="0.149"/>
+<path d="M51.3,55a5.2,5.2 0,1 0,10.4,0a5.2,5.2 0,1 0,-10.4,0Z" fill="url(#hex_tile-foreground-1)"/>
+</g></g>
+</svg>

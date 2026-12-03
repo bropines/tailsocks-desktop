@@ -1,0 +1,15 @@
+look-icon = アプリのアイコン
+look-icon-hint = すぐに反映するシステムもあれば、次回 TailSocks を起動したときに反映するものもあります。ウィンドウを閉じても非表示になるだけの場合があるため、先にトレイから終了してください。Wayland 上の Linux では、デスクトップはメニューエントリからアイコンを取得するため、変更されません。プログラムのファイルにも独自のアイコンが残ります。
+look-icon-fox-sock = キツネの靴下
+look-icon-flat-curl = フラットカール
+look-icon-line-tail = ラインテール
+look-icon-pixel-sock = 8bit の靴下
+look-icon-pixel-fox = 8bit のキツネ
+look-icon-sleepy-fox = 眠そうなキツネ
+look-icon-facet-fox = ファセットのキツネ
+look-icon-sock-thief = 靴下泥棒
+look-icon-mesh-paw = メッシュの肉球
+look-icon-stocking = ストッキング
+look-icon-pumpkin = カボチャの靴下
+look-icon-knit = ニット
+look-icon-hex-tile = 六角タイル

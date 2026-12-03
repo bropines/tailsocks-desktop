@@ -1,0 +1,45 @@
+app-accounts = 帳號
+app-devices = 裝置
+app-exit-nodes = 出口節點
+app-serve = Serve / Funnel
+app-settings = 設定
+app-section-network = 網路
+app-section-tools = 工具
+app-onboarding = 歡迎使用 TailSocks
+app-link-connecting = 正在啟動…
+app-link-stopped = TailSocks 已關閉。
+app-link-start = 開啟
+app-link-version = 正在執行的 TailSocks 背景程式是另一個版本，此視窗無法理解。
+app-link-replace = 替換
+app-link-failed = TailSocks 的背景程式無法運作。TailSocks 會持續嘗試。
+app-link-retry = 立即重試
+app-dismiss = 知道了
+app-cancel = 取消
+app-working = 處理中…
+app-close-hide-title = TailSocks 會持續執行
+app-close-hide = { $os ->
+        [macos] 視窗會關閉，你的帳號會繼續執行。若要再次開啟或結束 TailSocks，請使用選單列中的圖示。
+       *[other] 視窗會關閉，你的帳號會繼續執行。若要再次開啟，請點擊系統匣中的 TailSocks 圖示，或重新啟動 TailSocks。若要結束，請使用圖示的選單。
+    }
+app-close-hide-button = 關閉視窗
+app-close-quit-title = TailSocks 將會結束
+app-close-quit = 你的系統沒有顯示 TailSocks 的系統匣圖示，因此關閉視窗就會結束它。你的帳號會繼續執行。若要管理它們，請重新啟動 TailSocks。
+app-close-quit-gnome = GNOME 只有在安裝 AppIndicator 擴充功能時才會顯示系統匣圖示。
+app-close-quit-button = 結束
+app-close-not-saved = TailSocks 無法儲存「你已看過關閉提示」這件事，因此此提示還會再出現。
+app-second-no-answer = 另一個 TailSocks 正在執行但沒有回應，因此這個也開啟了。
+app-second-impossible = 若你再次啟動 TailSocks，它無法顯示此視窗。
+app-fatal-options = TailSocks 是以錯誤的選項啟動的。
+app-fatal-graphics = 由於圖形問題，TailSocks 無法顯示它的視窗。
+app-fatal-graphics-hint = 它需要 OpenGL 2.0 或更新版本。請更新顯示卡驅動程式。若這是遠端工作階段或虛擬機器，它的圖形功能可能不足：請在電腦本機上試試。
+app-fatal-link = 連結未開啟：TailSocks 正在執行但沒有回應。
+app-fatal-panic = 由於內部錯誤，TailSocks 必須結束。
+app-fatal-other = TailSocks 無法繼續，將結束。
+app-fatal-accounts = 已在執行的帳號會繼續執行。
+app-other-title = 另一個 TailSocks 已啟動，但這個仍在執行
+app-other-line = 若要使用另一個，請先結束這個
+app-other-hint = 同一時間只能執行一個 TailSocks，因此另一個已關閉。沒有任何東西被取代。「如何結束」會開啟設定，你可以在那裡停止所有帳號並結束。然後再次啟動另一個。若你只是結束，帳號會繼續以舊的檔案執行。
+app-other-how = 如何結束
+app-other-running = 這個，正在執行的
+app-other-started = 你啟動的那個
+app-other-unknown = 未知版本

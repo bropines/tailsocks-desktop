@@ -1,0 +1,45 @@
+app-accounts = アカウント
+app-devices = デバイス
+app-exit-nodes = 出口ノード
+app-serve = Serve / Funnel
+app-settings = 設定
+app-section-network = ネットワーク
+app-section-tools = ツール
+app-onboarding = TailSocks へようこそ
+app-link-connecting = 起動中…
+app-link-stopped = TailSocks はオフです。
+app-link-start = オンにする
+app-link-version = 実行中の TailSocks のバックグラウンドプログラムは別のバージョンで、このウィンドウでは対応できません。
+app-link-replace = 入れ替える
+app-link-failed = TailSocks のバックグラウンドプログラムが動作していません。TailSocks は再試行を続けます。
+app-link-retry = 今すぐ再試行
+app-dismiss = 了解
+app-cancel = キャンセル
+app-working = 処理中…
+app-close-hide-title = TailSocks は動作し続けます
+app-close-hide = { $os ->
+        [macos] ウィンドウは閉じますが、アカウントは動作し続けます。再び開くか TailSocks を終了するには、メニューバーのアイコンを使ってください。
+       *[other] ウィンドウは閉じますが、アカウントは動作し続けます。再び開くには、トレイの TailSocks アイコンをクリックするか、TailSocks をもう一度起動してください。終了するには、アイコンのメニューを使ってください。
+    }
+app-close-hide-button = ウィンドウを閉じる
+app-close-quit-title = TailSocks を終了します
+app-close-quit = お使いのシステムには TailSocks のトレイアイコンが表示されないため、ウィンドウを閉じると終了します。アカウントは動作し続けます。管理するには、TailSocks をもう一度起動してください。
+app-close-quit-gnome = GNOME は、AppIndicator 拡張機能がある場合のみトレイアイコンを表示します。
+app-close-quit-button = 終了
+app-close-not-saved = 閉じることについてのメッセージを確認したことを TailSocks が保存できなかったため、再び表示されます。
+app-second-no-answer = 別の TailSocks が実行中ですが応答しないため、こちらも開きました。
+app-second-impossible = TailSocks をもう一度起動しても、このウィンドウは表示できません。
+app-fatal-options = TailSocks が誤ったオプションで起動されました。
+app-fatal-graphics = グラフィックスの問題のため、TailSocks はウィンドウを表示できません。
+app-fatal-graphics-hint = OpenGL 2.0 以降が必要です。グラフィックスドライバーを更新してください。リモートセッションや仮想マシンの場合、そのグラフィックスでは不十分な可能性があります。コンピューター本体で試してください。
+app-fatal-link = リンクは開かれませんでした。TailSocks は実行中ですが応答しません。
+app-fatal-panic = 内部エラーのため、TailSocks は終了する必要があります。
+app-fatal-other = TailSocks は続行できず、終了します。
+app-fatal-accounts = すでに実行中のアカウントは動作し続けます。
+app-other-title = 別の TailSocks が起動されましたが、こちらが実行中です
+app-other-line = もう一方を使うには、先にこちらを終了してください
+app-other-hint = 同時に実行できる TailSocks は 1 つだけなので、もう一方は終了しました。何も入れ替えられていません。“終了方法” で設定が開き、すべてのアカウントを停止して終了できます。その後、もう一方を再び起動してください。終了だけした場合、アカウントは古いファイルのまま動作し続けます。
+app-other-how = 終了方法
+app-other-running = こちら（実行中）
+app-other-started = あなたが起動したもの
+app-other-unknown = 不明なバージョン

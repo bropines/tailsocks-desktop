@@ -1,0 +1,9 @@
+[package]
+name = "tailsocks-licenses"
+description = "Collects the licences of the crates and fonts in the app, for scripts/package.sh"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"

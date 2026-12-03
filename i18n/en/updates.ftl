@@ -1,0 +1,65 @@
+# Messages start with "updates-".
+updates-title = New versions
+updates-on-launch = Check for new versions at launch
+updates-on-launch-not-here-short = Not for this TailSocks, only with the button
+updates-on-launch-not-here = This TailSocks does not check at launch: it has its own data folder, could not read its settings when it started, or another one already ran. You can always check with the button.
+updates-kill-switch-short = Only with the button, because of a kill switch
+updates-kill-switch = While an account has its kill switch on, TailSocks does not check at launch, because the question would go around the exit node. It only does so when you click the button.
+updates-betas = Beta versions
+updates-betas-hint = Alphas and betas are builds of the next version that come out before the release, to be tested. Something in them may not work. To go back, turn this off and install the next stable release when it is out.
+updates-privacy = TailSocks asks GitHub (api.github.com). GitHub then sees the IP address of this computer, or of the proxy if there is one. The question does not go through the exit node of an account, unless this proxy is the account's own. Nothing is downloaded or installed.
+updates-route = The way to GitHub
+updates-route-hint = Automatic: the proxy variables that TailSocks was started with, then the proxy of the system (macOS, Windows, GNOME) if it can be read. A proxy script (PAC) is not supported. A way that does not work is never replaced by a direct question.
+updates-route-direct = Without a proxy
+updates-route-proxy = Through the proxy { $proxy }
+updates-route-bad = The way to GitHub cannot be used, nothing is asked: { $reason }
+updates-route-used = Used now
+updates-route-proxy-env = Through the proxy { $proxy } (from the variables)
+updates-route-proxy-system = Through the proxy { $proxy } (from the system)
+updates-route-proxy-account = Through the proxy { $proxy } (of the account)
+updates-route-proxy-custom = Through the proxy { $proxy } (your address)
+updates-route-system-none = The system has no proxy for GitHub: without a proxy
+updates-way-auto = Automatic
+updates-way-system = System proxy
+updates-way-account = Through an account
+updates-way-direct = Without a proxy
+updates-way-custom = Own address
+updates-route-account = Account
+updates-route-account-hint = The HTTP port of this account is used. The account must be on, and its proxy must have no password.
+updates-route-no-accounts = There are no accounts
+updates-route-address = Address
+updates-route-address-hint = http://, https://, socks5:// or socks5h:// with a host and a port, for example socks5h://127.0.0.1:1080.
+updates-route-unknown = It is not known whether a proxy is used: { $reason }
+updates-check = Check now
+updates-checking = Asking GitHub…
+updates-new = New version: { $version }
+updates-new-beta = New beta version: { $version }
+updates-current = There is no newer release.
+updates-current-betas = There is no newer release or beta.
+# GitHub says the same if it does not show the repository at all.
+updates-none = GitHub shows no releases of TailSocks.
+updates-none-stable = GitHub shows no stable releases of TailSocks.
+updates-limited = GitHub answers no more questions from this address for now. Try again later.
+updates-limited-until = { $minutes ->
+        [one] GitHub answers no more questions from this address for now. Try again in { $minutes } minute.
+       *[other] GitHub answers no more questions from this address for now. Try again in { $minutes } minutes.
+    }
+updates-refused = GitHub did not answer the question. Its status is { $status }.
+updates-broken = GitHub's answer makes no sense, so it is not known whether there is a new version.
+updates-failed = GitHub could not be reached, so it is not known whether there is a new version.
+updates-unknown = The check failed, so it is not known whether there is a new version.
+updates-unknown-short = It is not known whether there is one
+updates-details = What's new
+updates-release = About the new version
+updates-later = Later
+updates-no-notes = This release has no description.
+updates-page-hint = The page of the release opens in your browser. Download and install the new version from there yourself.
+updates-page = Open the page
+updates-skip = Skip this version
+updates-close = Close
+updates-skipped = This version is not offered at launch
+updates-unskip = Offer it again
+updates-stop-line = Do this before you replace the program files
+updates-stop = Stop and quit
+updates-stop-hint = Quitting alone leaves the accounts and the background program running, and they keep the old files in use. This stops everything. Then replace the files and start the new version: accounts that you did not turn off yourself start again.
+updates-stop-offline = Without a connection to the background program nothing can be stopped, and the accounts may still be running. First fix the connection.

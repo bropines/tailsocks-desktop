@@ -1,0 +1,102 @@
+# Messages start with "settings-".
+settings-save = Save
+settings-cancel = Cancel
+settings-unsaved = Not saved: { $name }
+settings-saving = Saving…
+settings-saving-restart = Saving. A running account restarts once, and its connections end.
+settings-failed = That did not work
+settings-offline = No connection: this is what was last known
+settings-not-running = Start the account first
+settings-needs-login = Log in to the account first
+settings-unknown = Not known yet
+
+# The categories, each with its line
+settings-look = Appearance
+settings-look-line = Theme: { $theme }
+settings-account = Account
+settings-connection = Connection
+settings-connection-line = Subnets, networks, files
+settings-protection = Protection
+settings-proxies = Local proxies
+settings-dns = DNS
+settings-dns-line = MagicDNS and backup servers
+settings-bypass = Getting past blocks
+settings-bypass-line = Proxy and port of the login
+settings-background = In the background
+settings-background-line = Start at login, notifications
+settings-updates = Updates
+settings-updates-line = Version { $version }
+settings-diagnostics = Diagnostics
+settings-diagnostics-line = Checks, log, restarts
+settings-diagnostics-open = Checks, log and report
+settings-tun = TUN (trial)
+settings-tun-line = Opens its own page
+
+# Whose settings they are
+settings-whose = Account:
+settings-no-account = There is no account
+settings-no-account-line = These settings belong to an account.
+settings-add-account = Open the accounts
+
+# The page of the account
+settings-name = Account name
+settings-name-hint = Only TailSocks on this computer shows it.
+settings-hostname = Name of this computer in the network
+settings-hostname-hint = Other devices see this name. Use Latin letters, digits and hyphens. The control server may change it, for example if it is taken.
+settings-hostname-empty = As in the system
+settings-server = Control server
+settings-key = The login ends
+settings-key-days = Days left: { $count }
+settings-key-day = In less than a day
+settings-key-over = It has expired
+settings-logout-title = Log out of this account
+settings-logout-ask = Log out…
+settings-logout = Log out
+settings-logout-hint = The account stays in TailSocks and needs a new login.
+settings-logout-running = Logging out…
+settings-logout-not-running = Start the account first
+settings-logout-unconfirmed = The control server did not confirm the logout
+settings-logout-unconfirmed-hint = This computer is logged out, but the device may still be in the server's list. If it is, remove it there.
+settings-logged-out = This account is not logged in
+settings-question = Log out of “{ $name }”?
+settings-question-node = This computer disconnects from the network of this account. To connect again, you need to log in, and its address may change.
+settings-question-proxy = The account and its proxy addresses stay. While you are logged out, programs that use this proxy connect directly, without Tailscale. To prevent this, stop the account.
+settings-question-reset = The network settings of this account and the choice of the exit node are reset.
+
+# The page of the connection
+settings-routes = Use subnets of other devices
+settings-routes-hint = Through this account's proxy you can reach networks behind other devices, for example your home network, if its administrator allows it.
+settings-shields = Block incoming connections
+settings-shields-hint = Other devices cannot open new connections to this computer through this account. You can still connect to them. Connections that are already open stay open.
+settings-shields-ask = Allow incoming connections?
+settings-shields-risk = Devices in your tailnet can reach services offered by this computer.
+settings-shields-allow = Allow incoming connections
+trusted-title = Trusted networks
+trusted-on = Disconnect on trusted networks
+trusted-hint = The account disconnects on selected networks and reconnects outside them. Your own disconnect or stop remains in effect. With the kill switch, protected traffic is blocked rather than sent directly. On macOS, the Wi-Fi name may require Location access; otherwise the gateway or interface network is used.
+trusted-current = Current network
+trusted-unknown = Network unknown
+trusted-current-yes = This network is listed and the feature is on
+trusted-current-no = The feature is off or this network is not listed
+trusted-add = Add
+trusted-remove = Remove
+pac-title = PAC file
+pac-on = Enable PAC file
+pac-hint = Listed domains and their subdomains use this account's HTTP proxy; other destinations are direct. Selected domains do not fall back to direct if the proxy fails.
+pac-domains = Domains
+pac-domains-hint = Names separated by commas. Subdomains are included automatically.
+pac-cgnat = Proxy 100.64.0.0/10 addresses
+pac-cgnat-hint = Includes tailnet addresses in this range.
+pac-url = PAC file URL
+pac-url-hint = Paste this URL into a program that supports PAC. The port stays assigned to this account.
+pac-copy = Copy
+pac-off = Off
+pac-open = Running
+pac-starting = Starting
+pac-unknown = State unknown
+trusted-source-wifi = Wi-Fi name
+trusted-source-gateway = Gateway MAC
+trusted-source-interface = Interface network
+pac-tailnet = Proxy tailnet names
+pac-tailnet-hint = Adds this device's current name suffix to the domain list. Update the list if the name changes.
+pac-tailnet-unknown = Suffix unknown

@@ -1,0 +1,25 @@
+# WebDAV プロキシをディスクとして接続：ファイル → 共有フォルダー → 他のプログラム。
+disk = ディスク
+disk-connect = 接続
+disk-disconnect = 切断
+disk-open = 開く
+disk-not-connected = 未接続
+disk-checking = 確認中…
+disk-working = 処理中…
+disk-info = 共有フォルダーがこのコンピューターのディスクになり、どのプログラムからも使えます。パスワードは TailSocks がシステムに直接渡し、表示も保存もしません。プロキシが閉じている場合は、同じ確認のあとで先に開きます。
+disk-info-mac = macOS は Finder の「サーバへ接続」と同じように /Volumes にマウントします。Finder の「場所」に表示されます。
+disk-info-linux = ファイルマネージャーの dav:// と同じく gvfs がマウントします。プログラムからは /run/user/…/gvfs にあります。
+disk-info-windows = WinFsp がドライブ文字として表示します。WinFsp は無料のプログラムで、ご自身でインストールします。
+disk-missing-gio = gio がありません：gvfs をインストールしてください
+disk-missing-winfsp = WinFsp がインストールされていません
+disk-missing-helper = アプリの横に tailsocks-mount.exe がありません
+disk-missing-system = このシステムではディスクとして接続できません
+disk-winfsp = WinFsp
+disk-winfsp-info = 公式ページ winfsp.dev を開きます。そこで WinFsp をインストールしてから戻ってください。TailSocks 自身は何もインストールしません。
+disk-winfsp-get = ダウンロード…
+disk-auto = アカウント停止時に切断
+disk-auto-info = プロキシを閉じたときと TailSocks の終了時にも切断します。接続したままのディスクは、アカウントが再び動くまで使えません。
+disk-auto-failed = ディスクを切断できませんでした：{ $reason }
+disk-write-failed = ディスク上の最後の変更はデバイスに届きませんでした：{ $reason }
+disk-force = それでも切断
+disk-force-info = プログラムがまだディスクのファイルを開いているか、変更がまだ送信されていません。今切断すると失われることがあります。

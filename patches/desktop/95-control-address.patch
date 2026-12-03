@@ -1,0 +1,1298 @@
+--- /dev/null
++++ b/cmd/tailscaled/control_address.go
+@@ -0,0 +1,76 @@
++package main
++
++// TailSocks desktop: whether the last address of the control server may be
++// used now; see net/controladdr. Only the TUN service knows whether its block
++// is on, so it is asked each time, once there is an address. Its "status" is
++// for every user and changes nothing.
++
++import (
++	"bufio"
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"time"
++
++	"tailscale.com/net/controladdr"
++	"tailscale.com/net/tsdial"
++	"tailscale.com/safesocket"
++	"tailscale.com/types/logger"
++)
++
++// maxServiceStatus is more than any status has.
++const maxServiceStatus = 1 << 20
++
++// enableControlAddress is called only if the TUN service blocks (TS_EXIT_GATE).
++func enableControlAddress(g *tsdial.ExitGuard, logf logger.Logf, socket string) {
++	controladdr.Enable(func() bool {
++		if !g.Enforcing() {
++			return false // the block is only for an exit node
++		}
++		on, err := serviceBlocks(socket)
++		if err != nil {
++			logf("whether the TUN service blocks is not known, so the last address of the control server is not used: %v", err)
++		}
++		return on
++	})
++}
++
++// serviceBlocks reports whether the service at socket says that its block is
++// on. Everything else, also "unknown", is no.
++func serviceBlocks(socket string) (bool, error) {
++	ctx, cancel := context.WithTimeout(context.Background(), exitGateTimeout)
++	defer cancel()
++	c, err := safesocket.ConnectContext(ctx, socket)
++	if err != nil {
++		return false, err
++	}
++	defer c.Close()
++	c.SetDeadline(time.Now().Add(exitGateTimeout))
++	if _, err := io.WriteString(c, `{"version":1,"method":"status"}`+"\n"); err != nil {
++		return false, err
++	}
++	line, err := bufio.NewReader(io.LimitReader(c, maxServiceStatus)).ReadBytes('\n')
++	if err != nil {
++		return false, fmt.Errorf("no answer: %w", err)
++	}
++	var resp struct {
++		Version int `json:"version"`
++		Status  *struct {
++			Block string `json:"block"`
++		} `json:"status"`
++		Error *struct {
++			Message string `json:"message"`
++		} `json:"error"`
++	}
++	switch err := json.Unmarshal(line, &resp); {
++	case err != nil:
++		return false, fmt.Errorf("the answer cannot be read: %w", err)
++	case resp.Error != nil:
++		return false, errors.New(resp.Error.Message)
++	case resp.Version != 1 || resp.Status == nil:
++		return false, errors.New("the answer has no status that tailscaled knows")
++	}
++	return resp.Status.Block == "on", nil
++}
+--- /dev/null
++++ b/cmd/tailscaled/control_address_test.go
+@@ -0,0 +1,87 @@
++//go:build !windows
++
++package main
++
++import (
++	"bufio"
++	"net"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"tailscale.com/net/controladdr"
++	"tailscale.com/net/tsdial"
++)
++
++// Only the service's own word that its block is on counts.
++func TestServiceBlocks(t *testing.T) {
++	dir, err := os.MkdirTemp("", "ca") // a socket's path must be short
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer os.RemoveAll(dir)
++	socket := filepath.Join(dir, "s")
++	ln, err := net.Listen("unix", socket)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer ln.Close()
++	requests, answers := make(chan string, 1), make(chan string, 1)
++	go func() {
++		for {
++			c, err := ln.Accept()
++			if err != nil {
++				return
++			}
++			line, _ := bufio.NewReader(c).ReadString('\n')
++			requests <- line
++			c.Write([]byte(<-answers))
++			c.Close()
++		}
++	}()
++
++	const on = `{"version":1,"status":{"state":"failed","block":"on"}}` + "\n"
++	for _, tt := range []struct {
++		answer string
++		want   bool
++		err    string
++	}{
++		{on, true, ""},
++		{`{"version":1,"status":{"block":"off"}}` + "\n", false, ""},
++		{`{"version":1,"status":{"block":"unknown"}}` + "\n", false, ""},
++		{`{"version":1,"status":{"block":"on"},"error":{"message":"why"}}` + "\n", false, "why"},
++		{`{"version":2,"status":{"block":"on"}}` + "\n", false, "no status"},
++		{`{"version":1}` + "\n", false, "no status"},
++		{"what\n", false, "cannot be read"},
++		{"", false, "no answer"},
++	} {
++		answers <- tt.answer
++		got, err := serviceBlocks(socket)
++		if request := <-requests; request != `{"version":1,"method":"status"}`+"\n" {
++			t.Errorf("asked with %q", request)
++		}
++		if got != tt.want || (err == nil) != (tt.err == "") || err != nil && !strings.Contains(err.Error(), tt.err) {
++			t.Errorf("%q: %v, %v", tt.answer, got, err)
++		}
++	}
++
++	// Without an exit node there is no block, and the service is not asked.
++	g := &tsdial.ExitGuard{}
++	enableControlAddress(g, t.Logf, socket)
++	defer controladdr.Enable(func() bool { return false })
++	g.SetPrefs(false, false)
++	if controladdr.Blocked() || len(requests) != 0 {
++		t.Error("without an exit node")
++	}
++	g.SetPrefs(true, false)
++	answers <- on
++	if !controladdr.Blocked() {
++		t.Error("with an exit node and the block")
++	}
++	<-requests
++	ln.Close()
++	if controladdr.Blocked() {
++		t.Error("a service that does not run has said that it blocks")
++	}
++}
+--- a/cmd/tailscaled/exit_guard.go
++++ b/cmd/tailscaled/exit_guard.go
+@@ -95,6 +95,7 @@
+ 		g.Gate = newExitGate(logf, socket).set
+ 		logf("exit node kill switch: the TUN service at %s blocks before an exit node is used", socket)
+ 		setTunnelOnly(g, logf, sys, runtime.GOOS) // see tunnel_only.go
++		enableControlAddress(g, logf, socket)     // see control_address.go
+ 	}
+ 	var warning atomic.Bool
+ 	g.OnBlock = func() {
+--- a/control/controlclient/direct.go
++++ b/control/controlclient/direct.go
+@@ -40,6 +40,7 @@
+ 	"tailscale.com/hostinfo"
+ 	"tailscale.com/ipn/ipnstate"
+ 	"tailscale.com/logtail"
++	"tailscale.com/net/controladdr"
+ 	"tailscale.com/net/dnscache"
+ 	"tailscale.com/net/dnsfallback"
+ 	"tailscale.com/net/netmon"
+@@ -99,6 +100,8 @@
+ 
+ 	dialPlan ControlDialPlanner // can be nil
+ 
++	controlAddress *controladdr.Store // TailSocks desktop; can be nil
++
+ 	mu              syncs.Mutex       // mutex guards the following fields
+ 	serverLegacyKey key.MachinePublic // original ("legacy") nacl crypto_box-based public key; only used for signRegisterRequest on Windows now
+ 	serverNoiseKey  key.MachinePublic
+@@ -155,6 +158,7 @@
+ 	C2NHandler           http.Handler        // or nil
+ 	ControlKnobs         *controlknobs.Knobs // or nil to ignore
+ 	Bus                  *eventbus.Bus       // non-nil, for setting up publishers
++	ControlAddress       *controladdr.Store  // TailSocks desktop; or nil
+ 
+ 	SkipStartForTests bool // if true, don't call [Auto.Start] to avoid any background goroutines (for tests only)
+ 
+@@ -328,6 +332,9 @@
+ 		LookupIPFallback: dnsfallback.MakeLookupFunc(opts.Logf, netMon),
+ 		Logf:             opts.Logf,
+ 	}
++	if opts.ControlAddress != nil { // TailSocks desktop: an interface must stay nil
++		dnsCache.LastAddress = opts.ControlAddress
++	}
+ 
+ 	httpc := opts.HTTPTestClient
+ 	if httpc == nil && runtime.GOOS == "js" {
+@@ -387,6 +394,7 @@
+ 		dialer:            opts.Dialer,
+ 		dnsCache:          dnsCache,
+ 		dialPlan:          opts.DialPlan,
++		controlAddress:    opts.ControlAddress,
+ 	}
+ 	c.discoPubKey = opts.DiscoPublicKey
+ 	c.closedCtx, c.closeCtx = context.WithCancel(context.Background())
+@@ -679,6 +687,11 @@
+ 		} else {
+ 			c.health.SetHealthy(macOSScreenTime)
+ 		}
++		if err == nil { // TailSocks desktop: before the key is used for anything
++			if err = c.controlAddress.CheckKey(keys.PublicKey); err != nil {
++				c.httpc.CloseIdleConnections()
++			}
++		}
+ 		if err != nil {
+ 			return regen, opt.URL, nil, err
+ 		}
+@@ -1738,6 +1751,8 @@
+ 			HealthTracker: c.health,
+ 			ExtraRootCAs:  c.extraRootCAs,
+ 			DialPlan:      dp,
++
++			ControlAddress: c.controlAddress,
+ 		})
+ 		if err != nil {
+ 			return nil, err
+--- /dev/null
++++ b/control/controlclient/tailsocks_control_address_test.go
+@@ -0,0 +1,117 @@
++package controlclient
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"net/netip"
++	"os"
++	"path/filepath"
++	"slices"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"tailscale.com/hostinfo"
++	"tailscale.com/net/controladdr"
++	"tailscale.com/net/netmon"
++	"tailscale.com/net/tsdial"
++	"tailscale.com/tailcfg"
++	"tailscale.com/types/key"
++	"tailscale.com/util/eventbus/eventbustest"
++)
++
++// The last address of the control server is only another way to the same
++// server. Its name stays in the request, and a server with another key gets
++// nothing but the question for its key. No name is looked up outside this
++// test, and it only connects to itself. (TailSocks desktop)
++func TestControlAddress(t *testing.T) {
++	serverKey, otherKey := key.NewMachine().Public(), key.NewMachine().Public()
++	for _, tt := range []struct {
++		name    string
++		block   bool
++		sends   key.MachinePublic
++		lookup  bool // the ordinary lookup works
++		wantErr string
++		// The requests that the server sees, without their number.
++		want []string
++	}{
++		{"the block is off", false, serverKey, false, "no DNS", nil},
++		{"the same server", true, serverKey, false, "register request", []string{"/key", "/ts2021"}},
++		{"another server at its address", true, otherKey, false, "another key", []string{"/key"}},
++		{"a new key, but the name is found", true, otherKey, true, "register request", []string{"/key", "/ts2021"}},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			var mu sync.Mutex
++			var paths, hosts []string
++			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				mu.Lock()
++				paths, hosts = append(paths, r.URL.Path), append(hosts, r.Host)
++				mu.Unlock()
++				if r.URL.Path == "/key" {
++					json.NewEncoder(w).Encode(tailcfg.OverTLSPublicKeyResponse{PublicKey: tt.sends})
++					return
++				}
++				http.Error(w, "test", http.StatusTeapot)
++			}))
++			defer srv.Close()
++			_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
++			host := net.JoinHostPort("control.invalid", port)
++			url := "http://" + host
++
++			controladdr.Enable(func() bool { return tt.block })
++			defer controladdr.Enable(func() bool { return false })
++			address := controladdr.New(url, t.Logf)
++			path := filepath.Join(t.TempDir(), controladdr.FileName)
++			record := `{"url":"` + url + `","address":"127.0.0.1","key":"` + serverKey.String() + `"}`
++			if err := os.WriteFile(path, []byte(record), 0o600); err != nil {
++				t.Fatal(err)
++			}
++			address.Load(path)
++
++			hi := hostinfo.New()
++			hi.BackendLogID = "test"
++			dialer := tsdial.NewDialer(netmon.NewStatic())
++			bus := eventbustest.NewBus(t)
++			dialer.SetBus(bus)
++			machineKey := key.NewMachine()
++			c, err := NewDirect(Options{
++				ServerURL: url, Hostinfo: hi, Dialer: dialer, Bus: bus, Logf: t.Logf, ControlAddress: address,
++				GetMachinePrivateKey: func() (key.MachinePrivate, error) { return machineKey, nil },
++			})
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer c.Close()
++			errDNS := errors.New("no DNS")
++			c.dnsCache.LookupIPForTest = func(context.Context, string) ([]netip.Addr, error) {
++				if tt.lookup {
++					return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
++				}
++				return nil, errDNS
++			}
++			c.dnsCache.LookupIPFallback = func(context.Context, string) ([]netip.Addr, error) { return nil, errDNS }
++
++			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
++			defer cancel()
++			if _, err := c.TryLogin(ctx, LoginDefault); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
++				t.Errorf("the login: %v, want %q", err, tt.wantErr)
++			}
++			mu.Lock()
++			defer mu.Unlock()
++			slices.Sort(paths)
++			if got := slices.Compact(paths); !slices.Equal(got, tt.want) {
++				t.Errorf("the server saw %q, want %q", got, tt.want)
++			}
++			for _, h := range hosts {
++				if h != host {
++					t.Errorf("a request for %q, want %q", h, host)
++				}
++			}
++		})
++	}
++}
+--- a/control/ts2021/client.go
++++ b/control/ts2021/client.go
+@@ -22,6 +22,7 @@
+ 
+ 	"tailscale.com/control/controlhttp"
+ 	"tailscale.com/health"
++	"tailscale.com/net/controladdr"
+ 	"tailscale.com/net/dnscache"
+ 	"tailscale.com/net/netmon"
+ 	"tailscale.com/net/tsdial"
+@@ -100,6 +101,10 @@
+ 	// protocol version to use instead of the default,
+ 	// of [tailcfg.CurrentCapabilityVersion].
+ 	ProtocolVersion uint16
++
++	// ControlAddress, if non-nil, is told where the server was. TailSocks
++	// desktop; see net/controladdr.
++	ControlAddress *controladdr.Store
+ }
+ 
+ // NewClient returns a new noiseClient for the provided server and machine key.
+@@ -234,6 +239,13 @@
+ 	// handshake.
+ 	timeoutSec += 5
+ 
++	// TailSocks desktop: the last address comes after all lookups, and those
++	// alone can take 10 seconds and then 6 times 3 (net/dnscache and
++	// net/dnsfallback).
++	if nc.opts.ControlAddress.Ready() {
++		timeoutSec += 30
++	}
++
+ 	// Be extremely defensive and ensure that the timeout is in the range
+ 	// [5, 60] seconds (e.g. if we accidentally get a negative number).
+ 	if timeoutSec > 60 {
+@@ -267,6 +279,7 @@
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	nc.opts.ControlAddress.Connected(clientConn.Conn.RemoteAddr(), nc.opts.ServerPubKey) // TailSocks desktop
+ 
+ 	nc.mu.Lock()
+ 
+--- a/ipn/ipnlocal/local.go
++++ b/ipn/ipnlocal/local.go
+@@ -54,6 +54,7 @@
+ 	"tailscale.com/ipn/ipnstate"
+ 	"tailscale.com/log/sockstatlog"
+ 	"tailscale.com/logpolicy"
++	"tailscale.com/net/controladdr"
+ 	"tailscale.com/net/dns"
+ 	"tailscale.com/net/dnscache"
+ 	"tailscale.com/net/dnsfallback"
+@@ -412,6 +413,10 @@
+ 	// server during a previous connection; it is cleared on logout.
+ 	dialPlan atomic.Pointer[tailcfg.ControlDialPlan] // TODO(nickkhyl): maybe move to nodeBackend?
+ 
++	// controlAddress is the control client's, or nil; guarded by mu.
++	// TailSocks desktop; see tailsocks_control_address.go.
++	controlAddress *controladdr.Store
++
+ 	// tkaSyncLock is used to make tkaSyncIfNeeded an exclusive
+ 	// section. This is needed to stop two map-responses in quick succession
+ 	// from racing each other through TKA sync logic / RPCs.
+@@ -2025,6 +2030,9 @@
+ 	if err := b.initTKALocked(); err != nil {
+ 		b.logf("initTKALocked: %v", err)
+ 	}
++	if st.NetMap != nil && c != nil { // TailSocks desktop: not from the disk
++		b.saveControlAddressLocked()
++	}
+ 
+ 	// Perform all reconfiguration based on the netmap here.
+ 	var oldPeers []tailcfg.NodeView // set below only if hasPeerChangeWatcherLocked
+@@ -3301,6 +3309,7 @@
+ 		Shutdown:             ccShutdown,
+ 		Bus:                  b.sys.Bus.Get(),
+ 		StartPaused:          b.shouldPauseControlClientLocked(prefs),
++		ControlAddress:       b.newControlAddressLocked(serverURL, loggedOut),
+ 	})
+ 	if err != nil {
+ 		return err
+@@ -7169,6 +7178,7 @@
+ 	// Grab the current profile before we unlock the mutex, so that we can
+ 	// delete it later.
+ 	profile := b.pm.CurrentProfile()
++	controlAddress := b.controlAddress // TailSocks desktop
+ 
+ 	_, err := b.editPrefsLocked(
+ 		actor,
+@@ -7181,6 +7191,9 @@
+ 	if err != nil {
+ 		return err
+ 	}
++	// TailSocks desktop: the logout itself may still need it to find the
++	// server. After that it is gone, confirmed or not.
++	defer b.forgetControlAddress(profile.ID(), controlAddress)
+ 
+ 	// Clear any previous dial plan(s), if set.
+ 	b.resetDialPlan()
+--- /dev/null
++++ b/ipn/ipnlocal/tailsocks_control_address.go
+@@ -0,0 +1,74 @@
++package ipnlocal
++
++// TailSocks desktop: the last address of the account's own control server; see
++// net/controladdr. It is in the folder of the profile, which DeleteProfile
++// removes. Upstream's Logout leaves that folder, so it has to delete the
++// address itself.
++
++import (
++	"errors"
++	"io/fs"
++	"os"
++	"path/filepath"
++
++	"tailscale.com/ipn"
++	"tailscale.com/net/controladdr"
++)
++
++// newControlAddressLocked is for the control client that startLocked makes.
++// After a logout, also one that has failed, it starts without an address.
++// b.mu must be held.
++func (b *LocalBackend) newControlAddressLocked(serverURL string, loggedOut bool) *controladdr.Store {
++	id := b.pm.CurrentProfile().ID()
++	if loggedOut {
++		b.deleteControlAddressLocked(id)
++	}
++	b.controlAddress = controladdr.New(serverURL, b.logf)
++	if id != "" && !loggedOut {
++		if dir := b.profileDataPathLocked(id); dir != "" {
++			b.controlAddress.Load(filepath.Join(dir, controladdr.FileName))
++		}
++	}
++	return b.controlAddress
++}
++
++// saveControlAddressLocked is called with a network map from the control
++// server, so the connection has really worked, and after the profile got its
++// ID. b.mu must be held.
++func (b *LocalBackend) saveControlAddressLocked() {
++	id := b.pm.CurrentProfile().ID()
++	if b.controlAddress == nil || id == "" || b.pm.CurrentPrefs().LoggedOut() {
++		return
++	}
++	dir, err := b.profileMkdirAllLocked(id)
++	if err == nil {
++		err = b.controlAddress.Save(filepath.Join(dir, controladdr.FileName))
++	}
++	if err != nil {
++		b.logf("the last address of the control server was not saved: %v", err)
++	}
++}
++
++// deleteControlAddressLocked deletes the file, also if this tailscaled would
++// not use it. b.mu must be held.
++func (b *LocalBackend) deleteControlAddressLocked(id ipn.ProfileID) {
++	if id == "" {
++		return
++	}
++	dir := b.profileDataPathLocked(id)
++	if dir == "" {
++		return
++	}
++	if err := os.Remove(filepath.Join(dir, controladdr.FileName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
++		b.logf("the last address of the control server was not deleted: %v", err)
++	}
++}
++
++// forgetControlAddress is for the end of a logout, whether the control server
++// has confirmed it or not.
++func (b *LocalBackend) forgetControlAddress(id ipn.ProfileID, s *controladdr.Store) {
++	s.Forget()
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	b.deleteControlAddressLocked(id)
++}
+--- /dev/null
++++ b/ipn/ipnlocal/tailsocks_control_address_test.go
+@@ -0,0 +1,116 @@
++package ipnlocal
++
++import (
++	"net"
++	"net/netip"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"tailscale.com/control/controlclient"
++	"tailscale.com/ipn"
++	"tailscale.com/ipn/ipnauth"
++	"tailscale.com/net/controladdr"
++	"tailscale.com/tailcfg"
++	"tailscale.com/tsd"
++	"tailscale.com/types/key"
++	"tailscale.com/types/netmap"
++	"tailscale.com/types/persist"
++	"tailscale.com/util/must"
++)
++
++// The last address of the control server belongs to the profile. It is saved
++// once a network map has come, and it survives neither a logout, confirmed or
++// not, nor the end of the profile. (TailSocks desktop)
++func TestControlAddressOfProfile(t *testing.T) {
++	controladdr.Enable(func() bool { return true })
++	defer controladdr.Enable(func() bool { return false })
++	const host = "headscale.lan"
++	for _, end := range []string{"logout", "failed logout", "deleted profile", "logged out at the start"} {
++		t.Run(end, func(t *testing.T) {
++			varRoot := t.TempDir()
++			var cc controlclient.Client
++			var address *controladdr.Store // the newest control client's
++			b := newLocalBackendWithSysAndTestControl(t, false, tsd.NewSystem(), func(tb testing.TB, o controlclient.Options) controlclient.Client {
++				address = o.ControlAddress
++				mock := newClient(tb, o)
++				if end == "failed logout" {
++					cc = offlineControl{mock}
++				} else {
++					cc = mock
++				}
++				return cc
++			})
++			b.SetVarRoot(varRoot)
++			has := func(s *controladdr.Store) bool {
++				_, ok := s.Candidate(host)
++				return ok
++			}
++			prefs := ipn.NewPrefs()
++			prefs.ControlURL = "http://" + host + ":8080"
++			must.Do(b.Start(ipn.Options{UpdatePrefs: prefs}))
++			must.Get(b.EditPrefs(&ipn.MaskedPrefs{WantRunningSet: true, Prefs: ipn.Prefs{WantRunning: true}}))
++			if address == nil || has(address) {
++				t.Fatalf("a new account: %v", address)
++			}
++			server := netip.MustParseAddrPort("192.168.1.5:8080")
++			address.Resolved(host, []netip.Addr{server.Addr()})
++			address.Connected(net.TCPAddrFromAddrPort(server), key.NewMachine().Public())
++
++			p := (&persist.Persist{
++				PrivateNodeKey: key.NewNode(), NodeID: "n1",
++				UserProfile: tailcfg.UserProfile{ID: 1, LoginName: "user@example.com"},
++			}).View()
++			b.SetControlClientStatus(cc, controlclient.Status{LoggedIn: true, Persist: p})
++			id := b.CurrentProfile().ID()
++			path := filepath.Join(varRoot, "profile-data", string(id), controladdr.FileName)
++			saved := func() bool {
++				_, err := os.Stat(path)
++				return err == nil
++			}
++			if id == "" || saved() {
++				t.Fatalf("profile %q: it was saved without a network map", id)
++			}
++			b.SetControlClientStatus(cc, controlclient.Status{LoggedIn: true, InMapPoll: true, Persist: p, NetMap: &netmap.NetworkMap{
++				SelfNode: (&tailcfg.Node{
++					Name: "example.ts.net", User: 1, MachineAuthorized: true,
++					Addresses: []netip.Prefix{netip.MustParsePrefix("100.2.3.4/32")},
++				}).View(),
++			}})
++			if !saved() {
++				t.Fatal("it was not saved")
++			}
++
++			// A tailscaled that starts again finds it, as long as it is
++			// logged in.
++			must.Do(b.Start(ipn.Options{}))
++			if !has(address) {
++				t.Fatal("it was not read")
++			}
++			old := address
++			switch end {
++			case "logout":
++				must.Do(b.Logout(t.Context(), ipnauth.Self))
++			case "failed logout":
++				if err := b.Logout(t.Context(), ipnauth.Self); err == nil {
++					t.Fatal("the logout did not fail, so this proves nothing")
++				}
++			case "deleted profile":
++				must.Do(b.DeleteProfile(id))
++			case "logged out at the start": // it ended in the middle of a logout
++				must.Get(b.EditPrefs(&ipn.MaskedPrefs{LoggedOutSet: true, Prefs: ipn.Prefs{LoggedOut: true}}))
++				must.Do(b.Start(ipn.Options{}))
++			}
++			if saved() || has(address) {
++				t.Errorf("after it: saved %v, used %v", saved(), has(address))
++			}
++			if end == "failed logout" && has(old) {
++				t.Error("the same control client goes on using it")
++			}
++			must.Do(b.Start(ipn.Options{}))
++			if saved() || has(address) {
++				t.Errorf("started again: saved %v, used %v", saved(), has(address))
++			}
++		})
++	}
++}
+--- /dev/null
++++ b/net/controladdr/controladdr.go
+@@ -0,0 +1,270 @@
++// Package controladdr remembers the last address of an account's own control
++// server. (TailSocks desktop)
++//
++// While the TUN service blocks (docs/TUN.md in the desktop repository), DNS is
++// closed outside the tunnel, also for tailscaled. If the tunnel does not work
++// either, a control server that is given by its name is not found, and TUN
++// cannot come back by itself. Upstream saves the address only of a server with
++// a valid certificate and no private address.
++//
++// So this remembers where the server really was, and tries it there once every
++// ordinary way to look its name up has failed, and only while the service says
++// that its block is on. It is a candidate and nothing more: the name stays in
++// the Host header and in TLS, and the certificate and the Noise key are
++// checked as always. Nothing about it is cached, so each connection asks the
++// ordinary ways first.
++//
++// One check is added for the candidate. A private address belongs to somebody
++// else in another network, and an http:// server's Noise key comes over plain
++// HTTP from whoever answers. So the address is remembered with the key that
++// the server proved there, and a server that shows another one is refused
++// before it gets anything else. That protects against everyone who took the
++// address over later. It does not protect if the first answer was forged: then
++// the forger's address and key are what was remembered.
++package controladdr
++
++import (
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io/fs"
++	"net"
++	"net/netip"
++	"net/url"
++	"os"
++	"slices"
++	"strings"
++	"sync"
++	"sync/atomic"
++
++	"tailscale.com/atomicfile"
++	"tailscale.com/types/key"
++	"tailscale.com/types/logger"
++)
++
++// FileName is in the folder of the account's profile.
++const FileName = "control-address.json"
++
++var blocked atomic.Pointer[func() bool]
++
++// Enable turns all of this on. f says whether the service's block is on now.
++// It may take some seconds, and must return false if that is not known.
++// cmd/tailscaled calls it at its start, and only if the service blocks.
++func Enable(f func() bool) { blocked.Store(&f) }
++
++// Blocked reports what Enable's function says now, or false without one.
++func Blocked() bool {
++	f := blocked.Load()
++	return f != nil && (*f)()
++}
++
++// record is the file.
++type record struct {
++	URL     string            `json:"url"` // from normalize
++	Address netip.Addr        `json:"address"`
++	Key     key.MachinePublic `json:"key"` // the Noise key that the server proved there
++}
++
++func (r record) valid(url string) bool {
++	return r.URL == url && r.Address.IsValid() && !r.Address.IsUnspecified() && !r.Address.IsMulticast() && !r.Key.IsZero()
++}
++
++// Store is for one control client. A nil Store does nothing.
++type Store struct {
++	url, host string
++	logf      logger.Logf
++
++	mu       sync.Mutex
++	last     record       // not valid without one
++	resolved []netip.Addr // what an ordinary lookup found last
++	offered  bool         // the last lookup got the candidate
++	proven   bool         // last is from a connection of this Store
++	saved    string       // where last was written
++	failed   bool         // it could not be, and the caller knows
++}
++
++// New returns nil unless this is turned on and the server is the account's
++// own, given by a name.
++func New(serverURL string, logf logger.Logf) *Store {
++	if blocked.Load() == nil {
++		return nil
++	}
++	u, host, ok := normalize(serverURL)
++	if !ok {
++		return nil
++	}
++	return &Store{url: u, host: host, logf: logf}
++}
++
++// normalize returns the scheme, the name and the port as one text.
++func normalize(serverURL string) (text, host string, ok bool) {
++	u, err := url.Parse(serverURL)
++	if err != nil {
++		return "", "", false
++	}
++	port := u.Port()
++	switch scheme := strings.ToLower(u.Scheme); {
++	case port != "" && (scheme == "http" || scheme == "https"):
++	case scheme == "http":
++		port = "80"
++	case scheme == "https":
++		port = "443"
++	default:
++		return "", "", false
++	}
++	host = lower(u.Hostname())
++	if _, err := netip.ParseAddr(host); err == nil || host == "" {
++		return "", "", false // it needs no lookup
++	}
++	if host == "tailscale.com" || strings.HasSuffix(host, ".tailscale.com") {
++		return "", "", false // upstream's own ways find these
++	}
++	return strings.ToLower(u.Scheme) + "://" + net.JoinHostPort(host, port), host, true
++}
++
++func lower(host string) string { return strings.ToLower(strings.TrimSuffix(host, ".")) }
++
++// Load reads what an earlier tailscaled remembered for this account. One for
++// another server is not used.
++func (s *Store) Load(path string) {
++	if s == nil {
++		return
++	}
++	b, err := os.ReadFile(path)
++	if errors.Is(err, fs.ErrNotExist) {
++		return
++	}
++	var r record
++	if err == nil {
++		err = json.Unmarshal(b, &r)
++	}
++	if err == nil && r.URL == s.url && !r.valid(s.url) {
++		err = errors.New("it makes no sense")
++	}
++	if err != nil {
++		s.logf("controladdr: the last address of the control server cannot be used: %s: %v", path, err)
++		return
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if r.valid(s.url) && !s.last.valid(s.url) {
++		s.last = r
++	}
++}
++
++// Resolved is called when an ordinary lookup has found host.
++func (s *Store) Resolved(host string, ips []netip.Addr) {
++	if s == nil || lower(host) != s.host {
++		return
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	s.resolved, s.offered = slices.Clone(ips), false
++}
++
++// Connected is called when the server at remote has proved that it has the
++// key. Only an address that an ordinary lookup found is remembered: remote can
++// also be a proxy, or come from elsewhere.
++func (s *Store) Connected(remote net.Addr, serverKey key.MachinePublic) {
++	if s == nil || remote == nil {
++		return
++	}
++	ipp, err := netip.ParseAddrPort(remote.String())
++	if err != nil {
++		return
++	}
++	r := record{URL: s.url, Address: ipp.Addr().Unmap().WithZone(""), Key: serverKey}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.offered || !r.valid(s.url) || !slices.Contains(s.resolved, r.Address) {
++		return
++	}
++	if r != s.last {
++		s.last, s.saved = r, ""
++	}
++	s.proven = true
++}
++
++func (s *Store) remembered() (r record, ok bool) {
++	if s == nil {
++		return r, false
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.last, s.last.valid(s.url)
++}
++
++// Ready reports whether Candidate would return something for the server.
++func (s *Store) Ready() bool {
++	_, ok := s.remembered()
++	return ok && Blocked()
++}
++
++// Candidate is asked for host once every ordinary lookup has failed.
++func (s *Store) Candidate(host string) (netip.Addr, bool) {
++	r, ok := s.remembered()
++	if !ok || lower(host) != s.host || !Blocked() {
++		return netip.Addr{}, false
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.last != r {
++		return netip.Addr{}, false // forgotten meanwhile, or a newer one
++	}
++	s.offered = true
++	s.logf("controladdr: the control server's name was not found, and the block is on; trying its last address %v", r.Address)
++	return r.Address, true
++}
++
++// CheckKey checks the key that a server has sent when it was asked for it, and
++// that it has not proved yet.
++func (s *Store) CheckKey(serverKey key.MachinePublic) error {
++	if s == nil {
++		return nil
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if !s.offered || s.last.valid(s.url) && serverKey == s.last.Key {
++		return nil
++	}
++	return fmt.Errorf("at the last address of the control server there is a server with another key, so it is not used; "+
++		"if the key of your server was changed, its name must be found first: select no exit node, or turn TUN off (%v)", s.last.Address)
++}
++
++// Save writes the address to path, if a connection of this Store has proved it
++// and it is not there yet. After an error it tries again, but returns only the
++// first error until it has worked: it is called for every network map.
++func (s *Store) Save(path string) error {
++	if s == nil {
++		return nil
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if !s.proven || s.saved == path {
++		return nil
++	}
++	b, err := json.Marshal(s.last)
++	if err == nil {
++		err = atomicfile.WriteFile(path, b, 0600)
++	}
++	if err != nil {
++		if s.failed {
++			return nil
++		}
++		s.failed = true
++		return err
++	}
++	s.saved, s.failed = path, false
++	return nil
++}
++
++// Forget forgets everything, such as after a logout. A key that a candidate
++// has sent before that is still refused.
++func (s *Store) Forget() {
++	if s == nil {
++		return
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	s.last, s.resolved, s.proven, s.saved = record{}, nil, false, ""
++}
+--- /dev/null
++++ b/net/controladdr/controladdr_test.go
+@@ -0,0 +1,232 @@
++package controladdr
++
++import (
++	"net"
++	"net/netip"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"tailscale.com/types/key"
++)
++
++// enable turns it on for a test. The block is on while *on is true.
++func enable(t *testing.T, on *bool) {
++	t.Helper()
++	old := blocked.Load()
++	t.Cleanup(func() { blocked.Store(old) })
++	Enable(func() bool { return *on })
++}
++
++func tcp(s string) net.Addr { return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(s)) }
++
++func TestNormalize(t *testing.T) {
++	for in, want := range map[string]string{
++		"http://Headscale.lan:8080":          "http://headscale.lan:8080",
++		"http://headscale.lan":               "http://headscale.lan:80",
++		"HTTPS://h.example./":                "https://h.example:443",
++		"https://h.example:8443":             "https://h.example:8443",
++		"http://headscale":                   "http://headscale:80", // a Docker name
++		"http://192.168.1.5:8080":            "",
++		"http://[fd00::1]":                   "",
++		"https://controlplane.tailscale.com": "",
++		"https://login.tailscale.com":        "",
++		"https://mytailscale.com":            "https://mytailscale.com:443",
++		"ftp://h.example":                    "",
++		"":                                   "",
++	} {
++		if got, _, _ := normalize(in); got != want {
++			t.Errorf("%q: %q, want %q", in, got, want)
++		}
++	}
++}
++
++func TestOffWithoutTheService(t *testing.T) {
++	if s := New("http://headscale.lan:8080", t.Logf); s != nil {
++		t.Fatal("it is on without Enable")
++	}
++	var s *Store // nothing may panic
++	s.Load("x")
++	s.Resolved("headscale.lan", nil)
++	s.Connected(tcp("192.0.2.1:80"), key.NewMachine().Public())
++	s.Forget()
++	if _, ok := s.Candidate("headscale.lan"); ok || s.Ready() || s.CheckKey(key.MachinePublic{}) != nil || s.Save("/nowhere/x") != nil {
++		t.Error("a nil Store does something")
++	}
++}
++
++func TestRemember(t *testing.T) {
++	on := true
++	enable(t, &on)
++	const url, host = "http://headscale.lan:8080", "headscale.lan"
++	private, other := netip.MustParseAddr("192.168.1.5"), netip.MustParseAddr("192.168.1.6")
++	serverKey, otherKey := key.NewMachine().Public(), key.NewMachine().Public()
++	path := filepath.Join(t.TempDir(), FileName)
++
++	s := New(url, t.Logf)
++	none := func(when string) {
++		t.Helper()
++		if ip, ok := s.Candidate(host); ok {
++			t.Errorf("%s: %v is used", when, ip)
++		}
++	}
++	none("at first")
++	s.Connected(tcp("192.168.1.5:8080"), serverKey)
++	none("an address that no lookup found, such as a proxy's")
++	s.Resolved("other.lan", []netip.Addr{private})
++	s.Connected(tcp("192.168.1.5:8080"), serverKey)
++	none("another name")
++	s.Resolved(host, []netip.Addr{other, private})
++	none("found, but not connected")
++	if err := s.Save(path); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := os.Stat(path); err == nil {
++		t.Fatal("it was saved before it has worked")
++	}
++
++	s.Connected(tcp("[::ffff:192.168.1.5]:8080"), serverKey)
++	on = false
++	none("the block is off")
++	if s.Ready() {
++		t.Error("it is ready while the block is off")
++	}
++	on = true
++	for _, name := range []string{"headscale.lan", "Headscale.LAN."} {
++		if ip, ok := s.Candidate(name); !ok || ip != private || !s.Ready() {
++			t.Errorf("%s: %v, %v", name, ip, ok)
++		}
++	}
++	if _, ok := s.Candidate("derp.lan"); ok {
++		t.Error("it is used for another name")
++	}
++
++	// With the candidate only the key that was proven there counts.
++	if err := s.CheckKey(serverKey); err != nil {
++		t.Errorf("the server's own key: %v", err)
++	}
++	if err := s.CheckKey(otherKey); err == nil || !strings.Contains(err.Error(), "another key") {
++		t.Errorf("another key: %v", err)
++	}
++	if err := s.CheckKey(key.MachinePublic{}); err == nil {
++		t.Error("a server without a key was accepted")
++	}
++	// A connection that began with the candidate changes nothing.
++	s.Connected(tcp("192.168.1.6:8080"), otherKey)
++	if ip, ok := s.Candidate(host); !ok || ip != private {
++		t.Errorf("after a connection to the candidate: %v, %v", ip, ok)
++	}
++	s.Resolved(host, []netip.Addr{other})
++	if err := s.CheckKey(otherKey); err != nil {
++		t.Errorf("after an ordinary lookup a new key is no error: %v", err)
++	}
++
++	if err := s.Save(path); err != nil {
++		t.Fatal(err)
++	}
++	// Windows has no such mode.
++	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
++		t.Errorf("the file: %v, %v", fi, err)
++	}
++	if err := os.Remove(path); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.Save(path); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := os.Stat(path); err == nil {
++		t.Error("it is written again without a change")
++	}
++	s.Connected(tcp("192.168.1.6:8080"), otherKey) // the server has moved
++	if err := s.Save(path); err != nil {
++		t.Fatal(err)
++	}
++
++	// The next tailscaled, and other servers. One that was only loaded is
++	// not written into another account's folder.
++	for u, want := range map[string]bool{
++		url: true, "http://headscale.lan": false, "https://headscale.lan:8080": false, "http://other.lan:8080": false,
++	} {
++		s := New(u, t.Logf)
++		s.Load(path)
++		ip, ok := s.Candidate(s.host)
++		if ok != want || want && (ip != other || s.CheckKey(otherKey) != nil || s.CheckKey(serverKey) == nil) {
++			t.Errorf("%s: %v, %v", u, ip, ok)
++		}
++		again := filepath.Join(t.TempDir(), FileName)
++		if err := s.Save(again); err != nil {
++			t.Error(err)
++		}
++		if _, err := os.Stat(again); err == nil {
++			t.Errorf("%s: what was only read was written elsewhere", u)
++		}
++	}
++
++	// A logout. A key that the candidate sends after it is refused too.
++	if _, ok := s.Candidate(host); !ok {
++		t.Fatal("no candidate")
++	}
++	s.Forget()
++	none("after a logout")
++	if s.CheckKey(otherKey) == nil || s.CheckKey(key.MachinePublic{}) == nil {
++		t.Error("the candidate's key is accepted after a logout")
++	}
++	if err := os.Remove(path); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.Save(path); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := os.Stat(path); err == nil {
++		t.Error("it was saved again after a logout")
++	}
++}
++
++func TestLoadDamaged(t *testing.T) {
++	on := true
++	enable(t, &on)
++	good := `{"url":"http://headscale.lan:8080","address":"%","key":"` + key.NewMachine().Public().String() + `"}`
++	for name, text := range map[string]string{
++		"nothing": "", "text": "x", "no key": `{"url":"http://headscale.lan:8080","address":"192.168.1.5"}`,
++		"no address":        strings.Replace(good, "%", "", 1),
++		"any address":       strings.Replace(good, "%", "0.0.0.0", 1),
++		"multicast address": strings.Replace(good, "%", "224.0.0.1", 1),
++	} {
++		path := filepath.Join(t.TempDir(), FileName)
++		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
++			t.Fatal(err)
++		}
++		logged := false
++		s := New("http://headscale.lan:8080", func(string, ...any) { logged = true })
++		s.Load(path)
++		if _, ok := s.Candidate("headscale.lan"); ok || !logged {
++			t.Errorf("%s: used %v, logged %v", name, ok, logged)
++		}
++	}
++}
++
++// The same error, such as a full disk, is not told again and again.
++func TestSaveFails(t *testing.T) {
++	on := true
++	enable(t, &on)
++	s := New("http://headscale.lan", t.Logf)
++	s.Resolved("headscale.lan", []netip.Addr{netip.MustParseAddr("192.168.1.5")})
++	s.Connected(tcp("192.168.1.5:80"), key.NewMachine().Public())
++	path := filepath.Join(t.TempDir(), "missing", FileName)
++	if err := s.Save(path); err == nil {
++		t.Fatal("no error")
++	}
++	if err := s.Save(path); err != nil {
++		t.Errorf("the second time: %v", err)
++	}
++	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.Save(path); err != nil {
++		t.Errorf("it was not tried again: %v", err)
++	}
++	if _, err := os.Stat(path); err != nil {
++		t.Error(err)
++	}
++}
+--- a/net/dnscache/dnscache.go
++++ b/net/dnscache/dnscache.go
+@@ -149,6 +149,14 @@
+ 	// be added to all log messages printed with this logger.
+ 	Logf logger.Logf
+ 
++	// LastAddress, if non-nil, is told what the ordinary lookups find, and
++	// asked once all of them have failed. Its answer is not cached. TailSocks
++	// desktop; see net/controladdr.
++	LastAddress interface {
++		Resolved(host string, ips []netip.Addr)
++		Candidate(host string) (netip.Addr, bool)
++	}
++
+ 	sf singleflight.Group[string, ipRes]
+ 
+ 	mu      syncs.Mutex
+@@ -337,6 +345,11 @@
+ 				}
+ 			}
+ 			r.dlogf("error resolving %q: %v", host, res.Err)
++			if r.LastAddress != nil { // TailSocks desktop
++				if ip, ok := r.LastAddress.Candidate(host); ok {
++					return ip, zaddr, []netip.Addr{ip}, nil
++				}
++			}
+ 			return zaddr, zaddr, nil, res.Err
+ 		}
+ 		r := res.Val
+@@ -440,6 +453,9 @@
+ 	// Unmap everything; LookupNetIP can return mapped addresses (see #5698)
+ 	for i := range ips {
+ 		ips[i] = ips[i].Unmap()
++	}
++	if r.LastAddress != nil && (src == srcForward || src == srcCloud) { // TailSocks desktop
++		r.LastAddress.Resolved(host, ips)
+ 	}
+ 
+ 	have4 := false
+--- /dev/null
++++ b/net/dnscache/tailsocks_last_address_test.go
+@@ -0,0 +1,87 @@
++package dnscache
++
++import (
++	"context"
++	"errors"
++	"net/netip"
++	"slices"
++	"testing"
++)
++
++// lastAddress records what it is told.
++type lastAddress struct {
++	asked    int
++	resolved []netip.Addr
++	has      bool
++}
++
++var (
++	lastIP   = netip.MustParseAddr("192.168.1.5")
++	lookedUp = netip.MustParseAddr("192.168.1.9")
++	publicIP = netip.MustParseAddr("192.0.2.9")
++)
++
++func (l *lastAddress) Resolved(_ string, ips []netip.Addr) { l.resolved = slices.Clone(ips) }
++
++func (l *lastAddress) Candidate(string) (netip.Addr, bool) {
++	l.asked++
++	return lastIP, l.has
++}
++
++// The last address is only for when nothing else has an answer, and it stays
++// out of the cache. (TailSocks desktop)
++func TestLastAddressComesLast(t *testing.T) {
++	errDNS, errFallback := errors.New("no DNS"), errors.New("no fallback")
++	l := &lastAddress{has: true}
++	var dns, fallback []netip.Addr
++	r := &Resolver{
++		UseLastGood: true,
++		LastAddress: l,
++		LookupIPForTest: func(context.Context, string) ([]netip.Addr, error) {
++			if len(dns) == 0 {
++				return nil, errDNS
++			}
++			return slices.Clone(dns), nil
++		},
++		LookupIPFallback: func(context.Context, string) ([]netip.Addr, error) {
++			if len(fallback) == 0 {
++				return nil, errFallback
++			}
++			return slices.Clone(fallback), nil
++		},
++	}
++	lookup := func(when string, want netip.Addr, asked int) {
++		t.Helper()
++		ip, _, all, err := r.LookupIP(t.Context(), "headscale.lan")
++		if err != nil || ip != want || len(all) != 1 || l.asked != asked {
++			t.Errorf("%s: %v, %v, %v, asked %d times; want %v, %d", when, ip, all, err, l.asked, want, asked)
++		}
++	}
++	lookup("nothing else works", lastIP, 1)
++	dns = []netip.Addr{lookedUp}
++	lookup("DNS works again", lookedUp, 1)
++	if !slices.Equal(l.resolved, dns) {
++		t.Errorf("it was told of %v", l.resolved)
++	}
++	dns, l.resolved = nil, nil
++	fallback = []netip.Addr{netip.MustParseAddr("192.168.1.8")}
++	lookup("the fallback works", fallback[0], 1)
++	if l.resolved != nil {
++		t.Error("an answer of the fallback is no ordinary lookup")
++	}
++
++	// What the cache still has comes before it.
++	fallback, dns = nil, []netip.Addr{publicIP}
++	lookup("a public address", publicIP, 1)
++	dns = nil
++	for host, entry := range r.ipCache {
++		entry.expires = entry.expires.Add(-2 * r.ttl())
++		r.ipCache[host] = entry
++	}
++	lookup("the last good address", publicIP, 1)
++
++	r.ipCache, l.has = nil, false
++	if _, _, _, err := r.LookupIP(t.Context(), "headscale.lan"); !errors.Is(err, errFallback) || l.asked != 2 {
++		t.Errorf("without one: %v, asked %d times", err, l.asked)
++	}
++}

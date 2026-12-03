@@ -1,0 +1,26 @@
+# The DNS bridge, in Settings > DNS.
+dnsb-on = DNS bridge
+dnsb-hint = A DNS server on this computer for programs that take a DNS server as an address and port but cannot use a SOCKS5 proxy. It asks the resolver of the chosen account through that account's SOCKS5 proxy: the names of its tailnet, split DNS, and everything else through its exit node, if one is set. If the account is stopped or not connected, it answers with an error and asks nobody else.
+dnsb-state-off = Off
+dnsb-state-starting = Starting
+dnsb-state-on = On at { $address }
+dnsb-state-error = Not listening: { $reason }
+dnsb-state-unknown = State unknown
+dnsb-unknown = Not known: TailSocks does not say
+dnsb-choose = Choose an account first
+dnsb-account = DNS bridge account
+dnsb-account-hint = Whose resolver the bridge asks. The SOCKS5 proxy of this account is the only way the bridge connects anywhere.
+dnsb-account-none = Not chosen
+dnsb-account-gone = Removed account
+dnsb-address = DNS bridge address
+dnsb-address-hint = Where the bridge listens. 127.0.0.1 is this computer alone. Another address lets the devices of that network use the bridge, which has no password.
+dnsb-outside = Devices of the network can use this bridge. It has no password.
+dnsb-port = DNS bridge port
+dnsb-port-hint = It stays as you choose it and never changes by itself. If another program uses it, the bridge shows an error with the reason.
+dnsb-port-bad = The port is a number from 1 to 65535.
+dnsb-copy = Address for programs
+dnsb-copy-hint = Enter this in a program that takes a DNS server as an address and port.
+dnsb-copy-button = Copy
+dnsb-queries = DNS bridge queries
+dnsb-queries-hint = How many queries the bridge has had since TailSocks started, and how many of them it answered with an error itself because the account could not be used.
+dnsb-queries-line = { $queries } queries, { $failures } failed

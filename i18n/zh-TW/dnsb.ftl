@@ -1,0 +1,26 @@
+# DNS 橋，位於「設定 > DNS」。
+dnsb-on = DNS 橋
+dnsb-hint = 這台電腦上的 DNS 伺服器，供能把 DNS 伺服器設成「位址和連接埠」、但不能使用 SOCKS5 代理的程式使用。它透過所選帳號的 SOCKS5 代理向該帳號的解析器查詢：tailnet 的名稱和 split DNS 照常解析，其餘的經它的 exit node（如已設定）。帳號已停止或未連線時，它會回傳錯誤，不會去問別處。
+dnsb-state-off = 已關閉
+dnsb-state-starting = 正在啟動
+dnsb-state-on = 已開啟：{ $address }
+dnsb-state-error = 未監聽：{ $reason }
+dnsb-state-unknown = 狀態未知
+dnsb-unknown = 未知：TailSocks 沒有告知
+dnsb-choose = 請先選擇帳號
+dnsb-account = DNS 橋帳號
+dnsb-account-hint = 橋向誰的解析器查詢。該帳號的 SOCKS5 代理是橋連線任何地方的唯一途徑。
+dnsb-account-none = 未選擇
+dnsb-account-gone = 已刪除的帳號
+dnsb-address = DNS 橋位址
+dnsb-address-hint = 橋監聽的位址。127.0.0.1 僅限這台電腦。換成別的位址，那個網路裡的裝置就能使用這座橋，而橋沒有密碼。
+dnsb-outside = 該網路裡的裝置可以使用這座橋。它沒有密碼。
+dnsb-port = DNS 橋連接埠
+dnsb-port-hint = 保持您選的值，不會自行改變。如果被其他程式佔用，會顯示錯誤並說明原因。
+dnsb-port-bad = 連接埠是 1 到 65535 之間的數字。
+dnsb-copy = 給程式用的位址
+dnsb-copy-hint = 填入能把 DNS 伺服器設成「位址和連接埠」的程式中。
+dnsb-copy-button = 複製
+dnsb-queries = DNS 橋查詢
+dnsb-queries-hint = 自 TailSocks 啟動以來橋收到的查詢數，以及因帳號無法使用而由橋自己回傳錯誤的數量。
+dnsb-queries-line = { $queries } 次查詢，{ $failures } 次失敗

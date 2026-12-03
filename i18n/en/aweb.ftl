@@ -1,0 +1,22 @@
+# Messages start with "aweb-". They are about the pages of Tailscale's website.
+aweb-title = Tailscale's website
+aweb-intro = Some things only work on Tailscale's website. A page opens in your browser when you click it.
+aweb-account = Check there that it's the right tailnet: the browser has its own login, not this profile.
+aweb-billing = Billing and plan
+aweb-billing-info = The plan, invoices and payment details.
+aweb-identity = Identity provider
+aweb-identity-info = How people log in to the tailnet, for example with Google, Microsoft, GitHub or Okta.
+aweb-policy = Tailscale's policy editor
+aweb-policy-info = Tailscale's own editor for rules, groups and tags. TailSocks doesn't check what you save there. You can also edit the policy here, under “Policy”.
+aweb-lock = Tailnet Lock
+aweb-lock-info = With Tailnet Lock, new devices must be signed by a device that you trust.
+aweb-apps = App integrations
+aweb-apps-info = Connections to other services, for example Slack or GitHub.
+aweb-general = General settings
+aweb-general-info = The general settings of the tailnet.
+aweb-dns = Name of the tailnet
+aweb-dns-info = The name that ends in .ts.net can only be changed on the website.
+aweb-owner = Transfer ownership
+aweb-owner-info = The Owner role can only be given to somebody else on the website.
+aweb-update = Update on Tailscale's website
+aweb-update-info = The API can't update a device. This opens its page in your browser; the link has the device's address. “Start update” is there if auto-updates are on for it, it's online and it's not a Mac.

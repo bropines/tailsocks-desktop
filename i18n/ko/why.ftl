@@ -1,0 +1,44 @@
+# Messages start with "why-", and the rest is a code of go/internal/protocol/reasons.go, in its order.
+# The layer's own words are shown too, so these must not say more than the code does.
+
+why-disk = 디스크에 남은 공간이 없습니다
+why-port = 계정의 포트가 사용 중이거나 허용되지 않습니다
+why-closing = 포트를 네트워크에 대해 닫을 수 없어 시작하지 않습니다
+why-byedpi = ByeDPI가 시작되지 않으며 계정은 ByeDPI 없이는 시작하지 않습니다
+why-byedpi_program = ByeDPI 프로그램을 사용할 수 없습니다
+why-byedpi_stop = ByeDPI를 종료할 수 없었습니다
+why-byedpi_start = ByeDPI를 시작할 수 없었습니다
+why-byedpi_ended = ByeDPI가 저절로 종료되었습니다
+why-byedpi_process = 어떤 ByeDPI가 실행 중인지 확실하지 않아 아무것도 시작하지 않습니다
+why-control_password = 제어 서버용 프록시의 비밀번호를 다시 입력하세요
+why-proxy_password = 프록시 비밀번호를 사용할 수 없습니다. 새로 설정하거나 제거하세요
+why-kill_switch = 킬 스위치가 허용하는 네트워크를 사용할 수 없습니다
+why-core_start = tailscaled를 시작할 수 없었습니다
+why-core_ended = tailscaled가 저절로 종료되었습니다
+why-core_silent = tailscaled가 실행 중이지만 응답하지 않습니다
+why-core_status = 기기 목록을 읽을 수 없습니다
+why-core_unknown = 이 TailSocks의 tailscaled가 아닌 다른 tailscaled일 수 있습니다
+why-process = 어떤 tailscaled가 실행 중인지 확실하지 않아 아무것도 시작하지 않습니다
+why-stop = tailscaled를 중지할 수 없었습니다
+why-reach_write = tailnet용 설정 파일을 쓸 수 없습니다
+why-stop_save = 중지를 저장할 수 없었습니다
+why-reach_stop = 네트워크에 아직 열려 있는 것이 있을 수 있으며 계정을 중지할 수 없었습니다
+why-restart_core = tailscaled의 프로그램이 달라서 tailscaled를 한 번 다시 시작합니다
+why-restart_ports = 포트가 바뀌어서 tailscaled를 한 번 다시 시작합니다
+why-logs = 이 네트워크는 로그를 요구하지만 TailSocks는 로그를 절대 업로드하지 않습니다
+why-login = 로그인이 아직 되지 않았습니다
+why-folder = 폴더가 없거나 사용할 수 없습니다
+why-folder_none = 다운로드 폴더를 알 수 없습니다. 폴더를 선택하세요
+why-file_list = 파일 목록을 읽을 수 없습니다
+why-file = 이 파일을 보낼 수 없습니다
+why-file_changed = 보내는 동안 파일이 변경되었습니다
+why-file_name = 기기가 이 파일 이름을 받아들이지 않습니다
+why-refused = 기기가 사용자의 파일을 받지 않거나 Taildrop이 꺼져 있습니다
+why-not_allowed = 이 기기로는 파일을 보낼 수 없습니다
+why-connection = 기기에 연결되어 있지 않거나 연결이 끊어졌습니다
+why-device_silent = 기기가 더 이상 응답하지 않습니다
+why-stopped = 계정이 중지되었거나 다시 시작되었습니다
+why-disconnected = 계정의 연결이 끊어졌습니다
+why-logged_out = 계정이 로그아웃되었습니다
+why-ended = 파일을 보내기 전에 TailSocks가 종료되었습니다
+why-incomplete = 파일이 전체가 도착하지 않았습니다

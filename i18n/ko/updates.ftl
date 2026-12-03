@@ -1,0 +1,65 @@
+# Messages start with "updates-".
+updates-title = 새 버전
+updates-on-launch = 실행할 때 새 버전 확인
+updates-on-launch-not-here-short = 이 TailSocks에는 해당 없음, 버튼으로만 확인
+updates-on-launch-not-here = 이 TailSocks는 실행할 때 확인하지 않습니다: 자체 데이터 폴더가 있거나, 시작할 때 설정을 읽을 수 없었거나, 다른 것이 이미 실행 중이었습니다. 버튼으로는 언제든 확인할 수 있습니다.
+updates-kill-switch-short = 킬 스위치 때문에 버튼으로만 확인
+updates-kill-switch = 계정의 킬 스위치가 켜져 있는 동안에는 TailSocks가 실행할 때 확인하지 않습니다. 질문이 exit node를 우회하기 때문입니다. 버튼을 클릭할 때만 확인합니다.
+updates-betas = 베타 버전
+updates-betas-hint = 베타는 정식 출시 전에 테스트용으로 나오는 다음 버전의 빌드입니다. 일부가 작동하지 않을 수 있습니다. 되돌리려면 이 옵션을 끄고 다음 안정 버전이 나오면 설치하세요.
+updates-privacy = TailSocks는 GitHub(api.github.com)에 문의합니다. 그러면 GitHub에 이 컴퓨터의 IP 주소가 보이며, 프록시가 있으면 프록시의 주소가 보입니다. 이 프록시가 계정 자체의 프록시가 아닌 한 질문은 계정의 exit node를 거치지 않습니다. 아무것도 다운로드하거나 설치하지 않습니다.
+updates-route = GitHub로 가는 경로
+updates-route-hint = 자동: TailSocks가 시작될 때 지정된 프록시 변수, 그다음 읽을 수 있으면 시스템 프록시(macOS, Windows, GNOME)를 사용합니다. 프록시 스크립트(PAC)는 지원하지 않습니다. 작동하지 않는 경로가 직접 문의로 바뀌는 일은 없습니다.
+updates-route-direct = 프록시 없음
+updates-route-proxy = 프록시 { $proxy } 경유
+updates-route-bad = GitHub로 가는 경로를 사용할 수 없어 아무것도 문의하지 않습니다: { $reason }
+updates-route-used = 현재 사용 중
+updates-route-proxy-env = 프록시 { $proxy } 경유 (변수에서)
+updates-route-proxy-system = 프록시 { $proxy } 경유 (시스템에서)
+updates-route-proxy-account = 프록시 { $proxy } 경유 (계정의)
+updates-route-proxy-custom = 프록시 { $proxy } 경유 (직접 입력한 주소)
+updates-route-system-none = 시스템에 GitHub용 프록시가 없습니다: 프록시 없음
+updates-way-auto = 자동
+updates-way-system = 시스템 프록시
+updates-way-account = 계정 경유
+updates-way-direct = 프록시 없음
+updates-way-custom = 직접 입력한 주소
+updates-route-account = 계정
+updates-route-account-hint = 이 계정의 HTTP 포트를 사용합니다. 계정이 켜져 있어야 하고 프록시에 비밀번호가 없어야 합니다.
+updates-route-no-accounts = 계정이 없습니다
+updates-route-address = 주소
+updates-route-address-hint = 호스트와 포트가 있는 http://, https://, socks5:// 또는 socks5h://. 예: socks5h://127.0.0.1:1080
+updates-route-unknown = 프록시를 사용하는지 알 수 없습니다: { $reason }
+updates-check = 지금 확인
+updates-checking = GitHub에 문의하는 중…
+updates-new = 새 버전: { $version }
+updates-new-beta = 새 베타 버전: { $version }
+updates-current = 더 새로운 릴리스가 없습니다.
+updates-current-betas = 더 새로운 릴리스나 베타가 없습니다.
+# GitHub says the same if it does not show the repository at all.
+updates-none = GitHub에 TailSocks 릴리스가 표시되지 않습니다.
+updates-none-stable = GitHub에 TailSocks 안정 릴리스가 표시되지 않습니다.
+updates-limited = GitHub가 당분간 이 주소의 질문에 더 응답하지 않습니다. 나중에 다시 시도하세요.
+updates-limited-until = { $minutes ->
+        [one] GitHub가 당분간 이 주소의 질문에 더 응답하지 않습니다. { $minutes }분 후에 다시 시도하세요.
+       *[other] GitHub가 당분간 이 주소의 질문에 더 응답하지 않습니다. { $minutes }분 후에 다시 시도하세요.
+    }
+updates-refused = GitHub가 질문에 응답하지 않았습니다. 상태는 { $status }입니다.
+updates-broken = GitHub의 응답을 이해할 수 없어 새 버전이 있는지 알 수 없습니다.
+updates-failed = GitHub에 연결할 수 없어 새 버전이 있는지 알 수 없습니다.
+updates-unknown = 확인에 실패하여 새 버전이 있는지 알 수 없습니다.
+updates-unknown-short = 있는지 알 수 없음
+updates-details = 새로운 기능
+updates-release = 새 버전 정보
+updates-later = 나중에
+updates-no-notes = 이 릴리스에는 설명이 없습니다.
+updates-page-hint = 릴리스 페이지가 브라우저에서 열립니다. 그곳에서 직접 새 버전을 다운로드하고 설치하세요.
+updates-page = 페이지 열기
+updates-skip = 이 버전 건너뛰기
+updates-close = 닫기
+updates-skipped = 이 버전은 실행할 때 알리지 않습니다
+updates-unskip = 다시 알리기
+updates-stop-line = 프로그램 파일을 교체하기 전에 하세요
+updates-stop = 중지하고 종료
+updates-stop-hint = 종료만 하면 계정과 백그라운드 프로그램이 계속 실행되어 이전 파일을 계속 사용합니다. 이 버튼은 모든 것을 중지합니다. 그런 다음 파일을 교체하고 새 버전을 시작하세요: 직접 끄지 않은 계정은 다시 시작됩니다.
+updates-stop-offline = 백그라운드 프로그램에 연결되어 있지 않으면 아무것도 중지할 수 없으며 계정이 계속 실행 중일 수 있습니다. 먼저 연결을 고치세요.

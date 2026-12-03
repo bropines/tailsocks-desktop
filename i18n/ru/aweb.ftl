@@ -1,0 +1,22 @@
+# Messages start with "aweb-". They are about the pages of Tailscale's website.
+aweb-title = Сайт Tailscale
+aweb-intro = Кое-что можно сделать только на сайте Tailscale. Страница откроется в браузере, когда вы её нажмёте.
+aweb-account = Проверьте там, та ли это сеть: в браузере свой вход, а не этот профиль.
+aweb-billing = Оплата и тариф
+aweb-billing-info = Тариф, счета и платёжные данные.
+aweb-identity = Вход в сеть
+aweb-identity-info = Через что люди входят в tailnet, например Google, Microsoft, GitHub или Okta.
+aweb-policy = Редактор политики Tailscale
+aweb-policy-info = Собственный редактор Tailscale для правил, групп и тегов. TailSocks не проверяет то, что вы сохраняете там. Политику можно менять и здесь, на вкладке «Политика».
+aweb-lock = Tailnet Lock
+aweb-lock-info = С Tailnet Lock новые устройства должно подписать устройство, которому вы доверяете.
+aweb-apps = Интеграции
+aweb-apps-info = Связь с другими сервисами, например Slack или GitHub.
+aweb-general = Общие настройки
+aweb-general-info = Общие настройки tailnet.
+aweb-dns = Имя сети
+aweb-dns-info = Имя, которое заканчивается на .ts.net, можно сменить только на сайте.
+aweb-owner = Передать владение
+aweb-owner-info = Роль владельца можно передать только на сайте.
+aweb-update = Обновить на сайте Tailscale
+aweb-update-info = Через API устройство не обновить. Его страница откроется в браузере, в ссылке будет адрес устройства. «Start update» там есть, если на устройстве включены автообновления, оно в сети и это не Mac.

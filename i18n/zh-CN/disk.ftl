@@ -1,0 +1,25 @@
+# 将 WebDAV 代理连接为磁盘：文件 → 共享文件夹 → 其他程序。
+disk = 磁盘
+disk-connect = 连接
+disk-disconnect = 断开
+disk-open = 打开
+disk-not-connected = 未连接
+disk-checking = 正在检查…
+disk-working = 正在处理…
+disk-info = 共享文件夹会成为这台电脑上的一个磁盘，任何程序都能使用。密码由 TailSocks 直接交给系统，不会显示或保存。如果代理已关闭，会在同样的询问之后先打开它。
+disk-info-mac = macOS 会像 Finder 的“连接服务器”一样挂载到 /Volumes。它显示在 Finder 的“位置”中。
+disk-info-linux = 由 gvfs 挂载，和文件管理器使用 dav:// 时一样。程序可在 /run/user/…/gvfs 中找到它。
+disk-info-windows = WinFsp 会把它显示为一个盘符。WinFsp 是需要你自己安装的免费程序。
+disk-missing-gio = 缺少 gio：请安装 gvfs
+disk-missing-winfsp = 未安装 WinFsp
+disk-missing-helper = 应用旁边缺少 tailsocks-mount.exe
+disk-missing-system = 此系统无法将其连接为磁盘
+disk-winfsp = WinFsp
+disk-winfsp-info = 打开其官方页面 winfsp.dev。在那里安装 WinFsp 后再回来。TailSocks 自己不安装任何东西。
+disk-winfsp-get = 下载…
+disk-auto = 账户停止时断开
+disk-auto-info = 关闭代理和退出 TailSocks 时也会断开。保持连接的磁盘在账户再次运行前无法使用。
+disk-auto-failed = 磁盘未能断开：{ $reason }
+disk-write-failed = 磁盘上的最后一次更改未到达设备：{ $reason }
+disk-force = 仍然断开
+disk-force-info = 有程序仍打开着磁盘上的文件，或其更改尚未发送。现在断开可能会丢失这些更改。

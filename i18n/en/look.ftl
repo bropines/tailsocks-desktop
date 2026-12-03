@@ -1,0 +1,15 @@
+look-icon = App icon
+look-icon-hint = Some systems show it at once, others after the next start of TailSocks. Quit it from the tray first, because closing the window may only hide it. On Linux with Wayland, the desktop takes the icon from the menu entry, which does not change. The file of the program also keeps its own icon.
+look-icon-fox-sock = Fox sock
+look-icon-flat-curl = Flat curl
+look-icon-line-tail = Line tail
+look-icon-pixel-sock = 8-bit sock
+look-icon-pixel-fox = 8-bit fox
+look-icon-sleepy-fox = Sleepy fox
+look-icon-facet-fox = Facet fox
+look-icon-sock-thief = Sock thief
+look-icon-mesh-paw = Mesh paw
+look-icon-stocking = Stocking
+look-icon-pumpkin = Pumpkin sock
+look-icon-knit = Knit
+look-icon-hex-tile = Hex tile

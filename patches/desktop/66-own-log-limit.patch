@@ -1,0 +1,544 @@
+--- a/logpolicy/logpolicy.go
++++ b/logpolicy/logpolicy.go
+@@ -193,7 +193,7 @@
+ type stderrWriter struct{}
+ 
+ func (stderrWriter) Write(buf []byte) (int, error) {
+-	return os.Stderr.Write(buf)
++	return writeStderr(buf)
+ }
+ 
+ type logWriter struct {
+@@ -683,7 +683,7 @@
+ 
+ 	var logOutput io.Writer = lw
+ 
+-	if runtime.GOOS == "windows" && conf.Collection == logtail.CollectionNode {
++	if ownLog == nil && runtime.GOOS == "windows" && conf.Collection == logtail.CollectionNode {
+ 		logID := newc.PublicID.String()
+ 		exe, _ := os.Executable()
+ 		if strings.EqualFold(filepath.Base(exe), "tailscaled.exe") {
+--- /dev/null
++++ b/logpolicy/tailsocks_log.go
+@@ -0,0 +1,188 @@
++package logpolicy
++
++import (
++	"bytes"
++	"errors"
++	"fmt"
++	"io"
++	"log"
++	"os"
++	"regexp"
++	"strconv"
++	"sync"
++	"time"
++)
++
++// TailSocks Desktop starts tailscaled with a file as its stderr, opened for
++// appending, and may end while tailscaled goes on running. It sets both
++// variables, and then tailscaled keeps that file small by itself.
++const (
++	ownLogFile  = "TS_OWN_LOG_FILE"  // the file that stderr goes to
++	ownLogLimit = "TS_OWN_LOG_LIMIT" // in bytes
++)
++
++const ownLogRetry = 10 * time.Second // after an error
++
++// ownLog is nil without these variables.
++var ownLog *limitedLog
++
++// Before main, so that also the lines from before Options.New go through it.
++func init() {
++	if ownLog = newOwnLog(); ownLog != nil {
++		log.SetOutput(stderrWriter{})
++	}
++}
++
++func newOwnLog() *limitedLog {
++	path, limit := os.Getenv(ownLogFile), os.Getenv(ownLogLimit)
++	if path == "" && limit == "" {
++		return nil
++	}
++	// Other programs that tailscaled starts do not write its log.
++	os.Unsetenv(ownLogFile)
++	os.Unsetenv(ownLogLimit)
++	n, err := strconv.ParseInt(limit, 10, 64)
++	if path == "" || err != nil || n <= 0 {
++		log.Printf("tailsocks: the log is not limited: %s=%q, %s=%q", ownLogFile, path, ownLogLimit, limit)
++		return nil
++	}
++	return &limitedLog{path: path, limit: n, out: os.Stderr}
++}
++
++func writeStderr(b []byte) (int, error) {
++	if ownLog == nil {
++		return os.Stderr.Write(b)
++	}
++	return ownLog.Write(b)
++}
++
++// limitedLog is FILE, where all lines go, and FILE.1 with the lines from
++// before. When a line has no room any more, FILE is copied to FILE.1 and made
++// empty. It is not renamed: stderr would stay with it, and Windows does not
++// rename an open file. As every line comes through Write, none can get lost
++// between the copy and the new beginning. Only what Go writes to stderr by
++// itself, when the program crashes, does not come through here.
++//
++// Passwords are covered before they are in the file. After that nobody else
++// may change it: TailSocks would write over what has moved meanwhile. So there
++// is a lock on FILE for as long as this process runs. If TailSocks has it, for
++// example to shorten FILE, the next line tries again. A tailscaled without
++// this patch has no lock, and then TailSocks does both.
++type limitedLog struct {
++	path  string
++	limit int64
++	out   *os.File
++
++	mu    sync.Mutex
++	f     *os.File  // FILE with the lock; nil without it
++	retry time.Time // after an error nothing is tried before
++	told  string    // the last error in the log
++}
++
++func (l *limitedLog) Write(b []byte) (int, error) {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if now := time.Now(); !now.Before(l.retry) {
++		// An error must not cost any line.
++		if err := l.makeRoom(int64(len(b))); err == nil {
++			l.told = ""
++		} else {
++			l.retry = now.Add(ownLogRetry)
++			if l.told != err.Error() {
++				l.told = err.Error()
++				fmt.Fprintf(l.out, "%s tailsocks: the log cannot be kept small: %v\n", now.Format("2006/01/02 15:04:05"), err)
++			}
++		}
++	}
++	return l.out.Write(coverPasswords(b))
++}
++
++func (l *limitedLog) makeRoom(n int64) error {
++	if l.f == nil {
++		f, err := l.take()
++		if f == nil {
++			return err
++		}
++		l.f = f
++	}
++	fi, err := l.f.Stat()
++	if err != nil || fi.Size() == 0 || fi.Size()+n <= l.limit {
++		return err
++	}
++	return l.rotate(fi.Size())
++}
++
++// take returns nil, nil while somebody else has the lock.
++func (l *limitedLog) take() (*os.File, error) {
++	f, err := os.OpenFile(l.path, os.O_RDWR, 0)
++	if err != nil {
++		return nil, err
++	}
++	ok := false
++	here, err := f.Stat()
++	if err == nil {
++		var out os.FileInfo
++		if out, err = l.out.Stat(); err == nil && !os.SameFile(here, out) {
++			err = fmt.Errorf("stderr does not go to %s", l.path)
++		}
++	}
++	if err == nil {
++		ok, err = lockOwnLog(f)
++	}
++	if !ok {
++		f.Close()
++		return nil, err
++	}
++	return f, nil
++}
++
++// rotate empties FILE only when FILE.1 is complete and on the disk.
++func (l *limitedLog) rotate(size int64) error {
++	start := int64(0) // everything, so that a reader finds its place again
++	if size > 2*l.limit {
++		// After errors. FILE.1 has a limit too.
++		start = size - l.limit
++		b := make([]byte, 64<<10)
++		n, _ := l.f.ReadAt(b, start)
++		if n := int64(bytes.IndexByte(b[:n], '\n') + 1); start+n < size { // not behind the only line
++			start += n
++		}
++	}
++	old, err := os.OpenFile(l.path+".1", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
++	if err != nil {
++		return err
++	}
++	_, err = io.Copy(old, io.NewSectionReader(l.f, start, 2*l.limit))
++	if err == nil {
++		err = old.Sync()
++	}
++	if err = errors.Join(err, old.Close()); err != nil {
++		// Such as a full disk. A part would look like older lines.
++		return errors.Join(err, os.Remove(old.Name()))
++	}
++	return l.f.Truncate(0)
++}
++
++// A proxy's password is in the address that net/tshttpproxy logs, and in the
++// beginning of a header. TailSocks covers the same two in the log of a
++// tailscaled without this patch: secretsInLog in go/internal/supervisor.
++var passwordsInLog = []*regexp.Regexp{
++	// Go writes "/" and "@" in a password as %XX.
++	regexp.MustCompile(`://[^\s/"@:]*:([^\s/"@]*)@`),
++	regexp.MustCompile(`\(auth "\w+ ([^"\n]+)"`),
++}
++
++// coverPasswords puts as many asterisks over them. It does not change b, which
++// belongs to the caller of Write.
++func coverPasswords(b []byte) []byte {
++	out := b
++	for _, re := range passwordsInLog {
++		for _, m := range re.FindAllSubmatchIndex(b, -1) {
++			if &out[0] == &b[0] {
++				out = bytes.Clone(b)
++			}
++			copy(out[m[2]:m[3]], bytes.Repeat([]byte("*"), m[3]-m[2]))
++		}
++	}
++	return out
++}
+--- /dev/null
++++ b/logpolicy/tailsocks_log_other.go
+@@ -0,0 +1,10 @@
++//go:build !linux && !darwin && !windows
++
++package logpolicy
++
++import (
++	"errors"
++	"os"
++)
++
++func lockOwnLog(*os.File) (bool, error) { return false, errors.ErrUnsupported }
+--- /dev/null
++++ b/logpolicy/tailsocks_log_test.go
+@@ -0,0 +1,266 @@
++package logpolicy
++
++import (
++	"fmt"
++	"log"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++)
++
++const ownLogChild = "TAILSOCKS_TEST_OWN_LOG"
++
++// newTestLog is a log in a file that is opened like TailSocks opens it.
++func newTestLog(t *testing.T, limit int64) *limitedLog {
++	t.Helper()
++	path := filepath.Join(t.TempDir(), "log")
++	out, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
++	if err != nil {
++		t.Fatal(err)
++	}
++	l := &limitedLog{path: path, limit: limit, out: out}
++	t.Cleanup(func() {
++		out.Close()
++		if l.f != nil {
++			l.f.Close()
++		}
++	})
++	return l
++}
++
++func (l *limitedLog) line(t *testing.T, s string) {
++	t.Helper()
++	if n, err := l.Write([]byte(s + "\n")); n != len(s)+1 || err != nil {
++		t.Fatalf("%d, %v", n, err)
++	}
++}
++
++func readLog(t *testing.T, path string) string {
++	t.Helper()
++	b, err := os.ReadFile(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return string(b)
++}
++
++// No line is lost: after each one FILE.1 and FILE together end with all lines
++// since the beginning of FILE.1, and neither is too long.
++func TestOwnLogRotates(t *testing.T) {
++	const limit = 1000
++	l := newTestLog(t, limit)
++	all, rotations := "", 0
++	for n := range 300 {
++		s := fmt.Sprintf("line %d %s", n, strings.Repeat("x", n%90))
++		l.line(t, s)
++		all += s + "\n"
++		now, old := readLog(t, l.path), ""
++		if b, err := os.ReadFile(l.path + ".1"); err == nil {
++			old = string(b)
++		}
++		if len(now) > limit || len(old) > limit {
++			t.Fatalf("%d and %d bytes", len(now), len(old))
++		}
++		if now == s+"\n" && n > 0 {
++			rotations++
++			if len(old)+len(now) <= limit {
++				t.Fatalf("it rotated too early: %d and %d bytes", len(old), len(now))
++			}
++		}
++		if !strings.HasSuffix(all, old+now) || !strings.HasPrefix(old+now, "line ") || rotations == 0 && now != all {
++			t.Fatalf("after %q there is\n%s---\n%s", s, old, now)
++		}
++	}
++	if rotations < 5 {
++		t.Errorf("%d rotations", rotations)
++	}
++
++	// A line that is longer than the limit is kept, and only that.
++	long := strings.Repeat("y", 2*limit)
++	l.line(t, long)
++	if readLog(t, l.path) != long+"\n" {
++		t.Error("the long line is not alone in the log")
++	}
++	l.line(t, "next")
++	if old := readLog(t, l.path+".1"); readLog(t, l.path) != "next\n" || len(old) != limit || !strings.HasSuffix(old, "yy\n") {
++		t.Errorf("after the long line FILE.1 has %d bytes", len(old))
++	}
++}
++
++// If the copy fails, the log keeps every line, and says why, but only once.
++// When it works again, FILE.1 still has no more than its limit.
++func TestOwnLogFailure(t *testing.T) {
++	const limit = 1000
++	l := newTestLog(t, limit)
++	if err := os.Mkdir(l.path+".1", 0o700); err != nil {
++		t.Fatal(err)
++	}
++	for n := range 100 {
++		if n > 50 {
++			l.retry = time.Time{}
++		}
++		l.line(t, fmt.Sprintf("line %d %s", n, strings.Repeat("x", 40)))
++	}
++	got := readLog(t, l.path)
++	if n := strings.Count(got, "cannot be kept small"); n != 1 {
++		t.Errorf("the error is there %d times", n)
++	}
++	for n := range 100 {
++		if !strings.Contains(got, fmt.Sprintf("line %d ", n)) {
++			t.Errorf("line %d is missing", n)
++		}
++	}
++	if err := os.Remove(l.path + ".1"); err != nil {
++		t.Fatal(err)
++	}
++	l.line(t, "too early")
++	if _, err := os.Stat(l.path + ".1"); err == nil {
++		t.Error("it did not wait before it tried again")
++	}
++	l.retry = time.Time{}
++	l.line(t, "again")
++	old := readLog(t, l.path+".1")
++	if readLog(t, l.path) != "again\n" || len(old) > limit || len(old) < limit/2 ||
++		!strings.HasPrefix(old, "line ") || !strings.HasSuffix(old, "too early\n") {
++		t.Errorf("after the error FILE.1 is %q", old)
++	}
++}
++
++// While TailSocks has the lock, nothing is rotated and nothing is lost.
++func TestOwnLogLock(t *testing.T) {
++	l := newTestLog(t, 100)
++	layer, err := os.OpenFile(l.path, os.O_RDWR, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer layer.Close()
++	if ok, err := lockOwnLog(layer); !ok || err != nil {
++		t.Fatalf("%v, %v", ok, err)
++	}
++	line := strings.Repeat("z", 60)
++	for range 3 {
++		l.line(t, line)
++	}
++	if got := readLog(t, l.path); got != strings.Repeat(line+"\n", 3) {
++		t.Errorf("without the lock: %q", got)
++	}
++	layer.Close()
++	l.line(t, "mine")
++	if got := readLog(t, l.path); got != "mine\n" {
++		t.Errorf("with the lock: %q", got)
++	}
++	// Now TailSocks cannot get it, but everybody can read the file.
++	layer, err = os.OpenFile(l.path, os.O_RDWR, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer layer.Close()
++	if ok, err := lockOwnLog(layer); ok || err != nil {
++		t.Errorf("a second lock: %v, %v", ok, err)
++	}
++}
++
++// Another file than the one behind stderr is never changed.
++func TestOwnLogOtherFile(t *testing.T) {
++	l := newTestLog(t, 100)
++	other := l.path + " of somebody else"
++	const text = "not ours\n"
++	if err := os.WriteFile(other, []byte(strings.Repeat(text, 50)), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	mine := l.path
++	l.path = other
++	l.line(t, "kept")
++	if readLog(t, other) != strings.Repeat(text, 50) {
++		t.Error("the other file has changed")
++	}
++	if got := readLog(t, mine); !strings.Contains(got, "stderr does not go to") || !strings.HasSuffix(got, "kept\n") {
++		t.Errorf("%q", got)
++	}
++}
++
++func TestOwnLogPasswords(t *testing.T) {
++	l := newTestLog(t, 1<<20)
++	for in, want := range map[string]string{
++		`using proxy "http://me:p%40ss@web:80" for URL: "https://x/key?v=1"`:       `using proxy "http://me:******@web:80" for URL: "https://x/key?v=1"`,
++		`from http://me:pw@web:80 for target "x:443" (auth "Basic bWU6cHc="): 200`: `from http://me:**@web:80 for target "x:443" (auth "Basic ********"): 200`,
++		`two http://a:x@h socks5://b:yy@h`:                                         `two http://a:*@h socks5://b:**@h`,
++		`http://me@web:80 and http://[::1]:80/a@b`:                                 `http://me@web:80 and http://[::1]:80/a@b`,
++	} {
++		b := []byte(in + "\n")
++		if n, err := l.Write(b); n != len(b) || err != nil {
++			t.Fatalf("%d, %v", n, err)
++		}
++		if string(b) != in+"\n" {
++			t.Errorf("the caller's line is now %q", b)
++		}
++		if got := readLog(t, l.path); !strings.HasSuffix(got, want+"\n") {
++			t.Errorf("%s\ngot  %s\nwant %s", in, got, want)
++		}
++	}
++}
++
++// The real way: a process with its stderr in the file. It writes before and
++// after Options.New, and its own children do not get the variables.
++func TestOwnLogOfProcess(t *testing.T) {
++	if os.Getenv(ownLogChild) != "" {
++		log.Printf("early http://me:hunter2@proxy")
++		pol := Options{Collection: "tailsocks-test.invalid", Dir: os.Getenv(ownLogChild), CmdName: "test"}.New()
++		defer pol.Close()
++		for n := range 200 {
++			log.Printf("number %d http://me:hunter2@proxy", n)
++		}
++		log.Printf("variables: %q %q", os.Getenv(ownLogFile), os.Getenv(ownLogLimit))
++		return
++	}
++	for _, limited := range []bool{true, false} {
++		dir := t.TempDir()
++		path := filepath.Join(dir, "log")
++		out, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
++		if err != nil {
++			t.Fatal(err)
++		}
++		cmd := exec.Command(os.Args[0], "-test.run=^TestOwnLogOfProcess$")
++		cmd.Env = append(os.Environ(), ownLogChild+"="+dir, "TS_NO_LOGS_NO_SUPPORT=true")
++		if limited {
++			cmd.Env = append(cmd.Env, ownLogFile+"="+path, ownLogLimit+"=3000")
++		}
++		cmd.Stderr = out
++		err = cmd.Run()
++		out.Close()
++		if err != nil {
++			t.Fatal(err)
++		}
++		now := readLog(t, path)
++		if !limited {
++			if _, err := os.Stat(path + ".1"); err == nil || !strings.Contains(now, "early http://me:hunter2@") {
++				t.Errorf("without the variables it is not as before: %v\n%s", err, now)
++			}
++			continue
++		}
++		old := readLog(t, path+".1")
++		if len(now) > 3000 || len(old) > 3000 || !strings.Contains(old+now, `variables: "" ""`) || !strings.Contains(old+now, "number 199 ") {
++			t.Errorf("%d and %d bytes:\n%s---\n%s", len(old), len(now), old, now)
++		}
++		if strings.Contains(old+now, "hunter2") || !strings.Contains(old+now, "me:*******@proxy") {
++			t.Errorf("the password is not covered:\n%s", old+now)
++		}
++	}
++}
++
++func TestOwnLogVariables(t *testing.T) {
++	for _, tt := range []struct {
++		file, limit string
++		want        int64
++	}{{"", "", 0}, {"f", "", 0}, {"", "5", 0}, {"f", "-5", 0}, {"f", "5 MB", 0}, {"f", "5", 5}} {
++		t.Setenv(ownLogFile, tt.file)
++		t.Setenv(ownLogLimit, tt.limit)
++		l := newOwnLog()
++		if (l != nil) != (tt.want > 0) || l != nil && (l.limit != tt.want || l.path != tt.file) {
++			t.Errorf("%q, %q: %+v", tt.file, tt.limit, l)
++		}
++	}
++}
+--- /dev/null
++++ b/logpolicy/tailsocks_log_unix.go
+@@ -0,0 +1,22 @@
++//go:build linux || darwin
++
++package logpolicy
++
++import (
++	"errors"
++	"os"
++	"syscall"
++)
++
++// lockOwnLog takes the lock until f is closed. ok is false without an error if
++// somebody else has it. go/internal/lock takes the same one.
++func lockOwnLog(f *os.File) (ok bool, err error) {
++	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
++	if errors.Is(err, syscall.EWOULDBLOCK) {
++		return false, nil
++	}
++	if err != nil {
++		return false, os.NewSyscallError("flock", err)
++	}
++	return true, nil
++}
+--- /dev/null
++++ b/logpolicy/tailsocks_log_windows.go
+@@ -0,0 +1,23 @@
++package logpolicy
++
++import (
++	"errors"
++	"os"
++
++	"golang.org/x/sys/windows"
++)
++
++// lockOwnLog takes the lock until f is closed. ok is false without an error if
++// somebody else has it. go/internal/lock takes the same one. It is far behind
++// the end of the file, because Windows keeps others from a locked part.
++func lockOwnLog(f *os.File) (ok bool, err error) {
++	err = windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY,
++		0, 1, 0, &windows.Overlapped{OffsetHigh: 1 << 30})
++	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
++		return false, nil
++	}
++	if err != nil {
++		return false, os.NewSyscallError("LockFileEx", err)
++	}
++	return true, nil
++}

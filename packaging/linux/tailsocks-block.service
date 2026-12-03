@@ -1,0 +1,24 @@
+# The kill switch's block at the start of the computer, see docs/TUN.md. The
+# kernel forgets firewall rules at a restart, and tailsocks-tun.service starts
+# only when the network is already up. This runs before any interface is
+# configured, and sets up the same block that the service would: only if TUN
+# was on with the kill switch and an exit node, or if that cannot be read.
+# It never takes a block away and never touches other programs' rules.
+[Unit]
+Description=TailSocks TUN: block before the network
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+# After the programs that replace all firewall rules when they start. This
+# starts none of them.
+After=local-fs.target nftables.service netfilter-persistent.service iptables.service ip6tables.service firewalld.service ufw.service
+RequiresMountsFor=/var/lib/tailsocks /usr/lib/tailsocks
+ConditionPathExists=/var/lib/tailsocks/state.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/tailsocks/tailsocks-service boot
+
+[Install]
+WantedBy=sysinit.target

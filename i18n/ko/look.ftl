@@ -1,0 +1,15 @@
+look-icon = 앱 아이콘
+look-icon-hint = 일부 시스템은 즉시 표시하고 다른 시스템은 TailSocks를 다음에 시작할 때 표시합니다. 창을 닫으면 숨기기만 할 수 있으므로 먼저 트레이에서 종료하세요. Wayland의 Linux에서는 데스크톱이 변경되지 않는 메뉴 항목에서 아이콘을 가져옵니다. 프로그램 파일에도 자체 아이콘이 그대로 있습니다.
+look-icon-fox-sock = 여우 양말
+look-icon-flat-curl = 평면 곡선
+look-icon-line-tail = 선 꼬리
+look-icon-pixel-sock = 8비트 양말
+look-icon-pixel-fox = 8비트 여우
+look-icon-sleepy-fox = 졸린 여우
+look-icon-facet-fox = 면 분할 여우
+look-icon-sock-thief = 양말 도둑
+look-icon-mesh-paw = 메시 발바닥
+look-icon-stocking = 스타킹
+look-icon-pumpkin = 호박 양말
+look-icon-knit = 니트
+look-icon-hex-tile = 육각 타일

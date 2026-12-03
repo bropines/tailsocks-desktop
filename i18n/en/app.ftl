@@ -1,0 +1,45 @@
+app-accounts = Accounts
+app-devices = Devices
+app-exit-nodes = Exit nodes
+app-serve = Serve / Funnel
+app-settings = Settings
+app-section-network = Network
+app-section-tools = Tools
+app-onboarding = Welcome to TailSocks
+app-link-connecting = Starting…
+app-link-stopped = TailSocks is turned off.
+app-link-start = Turn on
+app-link-version = The running background program of TailSocks is another version, which this window does not understand.
+app-link-replace = Replace
+app-link-failed = The background program of TailSocks does not work. TailSocks keeps trying.
+app-link-retry = Try now
+app-dismiss = Got it
+app-cancel = Cancel
+app-working = Working…
+app-close-hide-title = TailSocks keeps running
+app-close-hide = { $os ->
+        [macos] The window closes, and your accounts keep running. To open it again or to quit TailSocks, use its icon in the menu bar.
+       *[other] The window closes, and your accounts keep running. To open it again, click the TailSocks icon in the tray or start TailSocks again. To quit, use the menu of the icon.
+    }
+app-close-hide-button = Close the window
+app-close-quit-title = TailSocks will quit
+app-close-quit = Your system shows no tray icon of TailSocks, so closing the window quits it. Your accounts keep running. To manage them, start TailSocks again.
+app-close-quit-gnome = GNOME shows tray icons only with the AppIndicator extension.
+app-close-quit-button = Quit
+app-close-not-saved = TailSocks could not save that you have seen the message about closing, so it will come again.
+app-second-no-answer = Another TailSocks is running but does not answer, so this one opened too.
+app-second-impossible = If you start TailSocks again, it cannot show this window.
+app-fatal-options = TailSocks was started with a wrong option.
+app-fatal-graphics = TailSocks cannot show its window because of a graphics problem.
+app-fatal-graphics-hint = It needs OpenGL 2.0 or newer. Update the graphics driver. If this is a remote session or a virtual machine, its graphics may not be enough: try it on the computer itself.
+app-fatal-link = The link was not opened: TailSocks is running but does not answer.
+app-fatal-panic = TailSocks has to quit because of an internal error.
+app-fatal-other = TailSocks cannot go on and quits.
+app-fatal-accounts = Accounts that were already running keep running.
+app-other-title = Another TailSocks was started, but this one runs
+app-other-line = To use the other one, quit this one first
+app-other-hint = Only one TailSocks runs at a time, so the other one has closed. Nothing was replaced. “How to quit” opens the settings, where you can stop all accounts and quit. Then start the other one again. If you only quit, the accounts keep running with their old files.
+app-other-how = How to quit
+app-other-running = This one, which runs
+app-other-started = The one you started
+app-other-unknown = Unknown version

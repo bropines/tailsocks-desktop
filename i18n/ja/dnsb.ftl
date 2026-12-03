@@ -1,0 +1,26 @@
+# DNS ブリッジ（設定 > DNS）。
+dnsb-on = DNS ブリッジ
+dnsb-hint = DNS サーバーをアドレスとポートで指定できるが SOCKS5 プロキシは使えないプログラム向けの、このコンピューター上の DNS サーバーです。選んだアカウントのリゾルバーに、そのアカウントの SOCKS5 プロキシ経由で問い合わせます。tailnet の名前と split DNS はそのまま、それ以外は exit node があればそれ経由です。アカウントが停止中または未接続のときはエラーを返し、ほかには問い合わせません。
+dnsb-state-off = オフ
+dnsb-state-starting = 起動中
+dnsb-state-on = オン: { $address }
+dnsb-state-error = 待ち受けていません: { $reason }
+dnsb-state-unknown = 状態不明
+dnsb-unknown = 不明: TailSocks が知らせていません
+dnsb-choose = 先にアカウントを選んでください
+dnsb-account = DNS ブリッジのアカウント
+dnsb-account-hint = ブリッジが問い合わせるリゾルバーのアカウントです。このアカウントの SOCKS5 プロキシが、ブリッジの唯一の接続経路です。
+dnsb-account-none = 未選択
+dnsb-account-gone = 削除されたアカウント
+dnsb-address = DNS ブリッジのアドレス
+dnsb-address-hint = ブリッジが待ち受ける場所です。127.0.0.1 はこのコンピューターだけです。別のアドレスにすると、そのネットワークのデバイスがブリッジを使えます。ブリッジにパスワードはありません。
+dnsb-outside = このネットワークのデバイスがこのブリッジを使えます。パスワードはありません。
+dnsb-port = DNS ブリッジのポート
+dnsb-port-hint = 選んだままで、自動では変わりません。ほかのプログラムが使っている場合は、理由付きでエラーを表示します。
+dnsb-port-bad = ポートは 1 から 65535 の数字です。
+dnsb-copy = プログラム用のアドレス
+dnsb-copy-hint = DNS サーバーをアドレスとポートで指定できるプログラムに入力します。
+dnsb-copy-button = コピー
+dnsb-queries = DNS ブリッジのクエリ
+dnsb-queries-hint = TailSocks の起動後にブリッジが受けたクエリの数と、アカウントを使えずブリッジ自身がエラーで返した数です。
+dnsb-queries-line = クエリ { $queries } 件、失敗 { $failures } 件

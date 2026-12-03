@@ -1,0 +1,276 @@
+--- a/cmd/tailscaled/exit_guard.go
++++ b/cmd/tailscaled/exit_guard.go
+@@ -12,6 +12,10 @@
+ //	                       does not start
+ //	TS_EXIT_GUARD_SEARCH=1 the system's search domains are also added to public
+ //	                       names that may be asked directly
++//	TS_EXIT_GUARD_BEFORE_ROUTES=1
++//	                       with a kernel TUN, tailscaled may dial directly while the
++//	                       system was not given the route. Not for what
++//	                       net/tsdial/tunnel_only.go keeps in the tunnel
+ //
+ // In Root Mode, whose kernel TUN carries the apps' traffic past every dial, it
+ // also keeps unreachable routes under the exit node's (net/exitblock).
+@@ -77,6 +81,7 @@
+ 		Resolvers:  exitGuardResolvers(os.Getenv("TS_DNS_FALLBACK")),
+ 	}
+ 	g.SearchDomains = os.Getenv("TS_EXIT_GUARD_SEARCH") == "1"
++	g.BeforeRoutes = os.Getenv("TS_EXIT_GUARD_BEFORE_ROUTES") == "1"
+ 	g.OnDirectDNS = directDNSWarning(logf, sys)
+ 	g.OnClose = func(n int) {
+ 		logf("exit node kill switch: closed %d direct connection(s) that are no longer allowed", n)
+--- /dev/null
++++ b/cmd/tailscaled/exit_guard_routes_test.go
+@@ -0,0 +1,19 @@
++package main
++
++import (
++	"testing"
++
++	"tailscale.com/tsd"
++)
++
++// Direct dials before the routes are a leak, so only an exact "1" allows them.
++func TestExitGuardBeforeRoutes(t *testing.T) {
++	t.Setenv("TS_EXIT_GUARD", "1")
++	for value, want := range map[string]bool{"": false, "0": false, "true": false, "1": true} {
++		t.Setenv("TS_EXIT_GUARD_BEFORE_ROUTES", value)
++		g, err := newExitGuard(t.Logf, tsd.NewSystem())
++		if err != nil || g.BeforeRoutes != want {
++			t.Errorf("%q: %+v, %v; want %v", value, g, err, want)
++		}
++	}
++}
+--- a/net/tsdial/exit_guard.go
++++ b/net/tsdial/exit_guard.go
+@@ -107,6 +107,12 @@
+ 	// before use. Only the desktop app has an option that sets it.
+ 	SearchDomains bool
+ 
++	// BeforeRoutes lets a dial that a kernel TUN should carry go out directly
++	// while the system was not given its route; see dialOneUser. It changes
++	// nothing about TunnelOnly, which is asked first. Set before use.
++	// TailSocks desktop.
++	BeforeRoutes bool
++
+ 	state    atomic.Int32
+ 	allowLAN atomic.Bool
+ 	// pending: the app has an exit node selected that the daemon's prefs may
+--- /dev/null
++++ b/net/tsdial/exit_routes_test.go
+@@ -0,0 +1,159 @@
++package tsdial
++
++import (
++	"context"
++	"errors"
++	"net"
++	"net/netip"
++	"strings"
++	"syscall"
++	"testing"
++)
++
++// TestExitGuardBeforeTheSystemsRoutes: with a kernel TUN the network map says
++// that the exit node carries an address, and the system does not have that
++// route yet. Nobody may dial directly then. The DNS forwarder's connections to
++// public resolvers over HTTPS end up here. Nothing here leaves the computer:
++// the system's dialer is a stand-in, and the others stop before they connect.
++// (TailSocks)
++func TestExitGuardBeforeTheSystemsRoutes(t *testing.T) {
++	const (
++		public = "192.0.2.1:443" // TEST-NET-1
++		mapped = "[::ffff:192.0.2.1]:443"
++		lan    = "192.168.7.1:443"
++		peer   = "100.64.0.1:443"
++	)
++	all := []string{"0.0.0.0/0", "100.64.0.0/10"}
++	tailnet := []string{"100.64.0.0/10"}
++	home := []string{"192.168.7.0/24"}
++	for _, tt := range []struct {
++		name          string
++		exitNode      bool
++		allowLAN      bool
++		option        bool     // BeforeRoutes
++		routes, local []string // nil is a router that was never configured
++		dial          string
++		want          string // "system", "peer" or "refused"
++	}{
++		{"no routes at all", true, false, false, nil, nil, public, "refused"},
++		{"only the tailnet's routes", true, false, false, tailnet, nil, public, "refused"},
++		{"the local network stays open, but not the internet", true, true, false, tailnet, home, public, "refused"},
++		{"a peer before its route", true, false, false, nil, nil, peer, "refused"},
++		// CONTROL: what must still work.
++		{"the route is there", true, false, false, all, nil, public, "peer"},
++		{"an IPv4 address inside an IPv6 one", true, false, false, all, nil, mapped, "peer"},
++		{"a peer whose route is there", true, false, false, all, nil, peer, "peer"},
++		{"the local network that is allowed", true, true, false, all, home, lan, "system"},
++		{"no exit node", false, false, false, tailnet, nil, public, "system"},
++		// The option brings the leak back, and changes nothing else.
++		{"with the option, before the route", true, false, true, tailnet, nil, public, "system"},
++		{"with the option, the route is there", true, false, true, all, nil, public, "peer"},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			g := &ExitGuard{BeforeRoutes: tt.option}
++			g.SetPrefs(tt.exitNode, tt.allowLAN)
++			g.SetRoutes(func(netip.Addr) bool { return true }, up(true))
++
++			var dialed []string
++			d := &Dialer{ExitGuard: g} // without UseNetstackForIP: a kernel TUN
++			systemDial := func(context.Context, string, string) (net.Conn, error) {
++				dialed = append(dialed, "system")
++				c, other := net.Pipe()
++				t.Cleanup(func() { c.Close(); other.Close() })
++				return c, nil
++			}
++			d.SetSystemDialerForTest(systemDial)
++			errStop := errors.New("not connected in a test")
++			d.peerDialerOnce.Do(func() {
++				d.peerDialer = &net.Dialer{Control: func(string, string, syscall.RawConn) error {
++					dialed = append(dialed, "peer")
++					return errStop
++				}}
++			})
++			d.SetRoutes(prefixes(tt.routes...), prefixes(tt.local...))
++
++			ctx := t.Context()
++			if tt.routes == nil {
++				// Without the fix net.Dialer would really connect here. With
++				// a context that is already over it does not.
++				ended, cancel := context.WithCancel(ctx)
++				cancel()
++				ctx = ended
++			}
++			c, err := d.dialOneUser(ctx, "tcp", netip.MustParseAddrPort(tt.dial))
++			if c != nil {
++				c.Close()
++			}
++			got := strings.Join(dialed, ", ")
++			if tt.want == "refused" {
++				if got != "" || !errors.Is(err, ErrExitGuard) && !errors.Is(err, ErrExitGuardTailnet) {
++					t.Errorf("dialed %q, error %v; want nothing dialed and a refusal", got, err)
++				}
++				return
++			}
++			if got != tt.want {
++				t.Errorf("dialed %q, error %v; want %q", got, err, tt.want)
++			}
++		})
++	}
++}
++
++// TestBeforeRoutesKeepsTunnelOnly: the option turns nothing of tunnel_only.go
++// off. Without a route there is still no connection at all.
++func TestBeforeRoutesKeepsTunnelOnly(t *testing.T) {
++	for _, option := range []bool{false, true} {
++		g := &ExitGuard{TunnelOnly: true, BeforeRoutes: option}
++		g.SetPrefs(true, false)
++		g.SetRoutes(func(netip.Addr) bool { return true }, up(true))
++		var dialed []string
++		did := func(s string) { dialed = append(dialed, s) }
++		f := &fakeTunnel{iface: tunnelIface{index: 7, addrs: ips("100.64.0.5")}, ownAddrs: ips("100.64.0.5")}
++		d := newTunnelDialer(g, f, did)
++		d.SetSystemDialerForTest(func(context.Context, string, string) (net.Conn, error) {
++			did("system")
++			return nil, errTunnelTest
++		})
++		d.SetRoutes(prefixes("100.64.0.0/10"), nil) // not the exit node's
++		if _, err := d.dialOneUser(t.Context(), "tcp4", netip.MustParseAddrPort("192.0.2.1:443")); !errors.Is(err, ErrTunnelOnly) || len(dialed) != 0 {
++			t.Errorf("option %v: dialed %q, error %v; want nothing dialed and ErrTunnelOnly", option, dialed, err)
++		}
++	}
++}
++
++// TestBeforeRoutesNeedsTheKillSwitch: without it, and with userspace
++// networking, dials are upstream's whatever the option is.
++func TestBeforeRoutesNeedsTheKillSwitch(t *testing.T) {
++	for _, tt := range []struct {
++		name      string
++		guard     *ExitGuard
++		userspace bool
++		want      string
++	}{
++		{"no kill switch", nil, false, "system"},
++		{"userspace networking", &ExitGuard{}, true, "netstack"},
++		{"userspace networking with the option", &ExitGuard{BeforeRoutes: true}, true, "netstack"},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			tt.guard.SetPrefs(true, false)
++			tt.guard.SetRoutes(func(netip.Addr) bool { return true }, up(true))
++			got := ""
++			d := &Dialer{ExitGuard: tt.guard}
++			d.SetSystemDialerForTest(func(context.Context, string, string) (net.Conn, error) {
++				got += "system"
++				return nil, errTunnelTest
++			})
++			if tt.userspace {
++				dial := func(context.Context, netip.AddrPort) (net.Conn, error) {
++					got += "netstack"
++					return nil, errTunnelTest
++				}
++				d.UseNetstackForIP = func(netip.Addr) bool { return true }
++				d.NetstackDialTCP, d.NetstackDialUDP = dial, dial
++			}
++			d.SetRoutes(prefixes("100.64.0.0/10"), nil)
++			if _, err := d.dialOneUser(t.Context(), "tcp4", netip.MustParseAddrPort("192.0.2.1:443")); !errors.Is(err, errTunnelTest) || got != tt.want {
++				t.Errorf("dialed %q, error %v; want %q", got, err, tt.want)
++			}
++		})
++	}
++}
+--- a/net/tsdial/tsdial.go
++++ b/net/tsdial/tsdial.go
+@@ -657,7 +657,19 @@
+ 	// kernel TUN carries it (there is no netstack then, and the guard asks
+ 	// for the route itself). What is dialed directly, the guard also closes
+ 	// once an exit node is selected; see ExitGuard.Track.
+-	if g := d.ExitGuard; g != nil && (d.UseNetstackForIP != nil || !g.isRouted(ipp.Addr())) {
++	g := d.ExitGuard
++	direct := g != nil && (d.UseNetstackForIP != nil || !g.isRouted(ipp.Addr()))
++	if g != nil && !direct && !g.BeforeRoutes && g.Enforcing() {
++		// With a kernel TUN the network map can have a route before the
++		// system does. SystemDial is no substitute: it always goes around
++		// the exit node. The TUN's dial is made here, since another look at
++		// the routes could find different ones.
++		if d.routesIntoTUN(ipp.Addr()) {
++			return d.getPeerDialer().DialContext(ctx, network, ipp.String())
++		}
++		direct = true // the guard still lets an allowed local network through
++	}
++	if direct {
+ 		if err := g.checkDirectCtx(ctx, ipp.Addr()); err != nil {
+ 			return nil, err
+ 		}
+@@ -668,6 +680,18 @@
+ 		return g.trackCtx(ctx, c, ipp.Addr())
+ 	}
+ 	return d.dialOneUserDirect(ctx, network, ipp)
++}
++
++// routesIntoTUN reports whether the routes that were last given to the system
++// lead ip into the TUN. They may be older than the network map. That the
++// system has taken them is not known. (TailSocks)
++func (d *Dialer) routesIntoTUN(ip netip.Addr) bool {
++	routes := d.routes.Load()
++	if routes == nil {
++		return false
++	}
++	into, _ := routes.Lookup(ip.Unmap()) // the guard unmaps it too
++	return into
+ }
+ 
+ // dialOneUserDirect is the part of dialOneUser that does not use netstack.
+--- a/net/tsdial/tunnel_only_test.go
++++ b/net/tsdial/tunnel_only_test.go
+@@ -134,7 +134,10 @@
+ 		t.Run(tt.name, func(t *testing.T) {
+ 			var done []string
+ 			did := func(s string) { done = append(done, s) }
+-			g := &ExitGuard{TunnelOnly: !tt.off}
++			// The controls also need BeforeRoutes: without it, what is meant
++			// for the tunnel is refused before its route is there (patch 93).
++			// With the protection on, that option must change nothing.
++			g := &ExitGuard{TunnelOnly: !tt.off, BeforeRoutes: true}
+ 			g.SetPrefs(!tt.noExitNode, tt.allowLAN)
+ 			g.SetRoutes(func(netip.Addr) bool { return true }, func() bool { return true })
+ 			g.SetTailnet(func(netip.Addr) (bool, bool) { return tt.tailnet, true })

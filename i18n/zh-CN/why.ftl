@@ -1,0 +1,44 @@
+# Messages start with "why-", and the rest is a code of go/internal/protocol/reasons.go, in its order.
+# The layer's own words are shown too, so these must not say more than the code does.
+
+why-disk = 磁盘空间已满
+why-port = 账号的某个端口正在使用中或不被允许
+why-closing = 无法对各网络关闭它的端口，因此不会启动
+why-byedpi = ByeDPI 未启动，没有它账号就无法启动
+why-byedpi_program = ByeDPI 的程序无法使用
+why-byedpi_stop = 无法结束 ByeDPI
+why-byedpi_start = 无法启动 ByeDPI
+why-byedpi_ended = ByeDPI 已自行结束
+why-byedpi_process = 无法确定运行的是哪个 ByeDPI，因此不会启动任何内容
+why-control_password = 请重新输入控制服务器代理的密码
+why-proxy_password = 代理密码无法使用。请设置新密码或将其移除
+why-kill_switch = 断网开关允许的网络无法使用
+why-core_start = 无法启动 tailscaled
+why-core_ended = tailscaled 已自行结束
+why-core_silent = tailscaled 在运行但没有应答
+why-core_status = 无法读取设备列表
+why-core_unknown = 这可能不是此 TailSocks 的那个 tailscaled
+why-process = 无法确定运行的是哪个 tailscaled，因此不会启动任何内容
+why-stop = 无法停止 tailscaled
+why-reach_write = 无法写入 tailnet 的设置文件
+why-stop_save = 无法保存停止状态
+why-reach_stop = 可能仍有内容对网络开放，并且无法停止该账号
+why-restart_core = tailscaled 会重新启动一次，因为其程序是另一个
+why-restart_ports = tailscaled 会重新启动一次，因为端口已更改
+why-logs = 此网络要求提供日志，而 TailSocks 从不上传日志
+why-login = 登录尚未成功
+why-folder = 文件夹缺失或无法使用
+why-folder_none = 不知道下载文件夹。请选择一个文件夹
+why-file_list = 无法读取文件列表
+why-file = 无法发送此文件
+why-file_changed = 文件在发送过程中已更改
+why-file_name = 设备不接受此文件名
+why-refused = 设备不接受来自你的文件，或其 Taildrop 已关闭
+why-not_allowed = 无法向此设备发送文件
+why-connection = 与设备没有连接，或连接已中断
+why-device_silent = 设备不再应答
+why-stopped = 账号已停止或重启
+why-disconnected = 账号已断开连接
+why-logged_out = 账号已退出登录
+why-ended = TailSocks 在文件发送之前就已结束
+why-incomplete = 文件没有完整到达

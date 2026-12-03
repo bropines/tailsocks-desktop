@@ -1,0 +1,36 @@
+# Messages start with "byedpi-".
+byedpi = ByeDPI
+byedpi-hint = Helps if the connection to the control server or the relay servers is blocked by its contents (DPI). ByeDPI makes these connections and cuts their beginning into pieces. It does not help if the server's address is blocked.
+byedpi-proxy-hint = While ByeDPI is on, the proxy for the control server is not used, but it stays saved. This computer, the local network, tailnets and *.ts.net are always reached without ByeDPI. If it does not run, the account does not connect to a public control server without it.
+byedpi-local-hint = ByeDPI has no password. It only listens on this computer, and tailnets cannot reach its port. But any program and any other user of this computer can connect to other addresses through it, as if you did.
+byedpi-kill-hint = It works together with the kill switch. ByeDPI only gets what the account would send around the exit node without it too. What your programs send through the account's proxies does not go through ByeDPI. While it is on, the kill switch does not look up names directly, even if you allowed that.
+byedpi-tun-hint = TUN has its own connection and does not use ByeDPI. If TUN is on, the connections of ByeDPI also go through it.
+byedpi-old-layer = The background program is older and does not know ByeDPI
+byedpi-missing = It is not in this package. Choose its program below
+byedpi-off = Off
+byedpi-stopped = Starts together with the account
+byedpi-running = Runs on { $address }
+byedpi-built-in = Runs with the built-in flags. Not used: { $flags }
+byedpi-ignored = Runs. Not used: { $flags }
+byedpi-waiting = Does not run, will be started again: { $reason }
+byedpi-failed = Does not run: { $reason }
+byedpi-unknown = Not known whether it runs: { $reason }
+byedpi-program = ByeDPI program
+byedpi-program-bundled = If empty, the one in this package
+byedpi-program-none = Its full path
+byedpi-program-hint = The full path of ciadpi from the ByeDPI project (github.com/hufrea/byedpi), commit e268477. Older ones from ba53229 on work too, but refuse newer flags. The release v0.17.3 does not work, although all of them say 17.3, so TailSocks cannot tell them apart. In later ones flags may differ. In Windows it is ciadpi.exe. TailSocks never looks for it itself.
+byedpi-program-rights = TailSocks does not check this program. It runs with your rights and can do everything that you can.
+byedpi-flags = ByeDPI flags
+byedpi-flags-hint = If empty: -o1 -a1 -r-5+se, as in the Android app. Only flags that change connections are used. Others, for example for files, other addresses or the background, are left out. If ByeDPI refuses your flags, the built-in ones are used. A -B that copies its own group cannot be saved, because ByeDPI would never start. If it was saved before, the built-in flags are used.
+byedpi-flags-changed = Some flags now mean something else in ByeDPI than before and in the Android app. So -W, -T with a colon and --timeout are never used and cannot be saved. Instead, write --await-int=milliseconds (a pause, the old -W), --tls-timeout=seconds (the new -W) or --tcp-timeout=seconds:bytes. -T with one number is the same as before.
+byedpi-flags-system =Not every flag works everywhere. Fake packets (-f, -n) and -T do not work in macOS, and -f can be unstable in Windows. -S, -Y and -F work only in Linux.
+byedpi-no-ipv6 = Only IPv4 for ByeDPI
+byedpi-no-ipv6-hint = Turn it on if connections over IPv6 break.
+byedpi-save-ask = Save…
+byedpi-question = Start this program?
+byedpi-question-program = TailSocks will start it as ByeDPI: { $path }
+byedpi-question-rights = TailSocks does not know or check this program. It runs with your rights: it can read, change and send your files. Choose only a program that you trust.
+byedpi-question-local = It gets a port without a password on this computer (127.0.0.1). Other programs and users of this computer can connect through it. Tailnets cannot.
+byedpi-start = Start it
+byedpi-in-use = Through ByeDPI ({ $proxy })
+byedpi-in-use-private = No proxy: the server is in a private network

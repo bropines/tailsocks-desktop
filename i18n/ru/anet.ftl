@@ -1,0 +1,25 @@
+# Messages start with "anet-". They are about what a device has told Tailscale about its network.
+anet-title = Сеть устройства
+anet-info = То, что устройство само в последний раз сообщило Tailscale. Сведения могут быть старыми. Они запрашиваются, только когда вы это откроете. Если чего-то нет, это не значит «нет».
+anet-read = Прочитано { $ago }. Само устройство могло сообщить это раньше.
+anet-missing = Не сообщается
+anet-nothing = Tailscale ничего не прислал о сети устройства
+anet-unread = Tailscale прислал то, чего эта версия не понимает. Здесь это отмечено как «не сообщается».
+anet-relay = Домашний регион DERP
+anet-fastest = Самый быстрый регион DERP из измеренных
+anet-relay-ms = { $name }, { $ms } мс
+anet-udp = UDP
+anet-ipv6 = IPv6
+anet-upnp = UPnP
+anet-pmp = NAT-PMP
+anet-pcp = PCP
+anet-yes = Да
+anet-no = Нет
+anet-nat = NAT
+anet-nat-varies = Разный для разных адресатов, прямое соединение установить труднее
+anet-nat-same = Одинаковый для всех адресатов
+anet-incoming = Входящие подключения
+anet-blocked = Устройство их не принимает
+anet-not-blocked = Само устройство их не запрещает
+anet-endpoints = Адреса
+anet-more = ещё { $count }

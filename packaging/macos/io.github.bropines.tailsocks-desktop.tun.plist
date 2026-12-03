@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The system service for TUN on macOS, see docs/TUN.md. No package installs it
+  yet, and it has never been loaded. It belongs in /Library/LaunchDaemons, owned
+  by root with mode 644, and is loaded and unloaded only by its own label:
+    launchctl bootstrap system /Library/LaunchDaemons/io.github.bropines.tailsocks-desktop.tun.plist
+    launchctl bootout system/io.github.bropines.tailsocks-desktop.tun
+  Nothing else of launchd is touched, and nothing of the official client.
+
+  There is no second job for the start of the computer: launchd has no order
+  "before the network", so the service itself puts the block back when it is
+  started, and until then traffic can get out.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.bropines.tailsocks-desktop.tun</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Library/PrivilegedHelperTools/TailSocks/tailsocks-service</string>
+		<string>run</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- Started again after a crash. tailscaled has a session of its own and
+	     runs on; the new service finds it by its number and start time. -->
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>2</integer>
+	<!-- The service ends tailscaled (up to 20 s) and may clean up (up to 30 s).
+	     launchd would end it by force after 20 s otherwise. -->
+	<key>ExitTimeOut</key>
+	<integer>90</integer>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>WorkingDirectory</key>
+	<string>/</string>
+	<!-- No Umask: tailscaled would get it too, and then make /etc/resolver
+	     and the files in it unreadable for other users. What only root may
+	     read has its own mode. -->
+	<!-- Only root may read it: the folder has mode 700. The service trims it
+	     at each start. -->
+	<key>StandardOutPath</key>
+	<string>/Library/Application Support/TailSocks/tun/service.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Application Support/TailSocks/tun/service.log</string>
+</dict>
+</plist>

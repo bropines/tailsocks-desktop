@@ -1,0 +1,400 @@
+--- /dev/null
++++ b/cmd/tailscaled/tailsocks_drive.go
+@@ -0,0 +1,32 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_drive
++
++package main
++
++// TailSocks desktop: without root, Taildrive never becomes another user.
++//
++// Upstream's tailscaled is root on macOS and Linux. For each user with a share
++// it starts a file server as that user, at its own start and after each change
++// of the shares, and again whenever that ends. It first tries "sudo -n -u",
++// and then "su". Without root both fail. Each try is a failed login in the
++// system's log, which may tell the administrator or lock the account
++// (pam_faillock), and nobody ends what did start when tailscaled ends.
++//
++// So without root it works as on Windows: it starts nothing, and only asks the
++// file server that a program of the user has told it about (LocalAPI,
++// drive/fileserver-address). As root, which is how TUN runs, nothing changes.
++
++import (
++	"os"
++
++	"tailscale.com/drive"
++)
++
++func init() {
++	// On Windows, where this is -1, sharing as another user is never possible.
++	if os.Geteuid() != 0 {
++		drive.DisallowShareAs = true
++	}
++}
+--- /dev/null
++++ b/cmd/tailscaled/tailsocks_drive_test.go
+@@ -0,0 +1,158 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build unix && !ts_omit_drive
++
++package main
++
++import (
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"runtime"
++	"strings"
++	"testing"
++	"time"
++
++	"tailscale.com/drive"
++	"tailscale.com/tsd"
++	"tailscale.com/types/logger"
++)
++
++// userServers is how many goroutines of upstream's file servers there are, also
++// those that have not begun yet. Close does not wait for them, and each of them
++// can still look for sudo and su after it.
++func userServers() int {
++	const made = "created by tailscale.com/drive/driveimpl.(*FileSystemForRemote).SetShares"
++	for buf := make([]byte, 1<<20); ; buf = make([]byte, 2*len(buf)) {
++		if n := runtime.Stack(buf, true); n < len(buf) {
++			return strings.Count(string(buf[:n]), made)
++		}
++	}
++}
++
++// endUserServers returns when none of them can start anything. Otherwise it
++// ends the whole process: after a failure or a panic, the cleanups would go on
++// and bring back the real sudo and su.
++func endUserServers() {
++	for end := time.Now().Add(90 * time.Second); userServers() > 0; time.Sleep(time.Millisecond) {
++		if time.Now().After(end) { // upstream waits up to 30 seconds between two tries
++			fmt.Fprintln(os.Stderr, "FAIL: upstream's file servers have not ended, so the real sudo and su could be started")
++			os.Exit(1)
++		}
++	}
++}
++
++// guardLogins is before the fakes of a test. What comes too late for them
++// still finds no real sudo or su, and fails the test.
++func guardLogins(t *testing.T) {
++	t.Helper()
++	started := fakeLogins(t)
++	t.Cleanup(func() { // the PATH of fakeLogins is still there
++		endUserServers()
++		if got := started(); got != "" {
++			t.Errorf("after the test had ended, this was started:\n%s", got)
++		}
++	})
++}
++
++// fakeLogins makes sudo and su programs that only write down how they were
++// started. sudo fails, as without a password, and su seems to work, so nothing
++// else is started after it.
++func fakeLogins(t *testing.T) (started func() string) {
++	t.Helper()
++	dir := t.TempDir()
++	log := filepath.Join(dir, "started")
++	for name, code := range map[string]string{"sudo": "1", "su": "0"} {
++		script := "#!/bin/sh\necho \"" + name + " $*\" >> '" + log + "'\nexit " + code + "\n"
++		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
++			t.Fatal(err)
++		}
++	}
++	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
++	return func() string {
++		b, err := os.ReadFile(log)
++		if err != nil && !os.IsNotExist(err) {
++			t.Fatal(err)
++		}
++		return string(b)
++	}
++}
++
++// shareAll does what tailscaled does with the shares that it has at its start,
++// after a change, and for a request while there is no file server.
++func shareAll(t *testing.T, as string) drive.FileSystemForRemote {
++	t.Helper()
++	sys := tsd.NewSystem()
++	hookSetSysDrive.Get()(sys, logger.Discard) // upstream logs after the end
++	fs := sys.DriveForRemote.Get()
++	t.Cleanup(func() { closeShares(fs) })
++	shares := []*drive.Share{{Name: "a", Path: t.TempDir(), As: as}}
++	for range 2 {
++		fs.SetShares(shares)
++		w := httptest.NewRecorder()
++		fs.ServeHTTPWithPerms(drive.Permissions{"a": drive.PermissionReadOnly}, w, httptest.NewRequest("GET", "/a/file", nil))
++		if w.Code < http.StatusInternalServerError {
++			t.Errorf("a request without a file server: %d %s", w.Code, w.Body)
++		}
++		shares = append(shares, &drive.Share{Name: "b", Path: t.TempDir(), As: as})
++	}
++	return fs
++}
++
++func closeShares(fs drive.FileSystemForRemote) {
++	fs.Close()
++	endUserServers()
++}
++
++func TestDriveWithoutRootIsNobodyElse(t *testing.T) {
++	if os.Geteuid() == 0 {
++		t.Skip("NOT CHECKED: this test needs a user without root")
++	}
++	if drive.AllowShareAs() {
++		t.Error("without root, tailscaled would share as another user")
++	}
++	guardLogins(t)
++	started := fakeLogins(t)
++	shareAll(t, "first")
++	if n := userServers(); n != 0 {
++		t.Errorf("without root, tailscaled has started %d file servers", n)
++	}
++
++	// The same with upstream's rule shows that the fakes are found. It starts
++	// them in other goroutines, and what it starts for "first" would be in the
++	// log before all of this is there for "second".
++	was := drive.DisallowShareAs
++	drive.DisallowShareAs = false
++	fs := shareAll(t, "second")
++	for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
++		got := started()
++		if strings.Contains(got, "sudo -n -u second ") && strings.Contains(got, "su second -c true") &&
++			strings.Contains(got, "serve-taildrive") {
++			break
++		}
++		if time.Now().After(end) {
++			t.Errorf("upstream's rule did not start sudo and su, so this test shows nothing:\n%s", got)
++			break
++		}
++	}
++	if userServers() == 0 {
++		t.Error("upstream's file servers cannot be seen, so nobody would wait for them")
++	}
++	closeShares(fs)
++	drive.DisallowShareAs = was
++	if got := started(); strings.Contains(got, "first") {
++		t.Errorf("without root, tailscaled has started:\n%s", got)
++	}
++}
++
++func TestDriveAsRootIsAsUpstream(t *testing.T) {
++	if os.Geteuid() != 0 {
++		t.Skip("NOT CHECKED: this test needs root")
++	}
++	if !drive.AllowShareAs() {
++		t.Error("as root, tailscaled must share as each user")
++	}
++}
+--- a/drive/driveimpl/remote_impl.go
++++ b/drive/driveimpl/remote_impl.go
+@@ -206,8 +206,11 @@
+ 					var std net.Dialer
+ 					return std.DialContext(ctx, "tcp", addr)
+ 				}
+-				// assume this is a safesocket address
+-				return safesocket.ConnectContext(ctx, addr)
++				// assume this is a safesocket address. TailSocks desktop: on
++				// Windows it must be of the same user. While the file server is
++				// off, another user could make a pipe with its name, and would
++				// get what others write to the shares.
++				return safesocket.ConnectCurrentUserContext(ctx, addr)
+ 			},
+ 		},
+ 	}
+--- /dev/null
++++ b/drive/driveimpl/tailsocks_fileserver.go
+@@ -0,0 +1,31 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package driveimpl
++
++import (
++	"net"
++	"net/http"
++
++	"github.com/tailscale/xnet/webdav"
++)
++
++// NewFileServerOn is for TailSocks on the desktop. It is NewFileServer with a
++// listener of the caller's. If that is a Unix socket or a named pipe, the
++// system lets only its user connect, and no port of the computer is open.
++func NewFileServerOn(ln net.Listener) (*FileServer, error) {
++	secretToken, err := generateSecretToken()
++	if err != nil {
++		return nil, err
++	}
++	return &FileServer{ln: ln, secretToken: secretToken, shareHandlers: make(map[string]http.Handler)}, nil
++}
++
++// AddShareFSLocked is AddShareLocked for the files that fs has, so the caller
++// can leave some of a folder out.
++func (s *FileServer) AddShareFSLocked(share string, fs webdav.FileSystem) {
++	s.shareHandlers[share] = &webdav.Handler{
++		FileSystem: &birthTimingFS{&normalizingFS{fs}},
++		LockSystem: webdav.NewMemLS(),
++	}
++}
+--- /dev/null
++++ b/drive/driveimpl/tailsocks_fileserver_test.go
+@@ -0,0 +1,81 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package driveimpl
++
++import (
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"runtime"
++	"strings"
++	"testing"
++
++	"github.com/tailscale/xnet/webdav"
++	"tailscale.com/drive"
++	"tailscale.com/safesocket"
++	"tailscale.com/types/logger"
++)
++
++// testSocket is not in t.TempDir, whose name is too long for a socket.
++func testSocket(t *testing.T) string {
++	t.Helper()
++	dir, err := os.MkdirTemp("", "drive")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { os.RemoveAll(dir) })
++	if runtime.GOOS == "windows" {
++		return `\\.\pipe\` + filepath.Base(dir)
++	}
++	return filepath.Join(dir, "s")
++}
++
++// getShared asks for a file of the share "docs" as another device would.
++func getShared(t *testing.T, addr string) (code int, body string) {
++	t.Helper()
++	fs := NewFileSystemForRemote(logger.Discard, nil)
++	defer fs.Close()
++	fs.SetFileServerAddr(addr)
++	fs.SetShares([]*drive.Share{{Name: "docs", Path: "elsewhere"}})
++	w := httptest.NewRecorder()
++	fs.ServeHTTPWithPerms(drive.Permissions{"docs": drive.PermissionReadOnly}, w, httptest.NewRequest("GET", "/docs/a.txt", nil))
++	return w.Code, w.Body.String()
++}
++
++func serveOn(t *testing.T, ln net.Listener) *FileServer {
++	t.Helper()
++	t.Cleanup(func() { ln.Close() })
++	s, err := NewFileServerOn(ln)
++	if err != nil {
++		t.Fatal(err)
++	}
++	dir := t.TempDir()
++	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("text"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	s.LockShares()
++	s.AddShareFSLocked("docs", webdav.Dir(dir))
++	s.UnlockShares()
++	go s.Serve()
++	return s
++}
++
++func TestFileServerOnSocket(t *testing.T) {
++	ln, err := safesocket.ListenCurrentUser(testSocket(t))
++	if err != nil {
++		t.Fatal(err)
++	}
++	s := serveOn(t, ln)
++	if code, body := getShared(t, s.Addr()); code != http.StatusOK || body != "text" {
++		t.Errorf("%d %s", code, body)
++	}
++	_, where, _ := strings.Cut(s.Addr(), "|")
++	for _, token := range []string{"", strings.Repeat("0", 64)} {
++		if code, body := getShared(t, token+"|"+where); code != http.StatusForbidden || body != "" {
++			t.Errorf("with the token %q: %d %s", token, code, body)
++		}
++	}
++}
+--- /dev/null
++++ b/drive/driveimpl/tailsocks_fileserver_windows_test.go
+@@ -0,0 +1,67 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package driveimpl
++
++import (
++	"context"
++	"fmt"
++	"io"
++	"net"
++	"net/http"
++	"strings"
++	"testing"
++
++	"github.com/tailscale/go-winio"
++	"golang.org/x/sys/windows"
++	"tailscale.com/safesocket"
++)
++
++// These pipes really serve, and only their owner or their access list is not
++// like that of this user's own ones. So only the check can refuse them. Before
++// patch 99e it was safesocket.ConnectContext, which gets the file from both.
++//
++// "safesocket.Listen" is no such pipe: without an administrator's rights it
++// serves nobody (patch 99c), and then every dialer fails.
++func TestFileServerOfAnotherUser(t *testing.T) {
++	user, err := windows.GetCurrentProcessToken().GetTokenUser()
++	if err != nil {
++		t.Fatal(err)
++	}
++	me := user.User.Sid.String()
++	for _, tt := range []struct {
++		what, sddl string
++		admin      bool // only an administrator can make it
++	}{
++		{"another user could serve it too", fmt.Sprintf("O:%sD:P(A;;GWGR;;;%s)(A;;GWGR;;;BU)", me, me), false},
++		{"it belongs to the administrators", fmt.Sprintf("O:BAD:P(A;;GWGR;;;%s)", me), true},
++	} {
++		ln, err := winio.ListenPipe(testSocket(t), &winio.PipeConfig{SecurityDescriptor: tt.sddl})
++		if err != nil && tt.admin {
++			t.Logf("NOT CHECKED: %s: this needs an administrator: %v", tt.what, err)
++			continue
++		}
++		if err != nil {
++			t.Fatal(err)
++		}
++		addr := serveOn(t, ln).Addr()
++		if code, body := getShared(t, addr); code != http.StatusBadGateway || strings.Contains(body, "text") {
++			t.Errorf("%s: tailscaled has used it: %d %s", tt.what, code, body)
++		}
++
++		token, pipe, _ := strings.Cut(addr, "|")
++		tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
++			return safesocket.ConnectContext(ctx, pipe)
++		}}
++		res, err := (&http.Client{Transport: tr}).Get("http://old/" + token + "/docs/a.txt")
++		if err != nil {
++			t.Errorf("%s: it serves nobody, so this shows nothing: %v", tt.what, err)
++			continue
++		}
++		b, err := io.ReadAll(res.Body)
++		res.Body.Close()
++		if res.StatusCode != http.StatusOK || string(b) != "text" || err != nil {
++			t.Errorf("%s: without the check: %s %q, %v", tt.what, res.Status, b, err)
++		}
++	}
++}

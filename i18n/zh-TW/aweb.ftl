@@ -1,0 +1,22 @@
+# Messages start with "aweb-". They are about the pages of Tailscale's website.
+aweb-title = Tailscale 網站
+aweb-intro = 有些功能只能在 Tailscale 的網站上使用。你按下之後，頁面會在瀏覽器中開啟。
+aweb-account = 請在那裡確認是否為正確的 tailnet：瀏覽器有自己的登入，而不是這個設定檔。
+aweb-billing = 帳務與方案
+aweb-billing-info = 方案、發票和付款資料。
+aweb-identity = 身分識別提供者
+aweb-identity-info = 人們登入 tailnet 的方式，例如使用 Google、Microsoft、GitHub 或 Okta。
+aweb-policy = Tailscale 的政策編輯器
+aweb-policy-info = Tailscale 自己用來編輯規則、群組和標籤的編輯器。TailSocks 不會檢查你在那裡儲存的內容。你也可以在這裡的「政策」下編輯政策。
+aweb-lock = Tailnet Lock
+aweb-lock-info = 使用 Tailnet Lock 時，新裝置必須由你信任的裝置簽署。
+aweb-apps = 應用程式整合
+aweb-apps-info = 與其他服務的連線，例如 Slack 或 GitHub。
+aweb-general = 一般設定
+aweb-general-info = tailnet 的一般設定。
+aweb-dns = tailnet 的名稱
+aweb-dns-info = 以 .ts.net 結尾的名稱只能在網站上變更。
+aweb-owner = 轉移擁有權
+aweb-owner-info = 擁有者角色只能在網站上授予其他人。
+aweb-update = 在 Tailscale 網站上更新
+aweb-update-info = API 無法更新裝置。這會在你的瀏覽器中開啟它的頁面；連結包含裝置的位址。若該裝置已開啟自動更新、在線且不是 Mac，就會有「開始更新」。

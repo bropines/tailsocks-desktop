@@ -1,0 +1,47 @@
+--- a/ipn/ipnlocal/local.go
++++ b/ipn/ipnlocal/local.go
+@@ -7102,7 +7102,13 @@
+ // ShouldRunWebClient reports whether the web client is being run
+ // within this tailscaled instance. ShouldRunWebClient is safe to
+ // call regardless of whether b.mu is held or not.
+-func (b *LocalBackend) ShouldRunWebClient() bool { return b.webClientAtomicBool.Load() }
++//
++// TailSocks desktop: never in a build without it. Its stub only returns an
++// error and leaves the connection open, so http://100.100.100.100 would hang
++// if the user's preferences want the web client.
++func (b *LocalBackend) ShouldRunWebClient() bool {
++	return buildfeatures.HasWebClient && b.webClientAtomicBool.Load()
++}
+ 
+ // ShouldExposeRemoteWebClient reports whether the web client should
+ // accept connections via [tailscale IP]:5252 in addition to the default
+--- /dev/null
++++ b/ipn/ipnlocal/tailsocks_webclient_test.go
+@@ -0,0 +1,27 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package ipnlocal
++
++import (
++	"testing"
++
++	"tailscale.com/feature/buildfeatures"
++)
++
++// With the preferences that want the web client, a build without it must not
++// give it any connection. Run it with and without ts_omit_webclient.
++func TestWebClientOnlyIfBuilt(t *testing.T) {
++	b := newTestLocalBackend(t)
++	if b.ShouldRunWebClient() || b.ShouldExposeRemoteWebClient() {
++		t.Fatal("the web client runs, but nobody wants it")
++	}
++	b.webClientAtomicBool.Store(true)
++	b.exposeRemoteWebClientAtomicBool.Store(true)
++	if got := b.ShouldRunWebClient(); got != buildfeatures.HasWebClient {
++		t.Errorf("ShouldRunWebClient: %v, but it is in this build: %v", got, buildfeatures.HasWebClient)
++	}
++	if got := b.ShouldExposeRemoteWebClient(); got != buildfeatures.HasWebClient {
++		t.Errorf("ShouldExposeRemoteWebClient: %v, but it is in this build: %v", got, buildfeatures.HasWebClient)
++	}
++}

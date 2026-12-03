@@ -1,0 +1,1372 @@
+--- a/cmd/tailscale/cli/cli.go
++++ b/cmd/tailscale/cli/cli.go
+@@ -91,6 +91,8 @@
+ 
+ var localClient = local.Client{
+ 	Socket: paths.DefaultTailscaledSocket(),
++	// TailSocks: never the official app on macOS.
++	UseSocketOnly: true,
+ }
+ 
+ // RunWithContext runs the CLI. The args do not include the binary name.
+--- a/cmd/tailscaled/install_darwin.go
++++ b/cmd/tailscaled/install_darwin.go
+@@ -21,7 +21,7 @@
+ }
+ 
+ // darwinLaunchdPlist is the launchd.plist that's written to
+-// /Library/LaunchDaemons/com.tailscale.tailscaled.plist or (in the
++// /Library/LaunchDaemons/io.github.bropines.tailsocks-desktop.tailscaled.plist or (in the
+ // future) a user-specific location.
+ //
+ // See man launchd.plist.
+@@ -32,11 +32,11 @@
+ <dict>
+ 
+   <key>Label</key>
+-  <string>com.tailscale.tailscaled</string>
++  <string>io.github.bropines.tailsocks-desktop.tailscaled</string>
+ 
+   <key>ProgramArguments</key>
+   <array>
+-    <string>/usr/local/bin/tailscaled</string>
++    <string>/usr/local/bin/tailsocks-tailscaled</string>
+   </array>
+ 
+   <key>RunAtLoad</key>
+@@ -46,23 +46,23 @@
+ </plist>
+ `
+ 
+-const sysPlist = "/Library/LaunchDaemons/com.tailscale.tailscaled.plist"
+-const targetBin = "/usr/local/bin/tailscaled"
+-const service = "com.tailscale.tailscaled"
++const sysPlist = "/Library/LaunchDaemons/io.github.bropines.tailsocks-desktop.tailscaled.plist"
++const targetBin = "/usr/local/bin/tailsocks-tailscaled"
++const service = "io.github.bropines.tailsocks-desktop.tailscaled"
+ 
+ func uninstallSystemDaemonDarwin(args []string) (ret error) {
+ 	if len(args) > 0 {
+ 		return errors.New("uninstall subcommand takes no arguments")
+ 	}
+ 
+-	plist, err := exec.Command("launchctl", "list", "com.tailscale.tailscaled").Output()
++	plist, err := exec.Command("launchctl", "list", "io.github.bropines.tailsocks-desktop.tailscaled").Output()
+ 	_ = plist // parse it? https://github.com/DHowett/go-plist if we need something.
+ 	running := err == nil
+ 
+ 	if running {
+-		out, err := exec.Command("launchctl", "stop", "com.tailscale.tailscaled").CombinedOutput()
++		out, err := exec.Command("launchctl", "stop", "io.github.bropines.tailsocks-desktop.tailscaled").CombinedOutput()
+ 		if err != nil {
+-			fmt.Printf("launchctl stop com.tailscale.tailscaled: %v, %s\n", err, out)
++			fmt.Printf("launchctl stop io.github.bropines.tailsocks-desktop.tailscaled: %v, %s\n", err, out)
+ 			ret = err
+ 		}
+ 		out, err = exec.Command("launchctl", "unload", sysPlist).CombinedOutput()
+@@ -125,7 +125,7 @@
+ 
+ 	// Do not overwrite targetBin with the binary file if it's already
+ 	// pointing to it. This is primarily to handle Homebrew that writes
+-	// /usr/local/bin/tailscaled is a symlink to the actual binary.
++	// /usr/local/bin/tailsocks-tailscaled is a symlink to the actual binary.
+ 	if !same {
+ 		if err := copyBinary(exe, targetBin); err != nil {
+ 			return err
+--- a/cmd/tailscaled/install_windows.go
++++ b/cmd/tailscaled/install_windows.go
+@@ -60,7 +60,7 @@
+ 		ErrorControl: mgr.ErrorNormal,
+ 		Dependencies: serviceDependencies,
+ 		DisplayName:  serviceName,
+-		Description:  "Connects this computer to others on the Tailscale network.",
++		Description:  "TailSocks: connects this computer to others on the Tailscale network.",
+ 	}
+ 
+ 	service, err = m.CreateService(serviceName, exe, c)
+--- a/cmd/tailscaled/syspolicy.go
++++ b/cmd/tailscaled/syspolicy.go
+@@ -12,6 +12,7 @@
+ 	"path/filepath"
+ 	"runtime"
+ 
++	"tailscale.com/tsconst"
+ 	"tailscale.com/util/syspolicy"
+ )
+ 
+@@ -33,9 +34,12 @@
+ func defaultSyspolicyFile() string {
+ 	if runtime.GOOS == "windows" {
+ 		if pd := os.Getenv("ProgramData"); pd != "" {
+-			return filepath.Join(pd, "Tailscale", "syspolicy.json")
++			return filepath.Join(pd, tsconst.OwnName, "syspolicy.json")
+ 		}
+ 		return ""
++	}
++	if runtime.GOOS == "darwin" {
++		return "/etc/tailsocks/syspolicy.json"
+ 	}
+ 	return "/etc/tailscale/syspolicy.json"
+ }
+--- a/cmd/tailscaled/tailscaled.go
++++ b/cmd/tailscaled/tailscaled.go
+@@ -76,7 +76,7 @@
+ 	case "openbsd":
+ 		return "tun"
+ 	case "windows":
+-		return "Tailscale"
++		return tsconst.OwnName
+ 	case "darwin":
+ 		// "utun" is recognized by wireguard-go/tun/tun_darwin.go
+ 		// as a magic value that uses/creates any free number.
+@@ -223,7 +223,7 @@
+ 	flag.StringVar(&args.statedir, "statedir", "", "path to directory for storage of config state, TLS certs, temporary incoming Taildrop files, etc. If empty, it's derived from --state when possible.")
+ 	flag.StringVar(&args.socketpath, "socket", paths.DefaultTailscaledSocket(), "path of the service unix socket")
+ 	if runtime.GOOS == "windows" {
+-		flag.Func("windows-mode", `how tailscaled is being run: "" (the default) is the Tailscale service or an administrator standing in for it, which must use the default --socket; "dev" is a developer running tailscaled by hand, which listens on \\.\pipe\tailscale-<user SID> by default and only accepts connections from that user`, func(s string) error {
++		flag.Func("windows-mode", `how tailscaled is being run: "" (the default) is the Tailscale service or an administrator standing in for it, which must use the default --socket; "dev" is a developer running tailscaled by hand, which listens on \\.\pipe\tailsocks-tailscaled-<user SID> by default and only accepts connections from that user`, func(s string) error {
+ 			args.windowsMode = tsconst.WindowsMode(s)
+ 			return nil
+ 		})
+@@ -450,7 +450,7 @@
+ 	// If an absolute --state is provided but not --statedir, try to derive
+ 	// a state directory.
+ 	if o.VarRoot == "" && filepath.IsAbs(args.statepath) {
+-		if dir := filepath.Dir(args.statepath); strings.EqualFold(filepath.Base(dir), "tailscale") {
++		if dir := filepath.Dir(args.statepath); tsconst.IsStateDirName(filepath.Base(dir)) {
+ 			o.VarRoot = dir
+ 		}
+ 	}
+--- a/cmd/tailscaled/tailscaled_windows.go
++++ b/cmd/tailscaled/tailscaled_windows.go
+@@ -50,6 +50,7 @@
+ 	"tailscale.com/net/netmon"
+ 	"tailscale.com/net/tsdial"
+ 	"tailscale.com/net/tstun"
++	"tailscale.com/tsconst"
+ 	wintunconst "tailscale.com/tsconst/wintun"
+ 	"tailscale.com/tsd"
+ 	"tailscale.com/types/logger"
+@@ -91,7 +92,7 @@
+ 	}
+ }
+ 
+-const serviceName = "Tailscale"
++const serviceName = tsconst.OwnName
+ 
+ // Application-defined command codes between 128 and 255
+ // See https://web.archive.org/web/20221007222822/https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-controlservice
+--- a/envknob/envknob.go
++++ b/envknob/envknob.go
+@@ -34,6 +34,7 @@
+ 	"tailscale.com/feature/buildfeatures"
+ 	"tailscale.com/kube/kubetypes"
+ 	"tailscale.com/syncs"
++	"tailscale.com/tsconst"
+ 	"tailscale.com/types/opt"
+ 	"tailscale.com/util/testenv"
+ 	"tailscale.com/version"
+@@ -628,7 +629,7 @@
+ 	switch runtime.GOOS {
+ 	case "windows":
+ 		return []string{
+-			filepath.Join(os.Getenv("ProgramData"), "Tailscale", "tailscaled-env.txt"),
++			filepath.Join(os.Getenv("ProgramData"), tsconst.OwnName, "tailscaled-env.txt"),
+ 		}
+ 	case "linux":
+ 		if buildfeatures.HasSynology && distro.Get() == distro.Synology {
+@@ -658,7 +659,7 @@
+ 			return candidates
+ 		} else {
+ 			// Open source / homebrew variable, running tailscaled-on-macOS.
+-			return []string{"/etc/tailscale/tailscaled-env.txt"}
++			return []string{"/etc/tailsocks/tailscaled-env.txt"}
+ 		}
+ 	}
+ 	return nil
+--- a/ipn/auditlog/store.go
++++ b/ipn/auditlog/store.go
+@@ -10,6 +10,7 @@
+ 	"runtime"
+ 
+ 	"tailscale.com/ipn/store"
++	"tailscale.com/tsconst"
+ 	"tailscale.com/types/lazy"
+ 	"tailscale.com/types/logger"
+ 	"tailscale.com/util/must"
+@@ -32,7 +33,7 @@
+ func DefaultStoreFilePath() (string, error) {
+ 	switch runtime.GOOS {
+ 	case "windows":
+-		return filepath.Join(os.Getenv("ProgramData"), "Tailscale", "audit-log.json"), nil
++		return filepath.Join(os.Getenv("ProgramData"), tsconst.OwnName, "audit-log.json"), nil
+ 	default:
+ 		// The auditlog package must either be omitted from the build,
+ 		// have the platform-specific store path set with [SetStoreFilePath] (e.g., on macOS),
+--- a/ipn/ipnlocal/profiles_windows.go
++++ b/ipn/ipnlocal/profiles_windows.go
+@@ -13,6 +13,7 @@
+ 
+ 	"tailscale.com/atomicfile"
+ 	"tailscale.com/ipn"
++	"tailscale.com/tsconst"
+ 	"tailscale.com/util/winutil/policy"
+ )
+ 
+@@ -35,7 +36,7 @@
+ 	if usr.HomeDir == "" {
+ 		return "", fmt.Errorf("user %q does not have a home directory", uid)
+ 	}
+-	userLegacyPrefsDir := filepath.Join(usr.HomeDir, "AppData", "Local", "Tailscale")
++	userLegacyPrefsDir := filepath.Join(usr.HomeDir, "AppData", "Local", tsconst.OwnName)
+ 	return userLegacyPrefsDir, nil
+ }
+ 
+--- a/logpolicy/logpolicy.go
++++ b/logpolicy/logpolicy.go
+@@ -48,6 +48,7 @@
+ 	"tailscale.com/net/tlsdial"
+ 	"tailscale.com/paths"
+ 	"tailscale.com/safesocket"
++	"tailscale.com/tsconst"
+ 	"tailscale.com/types/logger"
+ 	"tailscale.com/types/logid"
+ 	"tailscale.com/util/clientmetric"
+@@ -225,13 +226,13 @@
+ 			// as a regular user (perhaps in userspace-networking/SOCK5 mode) and we should
+ 			// just use the %LocalAppData% instead. In a user context, %LocalAppData% isn't
+ 			// subject to random deletions from Windows system updates.
+-			dir := filepath.Join(os.Getenv("ProgramData"), "Tailscale")
++			dir := filepath.Join(os.Getenv("ProgramData"), tsconst.OwnName)
+ 			if winProgramDataAccessible(dir) {
+ 				logf("logpolicy: using dir %v", dir)
+ 				return dir
+ 			}
+ 		}
+-		dir := filepath.Join(os.Getenv("LocalAppData"), "Tailscale")
++		dir := filepath.Join(os.Getenv("LocalAppData"), tsconst.OwnName)
+ 		logf("logpolicy: using LocalAppData dir %v", dir)
+ 		return dir
+ 	case "linux":
+@@ -597,7 +598,7 @@
+ 			// %LocalAppData%\tailscaled.log.conf
+ 			//
+ 			// Attempt to migrate the log conf to C:\ProgramData\Tailscale
+-			oldDir := filepath.Join(os.Getenv("LocalAppData"), "Tailscale")
++			oldDir := filepath.Join(os.Getenv("LocalAppData"), tsconst.OwnName)
+ 
+ 			oldPath := filepath.Join(oldDir, "tailscaled.log.conf")
+ 			if fi, err := os.Stat(oldPath); err != nil || !fi.Mode().IsRegular() {
+--- a/net/dns/manager_darwin.go
++++ b/net/dns/manager_darwin.go
+@@ -92,7 +92,7 @@
+ 	// Add a dummy file to /etc/resolver with a "search ..." directive if we have
+ 	// search suffixes to add.
+ 	if len(cfg.SearchDomains) > 0 {
+-		const searchFile = "search.tailscale" // fake DNS suffix+TLD to put our search
++		const searchFile = "search.tailsocks" // fake DNS suffix+TLD to put our search
+ 		mak.Set(&keep, searchFile, true)
+ 		var sbuf bytes.Buffer
+ 		sbuf.WriteString(macResolverFileHeader)
+@@ -127,7 +127,7 @@
+ // tailscaled's global DNS resolver. The UUID does not identify a real network
+ // service; it just gives tailscaled one well-known dynamic-store location to
+ // set and later remove.
+-const macOSGlobalDNSKey = "State:/Network/Service/FF457792-79C0-4A25-8392-D875BBEACCA6/DNS"
++const macOSGlobalDNSKey = "State:/Network/Service/4CF943EB-FC9A-4624-8AFF-DCEDD6585673/DNS"
+ 
+ // setGlobalDNS installs cfg.Nameservers as a default resolver using
+ // SystemConfiguration's dynamic store. /etc/resolver is only a split-DNS
+@@ -253,7 +253,7 @@
+ 	return cfg, nil
+ }
+ 
+-const macResolverFileHeader = "# Added by tailscaled\n"
++const macResolverFileHeader = "# Added by TailSocks\n"
+ 
+ // removeResolverFiles deletes all files in /etc/resolver for which the shouldDelete
+ // func returns true.
+--- a/net/dns/manager_darwin_test.go
++++ b/net/dns/manager_darwin_test.go
+@@ -68,7 +68,7 @@
+ 			},
+ 			fileContents: map[string]string{
+ 				"ts.net":           macResolverFileHeader + "nameserver 100.100.100.100\n",
+-				"search.tailscale": macResolverFileHeader + "search tail1234.ts.net\n",
++				"search.tailsocks": macResolverFileHeader + "search tail1234.ts.net\n",
+ 			},
+ 		},
+ 	}
+--- a/net/dns/manager_windows.go
++++ b/net/dns/manager_windows.go
+@@ -188,11 +188,11 @@
+ func setTailscaleHosts(logf logger.Logf, prevHostsFile []byte, hosts []*HostEntry) ([]byte, error) {
+ 	sc := bufio.NewScanner(bytes.NewReader(prevHostsFile))
+ 	const (
+-		header = "# TailscaleHostsSectionStart"
+-		footer = "# TailscaleHostsSectionEnd"
++		header = "# TailSocksHostsSectionStart"
++		footer = "# TailSocksHostsSectionEnd"
+ 	)
+ 	comments := []string{
+-		"# This section contains MagicDNS entries for Tailscale.",
++		"# This section contains MagicDNS entries for TailSocks.",
+ 		"# Do not edit this section manually.",
+ 	}
+ 
+--- a/net/dns/manager_windows_test.go
++++ b/net/dns/manager_windows_test.go
+@@ -26,7 +26,7 @@
+ 
+ func TestHostFileNewLines(t *testing.T) {
+ 	in := []byte("#foo\r\n#bar\n#baz\n")
+-	want := []byte("#foo\r\n#bar\r\n#baz\r\n# TailscaleHostsSectionStart\r\n# This section contains MagicDNS entries for Tailscale.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron\r\n\r\n# TailscaleHostsSectionEnd\r\n")
++	want := []byte("#foo\r\n#bar\r\n#baz\r\n# TailSocksHostsSectionStart\r\n# This section contains MagicDNS entries for TailSocks.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron\r\n\r\n# TailSocksHostsSectionEnd\r\n")
+ 
+ 	he := []*HostEntry{
+ 		&HostEntry{
+@@ -44,7 +44,7 @@
+ }
+ 
+ func TestHostFileUnchanged(t *testing.T) {
+-	in := []byte("#foo\r\n#bar\r\n#baz\r\n# TailscaleHostsSectionStart\r\n# This section contains MagicDNS entries for Tailscale.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron\r\n\r\n# TailscaleHostsSectionEnd\r\n")
++	in := []byte("#foo\r\n#bar\r\n#baz\r\n# TailSocksHostsSectionStart\r\n# This section contains MagicDNS entries for TailSocks.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron\r\n\r\n# TailSocksHostsSectionEnd\r\n")
+ 
+ 	he := []*HostEntry{
+ 		&HostEntry{
+@@ -62,8 +62,8 @@
+ }
+ 
+ func TestHostFileChanged(t *testing.T) {
+-	in := []byte("#foo\r\n#bar\r\n#baz\r\n# TailscaleHostsSectionStart\r\n# This section contains MagicDNS entries for Tailscale.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron1\r\n\r\n# TailscaleHostsSectionEnd\r\n")
+-	want := []byte("#foo\r\n#bar\r\n#baz\r\n# TailscaleHostsSectionStart\r\n# This section contains MagicDNS entries for Tailscale.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron1\r\n192.168.1.2 aaron2\r\n\r\n# TailscaleHostsSectionEnd\r\n")
++	in := []byte("#foo\r\n#bar\r\n#baz\r\n# TailSocksHostsSectionStart\r\n# This section contains MagicDNS entries for TailSocks.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron1\r\n\r\n# TailSocksHostsSectionEnd\r\n")
++	want := []byte("#foo\r\n#bar\r\n#baz\r\n# TailSocksHostsSectionStart\r\n# This section contains MagicDNS entries for TailSocks.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron1\r\n192.168.1.2 aaron2\r\n\r\n# TailSocksHostsSectionEnd\r\n")
+ 
+ 	he := []*HostEntry{
+ 		&HostEntry{
+--- /dev/null
++++ b/net/dns/nrpt_own_windows.go
+@@ -0,0 +1,58 @@
++package dns
++
++import (
++	"errors"
++	"fmt"
++
++	"golang.org/x/sys/windows/registry"
++	"tailscale.com/util/winutil"
++)
++
++// TailSocks: our NRPT rules have random IDs, and the list of them in our
++// registry key is the only way to tell them from somebody else's. So a list
++// that cannot be read is an error, never an empty list: the next change would
++// overwrite it, and nothing could find the rules any more.
++
++// nrptRoot holds all keys of the NRPT and our list. Tests replace it.
++var nrptRoot = registry.LOCAL_MACHINE
++
++// savedRuleIDs returns nil without an error if there is no list.
++func savedRuleIDs() ([]string, error) {
++	key, err := registry.OpenKey(nrptRoot, winutil.RegBase, registry.QUERY_VALUE)
++	if errors.Is(err, registry.ErrNotExist) {
++		return nil, nil
++	}
++	if err != nil {
++		return nil, fmt.Errorf("opening %q: %w", winutil.RegBase, err)
++	}
++	defer key.Close()
++	ids, _, err := key.GetStringsValue(nrptRuleIDValueName)
++	if errors.Is(err, registry.ErrNotExist) {
++		return nil, nil
++	}
++	if err != nil {
++		return nil, fmt.Errorf("reading %s in %q: %w", nrptRuleIDValueName, winutil.RegBase, err)
++	}
++	return ids, nil
++}
++
++func saveRuleIDs(ids []string) error {
++	key, _, err := registry.CreateKey(nrptRoot, winutil.RegBase, registry.SET_VALUE)
++	if err != nil {
++		return fmt.Errorf("opening %q: %w", winutil.RegBase, err)
++	}
++	defer key.Close()
++	return key.SetStringsValue(nrptRuleIDValueName, ids)
++}
++
++func forgetRuleIDs() error {
++	key, err := registry.OpenKey(nrptRoot, winutil.RegBase, registry.SET_VALUE)
++	if errors.Is(err, registry.ErrNotExist) {
++		return nil
++	}
++	if err != nil {
++		return fmt.Errorf("opening %q: %w", winutil.RegBase, err)
++	}
++	defer key.Close()
++	return delValue(key, nrptRuleIDValueName)
++}
+--- /dev/null
++++ b/net/dns/nrpt_own_windows_test.go
+@@ -0,0 +1,259 @@
++package dns
++
++import (
++	"bytes"
++	"fmt"
++	"net/netip"
++	"slices"
++	"strings"
++	"testing"
++
++	"golang.org/x/sys/windows"
++	"golang.org/x/sys/windows/registry"
++	"tailscale.com/types/logger"
++	"tailscale.com/util/dnsname"
++	"tailscale.com/util/winutil"
++)
++
++const (
++	testOfficialBase = `SOFTWARE\Tailscale IPN`
++	testOtherRuleID  = `{0D6B9C1E-4B1C-4E0C-9D0B-6A5D1B0E7F11}` // another VPN's
++)
++
++// testNRPT moves all keys of the NRPT and our list below a new key of the
++// current user, so that nothing of the real NRPT is read or changed. No
++// administrator is needed.
++func testNRPT(t *testing.T) {
++	t.Helper()
++	guid, err := windows.GenerateGUID()
++	if err != nil {
++		t.Fatal(err)
++	}
++	path := `Software\TailSocks-Test-` + guid.String()
++	root, existed, err := registry.CreateKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if existed {
++		root.Close()
++		t.Fatalf("HKCU\\%s exists already", path)
++	}
++	old := nrptRoot
++	nrptRoot = root
++	t.Cleanup(func() {
++		nrptRoot = old
++		root.Close()
++		if err := deleteTestTree(registry.CURRENT_USER, path); err != nil {
++			t.Errorf("deleting the test key: %v", err)
++		}
++	})
++}
++
++func deleteTestTree(root registry.Key, path string) error {
++	key, err := registry.OpenKey(root, path, registry.READ)
++	if err != nil {
++		return err
++	}
++	names, err := key.ReadSubKeyNames(-1)
++	key.Close()
++	if err != nil {
++		return err
++	}
++	for _, name := range names {
++		if err := deleteTestTree(root, path+`\`+name); err != nil {
++			return err
++		}
++	}
++	return registry.DeleteKey(root, path)
++}
++
++// foreignRules writes rules of the official client, with its old shared ID and
++// with its list, and of another VPN. The returned check tells whether each of
++// them still has the same values.
++func foreignRules(t *testing.T, bases ...string) (check func(when string)) {
++	t.Helper()
++	const domain, server = ".official.example", "192.0.2.53"
++	var paths []string
++	for _, base := range bases {
++		for _, id := range []string{nrptSingleRuleID, testOtherRuleID} {
++			path := base + `\` + id
++			key, _, err := registry.CreateKey(nrptRoot, path, registry.SET_VALUE)
++			if err != nil {
++				t.Fatal(err)
++			}
++			err = writeNRPTValues(key, server, []string{domain})
++			key.Close()
++			if err != nil {
++				t.Fatal(err)
++			}
++			paths = append(paths, path)
++		}
++	}
++	list := []string{nrptSingleRuleID}
++	key, _, err := registry.CreateKey(nrptRoot, testOfficialBase, registry.SET_VALUE)
++	if err != nil {
++		t.Fatal(err)
++	}
++	err = key.SetStringsValue(nrptRuleIDValueName, list)
++	key.Close()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return func(when string) {
++		t.Helper()
++		for _, path := range paths {
++			key, err := registry.OpenKey(nrptRoot, path, registry.QUERY_VALUE)
++			if err != nil {
++				t.Errorf("%s: somebody else's rule %s: %v", when, path, err)
++				continue
++			}
++			servers, doms, err := readNRPTValues(key)
++			key.Close()
++			if err != nil || servers != server || !slices.Equal(doms, []string{domain}) {
++				t.Errorf("%s: somebody else's rule %s changed: %q, %q, %v", when, path, servers, doms, err)
++			}
++		}
++		key, err := registry.OpenKey(nrptRoot, testOfficialBase, registry.QUERY_VALUE)
++		if err != nil {
++			t.Errorf("%s: the official client's key: %v", when, err)
++			return
++		}
++		defer key.Close()
++		if got, _, err := key.GetStringsValue(nrptRuleIDValueName); err != nil || !slices.Equal(got, list) {
++			t.Errorf("%s: the official client's list changed: %q, %v", when, got, err)
++		}
++	}
++}
++
++func ruleExists(t *testing.T, base, id string) bool {
++	t.Helper()
++	key, err := registry.OpenKey(nrptRoot, base+`\`+id, registry.QUERY_VALUE)
++	if err == registry.ErrNotExist {
++		return false
++	}
++	if err != nil {
++		t.Fatal(err)
++	}
++	key.Close()
++	return true
++}
++
++// writeOwnRules writes n rules the way a running tailscaled does. A crash
++// leaves exactly this: the rules and the list, but no adapter.
++func writeOwnRules(t *testing.T, n int) (ids []string) {
++	t.Helper()
++	db := &nrptRuleDatabase{logf: t.Logf}
++	db.detectWriteAsGP()
++	var domains []dnsname.FQDN
++	for i := range (n-1)*nrptMaxDomainsPerRule + 1 {
++		domains = append(domains, dnsname.FQDN(fmt.Sprintf("d%d.example.", i)))
++	}
++	if err := db.WriteSplitDNSConfig([]string{"100.100.100.100"}, domains); err != nil {
++		t.Fatal(err)
++	}
++	ids, err := savedRuleIDs()
++	if err != nil || len(ids) != n {
++		t.Fatalf("control: the list is %q, %v; want %d IDs", ids, err, n)
++	}
++	for _, id := range ids {
++		if strings.EqualFold(id, nrptSingleRuleID) {
++			t.Fatal("our rule has the official client's ID")
++		}
++		if !ruleExists(t, nrptBaseLocal, id) {
++			t.Fatalf("control: our rule %s was not written", id)
++		}
++		if db.writeAsGP && !ruleExists(t, nrptBaseGP, id) {
++			t.Fatalf("control: our group policy rule %s was not written", id)
++		}
++	}
++	return ids
++}
++
++func TestOnlyOwnRulesChange(t *testing.T) {
++	for name, bases := range map[string][]string{
++		"local": {nrptBaseLocal},
++		"GP":    {nrptBaseLocal, nrptBaseGP},
++	} {
++		t.Run(name, func(t *testing.T) {
++			testNRPT(t)
++			check := foreignRules(t, bases...)
++
++			db := &nrptRuleDatabase{logf: t.Logf}
++			if err := db.DelAllRuleKeys(); err != nil {
++				t.Fatal(err)
++			}
++			check("without rules of our own")
++
++			ids := writeOwnRules(t, 2)
++			check("with our rules")
++			if got := writeOwnRules(t, 1); got[0] != ids[0] || ruleExists(t, nrptBaseLocal, ids[1]) {
++				t.Errorf("one rule instead of two: %q, before %q", got, ids)
++			}
++			check("with one rule")
++
++			if err := db.DelAllRuleKeys(); err != nil {
++				t.Fatal(err)
++			}
++			for _, base := range []string{nrptBaseLocal, nrptBaseGP} {
++				if ruleExists(t, base, ids[0]) {
++					t.Errorf("our rule stayed in %s", base)
++				}
++			}
++			if got, err := savedRuleIDs(); got != nil || err != nil {
++				t.Errorf("our list stayed: %q, %v", got, err)
++			}
++			check("after our rules were removed")
++		})
++	}
++}
++
++// An unreadable list must not become an empty one: nothing could find our
++// rules after that.
++func TestUnreadableListStays(t *testing.T) {
++	testNRPT(t)
++	ids := writeOwnRules(t, 1)
++	breakList(t)
++
++	db := &nrptRuleDatabase{logf: t.Logf, ruleIDs: ids}
++	if err := db.DelAllRuleKeys(); err == nil {
++		t.Error("DelAllRuleKeys: no error")
++	}
++	if err := db.WriteSplitDNSConfig([]string{"100.100.100.100"}, []dnsname.FQDN{"."}); err == nil {
++		t.Error("WriteSplitDNSConfig: no error")
++	}
++	if _, err := savedRuleIDs(); err == nil {
++		t.Error("the list was overwritten")
++	}
++	if !ruleExists(t, nrptBaseLocal, ids[0]) {
++		t.Error("the rule is gone")
++	}
++}
++
++// breakList gives our list a wrong type, so that reading it fails.
++func breakList(t *testing.T) {
++	t.Helper()
++	key, err := registry.OpenKey(nrptRoot, winutil.RegBase, registry.SET_VALUE)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer key.Close()
++	if err := key.SetDWordValue(nrptRuleIDValueName, 1); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestOfficialHostsSectionStays(t *testing.T) {
++	official := "# TailscaleHostsSectionStart\r\n192.0.2.1 official\r\n# TailscaleHostsSectionEnd\r\n"
++	host := []*HostEntry{{Addr: netip.MustParseAddr("192.0.2.2"), Hosts: []string{"ours"}}}
++	with, err := setTailscaleHosts(logger.Discard, []byte(official), host)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !bytes.HasPrefix(with, []byte(official)) || !bytes.Contains(with, []byte("192.0.2.2 ours")) {
++		t.Errorf("with our section: %q", with)
++	}
++	without, err := setTailscaleHosts(logger.Discard, with, nil)
++	if err != nil || string(without) != official {
++		t.Errorf("without our section: %q, %v", without, err)
++	}
++}
+--- a/net/dns/nrpt_windows.go
++++ b/net/dns/nrpt_windows.go
+@@ -13,7 +13,6 @@
+ 	"tailscale.com/types/logger"
+ 	"tailscale.com/util/dnsname"
+ 	"tailscale.com/util/set"
+-	"tailscale.com/util/winutil"
+ 	"tailscale.com/util/winutil/gp"
+ )
+ 
+@@ -61,7 +60,9 @@
+ 
+ func newNRPTRuleDatabase(logf logger.Logf) *nrptRuleDatabase {
+ 	ret := &nrptRuleDatabase{logf: logf}
+-	ret.loadRuleSubkeyNames()
++	if err := ret.loadRuleSubkeyNames(); err != nil {
++		logf("NRPT: %v", err) // DelAllRuleKeys and WriteSplitDNSConfig fail too
++	}
+ 	ret.detectWriteAsGP()
+ 	ret.watchForGPChanges()
+ 	// Best-effort: if our NRPT rule exists, try to delete it. Unlike
+@@ -74,9 +75,11 @@
+ 	return ret
+ }
+ 
+-func (db *nrptRuleDatabase) loadRuleSubkeyNames() {
+-	// Use the legacy rule ID if none are specified in our registry key
+-	db.ruleIDs = winutil.GetRegStrings(nrptRuleIDValueName, []string{nrptSingleRuleID})
++func (db *nrptRuleDatabase) loadRuleSubkeyNames() (err error) {
++	// TailSocks: never nrptSingleRuleID. It belongs to the official client, and
++	// we have no old rules that could have it. Our own IDs are all random.
++	db.ruleIDs, err = savedRuleIDs()
++	return err
+ }
+ 
+ // detectWriteAsGP determines which registry path should be used for writing
+@@ -106,7 +109,7 @@
+ 	}()
+ 
+ 	// Get a list of all the NRPT rules under the GP subkey.
+-	nrptKey, err := registry.OpenKey(registry.LOCAL_MACHINE, nrptBaseGP, registry.READ)
++	nrptKey, err := registry.OpenKey(nrptRoot, nrptBaseGP, registry.READ)
+ 	if err != nil {
+ 		if err != registry.ErrNotExist {
+ 			db.logf("Failed to open key %q with error: %v\n", nrptBaseGP, err)
+@@ -149,10 +152,13 @@
+ 	db.mu.Lock()
+ 	defer db.mu.Unlock()
+ 
++	if err := db.loadRuleSubkeyNames(); err != nil {
++		return err
++	}
+ 	if err := db.delRuleKeys(db.ruleIDs); err != nil {
+ 		return err
+ 	}
+-	if err := winutil.DeleteRegValue(nrptRuleIDValueName); err != nil {
++	if err := forgetRuleIDs(); err != nil {
+ 		db.logf("Error deleting registry value %q: %v", nrptRuleIDValueName, err)
+ 		return err
+ 	}
+@@ -166,13 +172,13 @@
+ func (db *nrptRuleDatabase) delRuleKeys(nrptRuleIDs []string) error {
+ 	for _, rid := range nrptRuleIDs {
+ 		keyNameLocal := nrptBaseLocal + `\` + rid
+-		if err := registry.DeleteKey(registry.LOCAL_MACHINE, keyNameLocal); err != nil && err != registry.ErrNotExist {
++		if err := registry.DeleteKey(nrptRoot, keyNameLocal); err != nil && err != registry.ErrNotExist {
+ 			db.logf("Error deleting NRPT rule key %q: %v", keyNameLocal, err)
+ 			return err
+ 		}
+ 
+ 		keyNameGP := nrptBaseGP + `\` + rid
+-		err := registry.DeleteKey(registry.LOCAL_MACHINE, keyNameGP)
++		err := registry.DeleteKey(nrptRoot, keyNameGP)
+ 		if err == nil {
+ 			// If this deleted subkey existed under the GP key, we will need to notify.
+ 			db.isGPDirty = true
+@@ -193,13 +199,13 @@
+ 		return err
+ 	}
+ 
+-	return registry.DeleteKey(registry.LOCAL_MACHINE, nrptBaseGP)
++	return registry.DeleteKey(nrptRoot, nrptBaseGP)
+ }
+ 
+ // isPolicyConfigSubkeyEmpty returns whether the nrptBaseGP exists and does not
+ // contain any values or subkeys.
+ func isPolicyConfigSubkeyEmpty() (bool, error) {
+-	subKey, err := registry.OpenKey(registry.LOCAL_MACHINE, nrptBaseGP, registry.READ)
++	subKey, err := registry.OpenKey(nrptRoot, nrptBaseGP, registry.READ)
+ 	if err != nil {
+ 		if err == registry.ErrNotExist {
+ 			return false, nil
+@@ -224,7 +230,9 @@
+ 	// with a maximum of 50 domains. If we are setting rules for more domains
+ 	// than that, we need to split domains into chunks and write out a rule per chunk.
+ 	domainRulesLen := (len(domains) + nrptMaxDomainsPerRule - 1) / nrptMaxDomainsPerRule
+-	db.loadRuleSubkeyNames()
++	if err := db.loadRuleSubkeyNames(); err != nil {
++		return err
++	}
+ 
+ 	for len(db.ruleIDs) < domainRulesLen {
+ 		guid, err := windows.GenerateGUID()
+@@ -236,20 +244,22 @@
+ 
+ 	// Remove any surplus rules that are no longer needed.
+ 	ruleIDsToRemove := db.ruleIDs[domainRulesLen:]
+-	db.delRuleKeys(ruleIDsToRemove)
++	if err := db.delRuleKeys(ruleIDsToRemove); err != nil {
++		return err // and keep them in our list
++	}
+ 
+ 	// We need to save the list of rule IDs to our Tailscale registry key so that
+ 	// we know which rules are ours during subsequent modifications to NRPT rules.
+ 	ruleIDsToWrite := db.ruleIDs[:domainRulesLen]
+ 	if len(ruleIDsToWrite) == 0 {
+-		if err := winutil.DeleteRegValue(nrptRuleIDValueName); err != nil {
++		if err := forgetRuleIDs(); err != nil {
+ 			return err
+ 		}
+ 		db.ruleIDs = nil
+ 		return nil
+ 	}
+ 
+-	if err := winutil.SetRegStrings(nrptRuleIDValueName, ruleIDsToWrite); err != nil {
++	if err := saveRuleIDs(ruleIDsToWrite); err != nil {
+ 		return err
+ 	}
+ 	db.ruleIDs = ruleIDsToWrite
+@@ -311,7 +321,7 @@
+ 
+ 	for _, subKeyBase := range subKeys {
+ 		subKey := strings.Join([]string{subKeyBase, ruleID}, `\`)
+-		key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, subKey, registry.SET_VALUE)
++		key, _, err := registry.CreateKey(nrptRoot, subKey, registry.SET_VALUE)
+ 		if err != nil {
+ 			return fmt.Errorf("opening %q: %w", subKey, err)
+ 		}
+@@ -385,7 +395,7 @@
+ 			}
+ 		} else {
+ 			subKeyFrom := strings.Join([]string{nrptBaseGP, id}, `\`)
+-			if err := registry.DeleteKey(registry.LOCAL_MACHINE, subKeyFrom); err != nil && err != registry.ErrNotExist {
++			if err := registry.DeleteKey(nrptRoot, subKeyFrom); err != nil && err != registry.ErrNotExist {
+ 				db.logf("updateGroupPoliciesLocked: DeleteKey for rule %q failed with error %v", id, err)
+ 				return
+ 			}
+@@ -412,7 +422,7 @@
+ 
+ 	// Delete the subkey itself. Group policy will continue to override local
+ 	// settings unless we do so.
+-	if err := registry.DeleteKey(registry.LOCAL_MACHINE, nrptBaseGP); err != nil {
++	if err := registry.DeleteKey(nrptRoot, nrptBaseGP); err != nil {
+ 		db.logf("updateGroupPoliciesLocked DeleteKey error %v", err)
+ 	}
+ 
+@@ -423,13 +433,13 @@
+ 	subKeyFrom := strings.Join([]string{nrptBaseLocal, ruleID}, `\`)
+ 	subKeyTo := strings.Join([]string{nrptBaseGP, ruleID}, `\`)
+ 
+-	fromKey, err := registry.OpenKey(registry.LOCAL_MACHINE, subKeyFrom, registry.QUERY_VALUE)
++	fromKey, err := registry.OpenKey(nrptRoot, subKeyFrom, registry.QUERY_VALUE)
+ 	if err != nil {
+ 		return err
+ 	}
+ 	defer fromKey.Close()
+ 
+-	toKey, _, err := registry.CreateKey(registry.LOCAL_MACHINE, subKeyTo, registry.WRITE)
++	toKey, _, err := registry.CreateKey(nrptRoot, subKeyTo, registry.WRITE)
+ 	if err != nil {
+ 		return err
+ 	}
+--- /dev/null
++++ b/net/dns/tailsocks_darwin_test.go
+@@ -0,0 +1,67 @@
++package dns
++
++import (
++	"net/netip"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"tailscale.com/util/dnsname"
++)
++
++// The files and the scutil key of the official tailscaled must stay. Every
++// start of tailscaled removes its own, also the start of a proxy.
++func TestOfficialDNSStays(t *testing.T) {
++	const (
++		officialKey  = "FF457792-79C0-4A25-8392-D875BBEACCA6"
++		officialFile = "# Added by tailscaled\nnameserver 100.100.100.100\n"
++	)
++	c := newTestConfigurator(t)
++	var scripts []string
++	c.runScutil = func(s string) (string, error) {
++		scripts = append(scripts, s)
++		return "", nil
++	}
++	official := []string{"official.ts.net", "search.tailscale"}
++	for _, name := range official {
++		if err := os.WriteFile(filepath.Join(c.resolverDir, name), []byte(officialFile), 0o644); err != nil {
++			t.Fatal(err)
++		}
++	}
++	server := []netip.Addr{netip.MustParseAddr("100.100.100.100")}
++	split := OSConfig{
++		Nameservers:   server,
++		MatchDomains:  []dnsname.FQDN{"ours.ts.net."},
++		SearchDomains: []dnsname.FQDN{"ours.ts.net."},
++	}
++	for _, cfg := range []OSConfig{split, {Nameservers: server}, split} {
++		if err := c.SetDNS(cfg); err != nil {
++			t.Fatal(err)
++		}
++	}
++	ours := []string{filepath.Join(c.resolverDir, "ours.ts.net"), filepath.Join(c.resolverDir, "search.tailsocks")}
++	for _, name := range ours {
++		if !fileExists(name) {
++			t.Errorf("control: %s was not written", name)
++		}
++	}
++	if err := c.Close(); err != nil {
++		t.Fatal(err)
++	}
++	for _, name := range ours {
++		if fileExists(name) {
++			t.Errorf("our %s stayed", name)
++		}
++	}
++	for _, name := range official {
++		b, err := os.ReadFile(filepath.Join(c.resolverDir, name))
++		if err != nil || string(b) != officialFile {
++			t.Errorf("the official %s changed: %q, %v", name, b, err)
++		}
++	}
++	all := strings.Join(scripts, "")
++	if strings.Contains(all, officialKey) || !strings.Contains(all, "set "+macOSGlobalDNSKey) || !strings.Contains(all, "remove "+macOSGlobalDNSKey) {
++		t.Errorf("unexpected scutil scripts:\n%s", all)
++	}
++}
+--- a/net/netmon/interfaces_linux.go
++++ b/net/netmon/interfaces_linux.go
+@@ -24,6 +24,7 @@
+ 	"golang.org/x/sys/unix"
+ 	"tailscale.com/feature/buildfeatures"
+ 	"tailscale.com/net/netaddr"
++	"tailscale.com/tsconst"
+ 	"tailscale.com/util/lineiter"
+ )
+ 
+@@ -225,7 +226,7 @@
+ 		ip := fields[1]
+ 		netmask := fields[7]
+ 
+-		if strings.HasPrefix(ifc, "tailscale") ||
++		if tsconst.IsOwnInterfaceName(ifc) || strings.HasPrefix(ifc, "tailscale") ||
+ 			strings.HasPrefix(ifc, "wg") {
+ 			continue
+ 		}
+--- a/net/netmon/interfaces_windows.go
++++ b/net/netmon/interfaces_windows.go
+@@ -120,7 +120,7 @@
+ 		return true
+ 	}
+ 	desc := iface.Description()
+-	return !(strings.Contains(desc, tsconst.WintunInterfaceDesc) ||
++	return !(tsconst.IsWintunInterfaceDesc(desc) ||
+ 		strings.Contains(desc, tsconst.WintunInterfaceDesc0_14))
+ }
+ 
+--- a/net/netmon/state.go
++++ b/net/netmon/state.go
+@@ -21,6 +21,7 @@
+ 	"tailscale.com/net/netaddr"
+ 	"tailscale.com/net/proxyurl"
+ 	"tailscale.com/net/tsaddr"
++	"tailscale.com/tsconst"
+ 	"tailscale.com/util/mak"
+ )
+ 
+@@ -577,7 +578,7 @@
+ 	}
+ 
+ 	// Windows, Linux...
+-	return name == "Tailscale" || // as it is on Windows
++	return tsconst.IsOwnInterfaceName(name) || name == "Tailscale" || // as it is on Windows
+ 		strings.HasPrefix(name, "tailscale") // TODO: use --tun flag value, etc; see TODO in method doc
+ }
+ 
+--- /dev/null
++++ b/net/netmon/tailsocks_test.go
+@@ -0,0 +1,16 @@
++package netmon
++
++import "testing"
++
++// Neither tunnel may become the interface that our sockets are bound to.
++func TestTunnelNames(t *testing.T) {
++	for name, want := range map[string]bool{
++		"TailSocks": true, "tailsocks0": true,
++		"Tailscale": true, "tailscale0": true,
++		"Ethernet": false, "en0": false,
++	} {
++		if got := isTailscaleInterface(name, nil); got != want {
++			t.Errorf("isTailscaleInterface(%q) = %v", name, got)
++		}
++	}
++}
+--- a/net/netns/netns_windows.go
++++ b/net/netns/netns_windows.go
+@@ -7,7 +7,6 @@
+ 	"fmt"
+ 	"math/bits"
+ 	"net/netip"
+-	"strings"
+ 	"syscall"
+ 
+ 	"golang.org/x/sys/cpu"
+@@ -139,7 +138,7 @@
+ 	}
+ 
+ 	result := iface.Type == winipcfg.IfTypePropVirtual &&
+-		strings.Contains(iface.Description(), tsconst.WintunInterfaceDesc)
++		tsconst.IsWintunInterfaceDesc(iface.Description())
+ 	return result, nil
+ }
+ 
+--- a/net/netns/netns_windows_test.go
++++ b/net/netns/netns_windows_test.go
+@@ -4,7 +4,6 @@
+ package netns
+ 
+ import (
+-	"strings"
+ 	"testing"
+ 
+ 	"golang.org/x/sys/windows"
+@@ -106,7 +105,7 @@
+ 		if iface.IfType != winipcfg.IfTypePropVirtual {
+ 			continue
+ 		}
+-		if strings.Contains(iface.Description(), tsconst.WintunInterfaceDesc) {
++		if tsconst.IsWintunInterfaceDesc(iface.Description()) {
+ 			return iface.IfIndex, true, nil
+ 		}
+ 	}
+--- a/net/tstun/tun_windows.go
++++ b/net/tstun/tun_windows.go
+@@ -7,11 +7,12 @@
+ 	"github.com/tailscale/wireguard-go/tun"
+ 	"golang.org/x/sys/windows"
+ 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
++	"tailscale.com/tsconst"
+ )
+ 
+ func init() {
+-	tun.WintunTunnelType = "Tailscale"
+-	guid, err := windows.GUIDFromString("{37217669-42da-4657-a55b-0d995d328250}")
++	tun.WintunTunnelType = tsconst.OwnName
++	guid, err := windows.GUIDFromString(tsconst.OwnWintunGUID)
+ 	if err != nil {
+ 		panic(err)
+ 	}
+--- a/paths/paths.go
++++ b/paths/paths.go
+@@ -14,6 +14,7 @@
+ 	"strings"
+ 
+ 	"tailscale.com/syncs"
++	"tailscale.com/tsconst"
+ 	"tailscale.com/version/distro"
+ )
+ 
+@@ -36,7 +37,7 @@
+ 
+ // WindowsDevTailscaledSocket returns the named pipe that a tailscaled started
+ // by the current user with --windows-mode=dev listens on by default:
+-// \\.\pipe\tailscale-<SID>, with the user's SID rather than their name, which
++// \\.\pipe\tailsocks-tailscaled-<SID>, with the user's SID rather than their name, which
+ // need not be unique once local and domain accounts are in play. It returns
+ // "" on other platforms or if the current user is unknown.
+ func WindowsDevTailscaledSocket() string {
+@@ -47,17 +48,17 @@
+ 	if err != nil {
+ 		return ""
+ 	}
+-	return `\\.\pipe\tailscale-` + u.Uid
++	return `\\.\pipe\tailsocks-tailscaled-` + u.Uid
+ }
+ 
+ // DefaultTailscaledSocket returns the path to the tailscaled Unix socket
+ // or the empty string if there's no reasonable default.
+ func DefaultTailscaledSocket() string {
+ 	if runtime.GOOS == "windows" {
+-		return WindowsProtectedPipePrefix + `Tailscale\tailscaled`
++		return WindowsProtectedPipePrefix + tsconst.OwnName + `\tailscaled`
+ 	}
+ 	if runtime.GOOS == "darwin" {
+-		return "/var/run/tailscaled.socket"
++		return "/var/run/tailsocks-tailscaled.socket"
+ 	}
+ 	if runtime.GOOS == "plan9" {
+ 		return "/srv/tailscaled.sock"
+@@ -105,7 +106,7 @@
+ 		return f()
+ 	}
+ 	if runtime.GOOS == "windows" {
+-		return filepath.Join(os.Getenv("ProgramData"), "Tailscale", "server-state.conf")
++		return filepath.Join(os.Getenv("ProgramData"), tsconst.OwnName, "server-state.conf")
+ 	}
+ 	return ""
+ }
+@@ -157,7 +158,7 @@
+ // It is only called on Windows.
+ func LegacyStateFilePath() string {
+ 	if runtime.GOOS == "windows" {
+-		return filepath.Join(os.Getenv("LocalAppData"), "Tailscale", "server-state.conf")
++		return filepath.Join(os.Getenv("LocalAppData"), tsconst.OwnName, "server-state.conf")
+ 	}
+ 	return ""
+ }
+--- a/paths/paths_unix.go
++++ b/paths/paths_unix.go
+@@ -12,6 +12,7 @@
+ 	"runtime"
+ 
+ 	"golang.org/x/sys/unix"
++	"tailscale.com/tsconst"
+ 	"tailscale.com/version/distro"
+ )
+ 
+@@ -30,7 +31,7 @@
+ 	case "freebsd", "openbsd":
+ 		return "/var/db/tailscale/tailscaled.state"
+ 	case "darwin":
+-		return "/Library/Tailscale/tailscaled.state"
++		return "/Library/TailSocks/tailscaled.state"
+ 	case "aix":
+ 		return "/var/tailscale/tailscaled.state"
+ 	default:
+@@ -61,6 +62,9 @@
+ 	}
+ 
+ 	// For non-root users, fall back to $XDG_DATA_HOME/tailscale/*.
++	if runtime.GOOS == "darwin" {
++		return filepath.Join(xdgDataHome(), "tailsocks", "tailscaled.state")
++	}
+ 	return filepath.Join(xdgDataHome(), "tailscale", "tailscaled.state")
+ }
+ 
+@@ -72,7 +76,7 @@
+ }
+ 
+ func ensureStateDirPermsUnix(dir string) error {
+-	if filepath.Base(dir) != "tailscale" {
++	if !tsconst.IsStateDirName(filepath.Base(dir)) {
+ 		return nil
+ 	}
+ 	fi, err := os.Stat(dir)
+--- a/paths/paths_windows.go
++++ b/paths/paths_windows.go
+@@ -6,9 +6,9 @@
+ import (
+ 	"os"
+ 	"path/filepath"
+-	"strings"
+ 
+ 	"golang.org/x/sys/windows"
++	"tailscale.com/tsconst"
+ 	"tailscale.com/util/winutil"
+ )
+ 
+@@ -38,7 +38,7 @@
+ 	if !fi.IsDir() {
+ 		return os.ErrInvalid
+ 	}
+-	if strings.ToLower(filepath.Base(dirPath)) != "tailscale" {
++	if !tsconst.IsStateDirName(filepath.Base(dirPath)) {
+ 		return nil
+ 	}
+ 
+--- a/safesocket/unixsocket.go
++++ b/safesocket/unixsocket.go
+@@ -36,7 +36,7 @@
+ 	if err == nil {
+ 		c.Close()
+ 		if tailscaledRunningUnderLaunchd() {
+-			return nil, fmt.Errorf("%v: address already in use; tailscaled already running under launchd (to stop, run: $ sudo launchctl stop com.tailscale.tailscaled)", path)
++			return nil, fmt.Errorf("%v: address already in use; tailscaled already running under launchd (to stop, run: $ sudo launchctl stop io.github.bropines.tailsocks-desktop.tailscaled)", path)
+ 		}
+ 		return nil, fmt.Errorf("%v: address already in use", path)
+ 	}
+@@ -74,7 +74,7 @@
+ 	if runtime.GOOS != "darwin" {
+ 		return false
+ 	}
+-	plist, err := exec.Command("launchctl", "list", "com.tailscale.tailscaled").Output()
++	plist, err := exec.Command("launchctl", "list", "io.github.bropines.tailsocks-desktop.tailscaled").Output()
+ 	_ = plist // parse it? https://github.com/DHowett/go-plist if we need something.
+ 	running := err == nil
+ 	return running
+--- /dev/null
++++ b/tsconst/tailsocks.go
+@@ -0,0 +1,37 @@
++package tsconst
++
++import "strings"
++
++// TailSocks: the names that our tailscaled uses on Windows and macOS instead
++// of the official client's, so that neither changes what the other one made.
++
++const (
++	// OwnName names our service, adapter, pipe, registry keys, firewall rules
++	// and folders.
++	OwnName = "TailSocks"
++
++	// OwnWintunGUID is the GUID of our Wintun adapter.
++	OwnWintunGUID = "{41D98D7B-C65F-455C-A362-07D09FCE08FC}"
++
++	// OwnWintunInterfaceDesc is the description that Wintun gives our adapter:
++	// its tunnel type (OwnName) and " Tunnel".
++	OwnWintunInterfaceDesc = OwnName + " Tunnel"
++)
++
++// IsWintunInterfaceDesc reports whether the description of an adapter is that
++// of our tunnel or the official client's. Sockets must be bound to neither.
++func IsWintunInterfaceDesc(desc string) bool {
++	return strings.Contains(desc, OwnWintunInterfaceDesc) || strings.Contains(desc, WintunInterfaceDesc)
++}
++
++// IsOwnInterfaceName reports whether name is our tunnel: "TailSocks" on
++// Windows, "tailsocks0" on Linux.
++func IsOwnInterfaceName(name string) bool {
++	return name == OwnName || strings.HasPrefix(name, "tailsocks")
++}
++
++// IsStateDirName reports whether the last part of a path names the state
++// folder of a tailscaled: the official one or ours.
++func IsStateDirName(base string) bool {
++	return strings.EqualFold(base, "tailscale") || strings.EqualFold(base, OwnName)
++}
+--- /dev/null
++++ b/tsconst/tailsocks_test.go
+@@ -0,0 +1,36 @@
++package tsconst
++
++import "testing"
++
++func TestOwnNames(t *testing.T) {
++	const official = "{37217669-42da-4657-a55b-0d995d328250}"
++	if OwnName == "Tailscale" || OwnWintunGUID == official {
++		t.Errorf("a name is the official client's: %q, %q", OwnName, OwnWintunGUID)
++	}
++	for desc, want := range map[string]bool{
++		"TailSocks Tunnel":        true,
++		"TailSocks Tunnel #2":     true,
++		"Tailscale Tunnel":        true, // a proxy runs next to the official client
++		"WireGuard Tunnel":        false,
++		"Intel(R) Ethernet":       false,
++		"Wintun Userspace Tunnel": false, // netmon adds it itself, netns does not
++	} {
++		if got := IsWintunInterfaceDesc(desc); got != want {
++			t.Errorf("IsWintunInterfaceDesc(%q) = %v", desc, got)
++		}
++	}
++	for name, want := range map[string]bool{
++		"TailSocks": true, "tailsocks0": true, "Tailscale": false, "tailscale0": false, "Ethernet": false, "": false,
++	} {
++		if got := IsOwnInterfaceName(name); got != want {
++			t.Errorf("IsOwnInterfaceName(%q) = %v", name, got)
++		}
++	}
++	for base, want := range map[string]bool{
++		"TailSocks": true, "tailsocks": true, "Tailscale": true, "tailscale": true, "state": false, "Program Files": false,
++	} {
++		if got := IsStateDirName(base); got != want {
++			t.Errorf("IsStateDirName(%q) = %v", base, got)
++		}
++	}
++}
+--- a/util/osshare/filesharingstatus_windows.go
++++ b/util/osshare/filesharingstatus_windows.go
+@@ -18,7 +18,7 @@
+ )
+ 
+ const (
+-	sendFileShellKey = `*\shell\tailscale`
++	sendFileShellKey = `*\shell\TailSocks.tailscaled` // TailSocks: every tailscaled deletes it when it ends
+ )
+ 
+ var ipnExePath lazy.SyncValue[string] // absolute path of the GUI executable
+--- a/util/syspolicy/source/policy_store_windows.go
++++ b/util/syspolicy/source/policy_store_windows.go
+@@ -11,6 +11,7 @@
+ 
+ 	"golang.org/x/sys/windows"
+ 	"golang.org/x/sys/windows/registry"
++	"tailscale.com/tsconst"
+ 	"tailscale.com/util/set"
+ 	"tailscale.com/util/syspolicy/internal/loggerx"
+ 	"tailscale.com/util/syspolicy/pkey"
+@@ -20,8 +21,8 @@
+ 
+ const (
+ 	softwareKeyName  = `Software`
+-	tsPoliciesSubkey = `Policies\Tailscale`
+-	tsIPNSubkey      = `Tailscale IPN` // the legacy key we need to fallback to
++	tsPoliciesSubkey = `Policies\` + tsconst.OwnName
++	tsIPNSubkey      = tsconst.OwnName + ` IPN` // the legacy key we need to fallback to
+ )
+ 
+ var (
+--- a/util/winutil/winutil_windows.go
++++ b/util/winutil/winutil_windows.go
+@@ -22,11 +22,12 @@
+ 	"golang.org/x/exp/constraints"
+ 	"golang.org/x/sys/windows"
+ 	"golang.org/x/sys/windows/registry"
++	"tailscale.com/tsconst"
+ )
+ 
+ const (
+-	regBase       = `SOFTWARE\Tailscale IPN`
+-	regPolicyBase = `SOFTWARE\Policies\Tailscale`
++	regBase       = `SOFTWARE\` + tsconst.OwnName + ` IPN`
++	regPolicyBase = `SOFTWARE\Policies\` + tsconst.OwnName
+ )
+ 
+ // ErrNoShell is returned when the shell process is not found.
+--- a/wgengine/router/osrouter/router_windows.go
++++ b/wgengine/router/osrouter/router_windows.go
+@@ -282,28 +282,28 @@
+ // Must only be invoked from doAsyncSet.
+ func (ft *firewallTweaker) doSet(local []string, killswitch bool, clear bool, procRule bool, allowedRoutes []netip.Prefix) error {
+ 	if clear {
+-		ft.logf("clearing Tailscale-In firewall rules...")
++		ft.logf("clearing TailSocks-In firewall rules...")
+ 		// We ignore the error here, because netsh returns an error for
+ 		// deleting something that doesn't match.
+ 		// TODO(bradfitz): care? That'd involve querying it before/after to see
+ 		// whether it was necessary/worked. But the output format is localized,
+ 		// so can't rely on parsing English. Maybe need to use OLE, not netsh.exe?
+-		d, _ := ft.runFirewall("delete", "rule", "name=Tailscale-In", "dir=in")
+-		ft.logf("cleared Tailscale-In firewall rules in %v", d)
++		d, _ := ft.runFirewall("delete", "rule", "name=TailSocks-In", "dir=in")
++		ft.logf("cleared TailSocks-In firewall rules in %v", d)
+ 	}
+ 	if procRule {
+-		ft.logf("deleting any prior Tailscale-Process rule...")
+-		d, err := ft.runFirewall("delete", "rule", "name=Tailscale-Process", "dir=in") // best effort
++		ft.logf("deleting any prior TailSocks-Process rule...")
++		d, err := ft.runFirewall("delete", "rule", "name=TailSocks-Process", "dir=in") // best effort
+ 		if err == nil {
+-			ft.logf("removed old Tailscale-Process rule in %v", d)
++			ft.logf("removed old TailSocks-Process rule in %v", d)
+ 		}
+ 		var exe string
+ 		exe, err = os.Executable()
+ 		if err != nil {
+-			ft.logf("failed to find Executable for Tailscale-Process rule: %v", err)
++			ft.logf("failed to find Executable for TailSocks-Process rule: %v", err)
+ 		} else {
+-			ft.logf("adding Tailscale-Process rule to allow UDP for %q ...", exe)
+-			d, err = ft.runFirewall("add", "rule", "name=Tailscale-Process",
++			ft.logf("adding TailSocks-Process rule to allow UDP for %q ...", exe)
++			d, err = ft.runFirewall("add", "rule", "name=TailSocks-Process",
+ 				"dir=in",
+ 				"action=allow",
+ 				"edge=yes",
+@@ -313,24 +313,24 @@
+ 				"enable=yes",
+ 			)
+ 			if err != nil {
+-				ft.logf("error adding Tailscale-Process rule: %v", err)
++				ft.logf("error adding TailSocks-Process rule: %v", err)
+ 			} else {
+ 				ft.mu.Lock()
+ 				ft.didProcRule = true
+ 				ft.mu.Unlock()
+-				ft.logf("added Tailscale-Process rule in %v", d)
++				ft.logf("added TailSocks-Process rule in %v", d)
+ 			}
+ 		}
+ 	}
+ 	for _, cidr := range local {
+-		ft.logf("adding Tailscale-In rule to allow %v ...", cidr)
++		ft.logf("adding TailSocks-In rule to allow %v ...", cidr)
+ 		var d time.Duration
+-		d, err := ft.runFirewall("add", "rule", "name=Tailscale-In", "dir=in", "action=allow", "localip="+cidr, "profile=private,domain", "enable=yes")
++		d, err := ft.runFirewall("add", "rule", "name=TailSocks-In", "dir=in", "action=allow", "localip="+cidr, "profile=private,domain", "enable=yes")
+ 		if err != nil {
+-			ft.logf("error adding Tailscale-In rule to allow %v: %v", cidr, err)
++			ft.logf("error adding TailSocks-In rule to allow %v: %v", cidr, err)
+ 			return err
+ 		}
+-		ft.logf("added Tailscale-In rule to allow %v in %v", cidr, d)
++		ft.logf("added TailSocks-In rule to allow %v in %v", cidr, d)
+ 	}
+ 
+ 	if !killswitch {

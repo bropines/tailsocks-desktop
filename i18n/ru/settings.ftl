@@ -1,0 +1,102 @@
+# Messages start with "settings-".
+settings-save = Сохранить
+settings-cancel = Отмена
+settings-unsaved = Не сохранено: { $name }
+settings-saving = Сохраняем…
+settings-saving-restart = Сохраняем. Работающий аккаунт один раз перезапустится, его подключения прервутся.
+settings-failed = Не получилось
+settings-offline = Нет связи: показано последнее известное
+settings-not-running = Сначала запустите аккаунт
+settings-needs-login = Сначала войдите в аккаунт
+settings-unknown = Пока неизвестно
+
+# The categories, each with its line
+settings-look = Внешний вид
+settings-look-line = Тема: { $theme }
+settings-account = Аккаунт
+settings-connection = Подключение
+settings-connection-line = Подсети, сети, файлы
+settings-protection = Защита
+settings-proxies = Локальные прокси
+settings-dns = DNS
+settings-dns-line = MagicDNS и запасные серверы
+settings-bypass = Обход блокировок
+settings-bypass-line = Прокси и порт для входа
+settings-background = Работа в фоне
+settings-background-line = Автозапуск, уведомления
+settings-updates = Обновления
+settings-updates-line = Версия { $version }
+settings-diagnostics = Диагностика
+settings-diagnostics-line = Проверки, журнал, перезапуск
+settings-diagnostics-open = Проверки, журнал и отчёт
+settings-tun = TUN (проба)
+settings-tun-line = Откроется отдельная страница
+
+# Whose settings they are
+settings-whose = Аккаунт:
+settings-no-account = Аккаунтов нет
+settings-no-account-line = Эти настройки относятся к аккаунту.
+settings-add-account = Открыть аккаунты
+
+# The page of the account
+settings-name = Название аккаунта
+settings-name-hint = Видно только в TailSocks на этом компьютере.
+settings-hostname = Имя этого компьютера в сети
+settings-hostname-hint = Его видят другие устройства. Подходят латинские буквы, цифры и дефис. Сервер может изменить имя, например если оно занято.
+settings-hostname-empty = Как в системе
+settings-server = Управляющий сервер
+settings-key = Срок входа
+settings-key-days = Осталось дней: { $count }
+settings-key-day = Осталось меньше суток
+settings-key-over = Истёк
+settings-logout-title = Выход из аккаунта
+settings-logout-ask = Выйти…
+settings-logout = Выйти
+settings-logout-hint = Аккаунт останется в TailSocks, но в него нужно будет войти снова.
+settings-logout-running = Выполняется выход…
+settings-logout-not-running = Сначала запустите аккаунт
+settings-logout-unconfirmed = Сервер не подтвердил выход
+settings-logout-unconfirmed-hint = На этом компьютере выход выполнен, но устройство могло остаться в списке на сервере. Если оно там есть, удалите его.
+settings-logged-out = Вход в этот аккаунт не выполнен
+settings-question = Выйти из аккаунта «{ $name }»?
+settings-question-node = Этот компьютер отключится от сети аккаунта. Чтобы подключиться снова, нужно будет войти, и адрес компьютера может измениться.
+settings-question-proxy = Аккаунт и адреса его прокси останутся. Пока вход не выполнен, программы с этим прокси подключаются напрямую, без Tailscale. Чтобы этого не было, остановите аккаунт.
+settings-question-reset = Настройки сети этого аккаунта и выбор exit node сбросятся.
+
+# The page of the connection
+settings-routes = Доступ к подсетям других устройств
+settings-routes-hint = Через прокси этого аккаунта будут доступны сети за другими устройствами, например домашняя, если это разрешил администратор.
+settings-shields = Блокировать входящие подключения
+settings-shields-hint = Другие устройства не смогут открыть новое подключение к этому компьютеру через этот аккаунт. Вы по-прежнему сможете подключаться к ним. Уже открытые подключения не прервутся.
+settings-shields-ask = Разрешить входящие подключения?
+settings-shields-risk = Устройства tailnet смогут подключаться к службам, которые предлагает этот компьютер.
+settings-shields-allow = Разрешить входящие подключения
+trusted-title = Доверенные сети
+trusted-on = Отключаться в доверенных сетях
+trusted-hint = Аккаунт отключается в выбранных сетях и подключается снова вне них. Ручное отключение и остановка остаются в силе. С kill switch защищённый трафик блокируется, а не идёт напрямую. В macOS имя Wi-Fi может требовать геолокацию; иначе используется шлюз или сеть интерфейса.
+trusted-current = Текущая сеть
+trusted-unknown = Сеть неизвестна
+trusted-current-yes = Сеть есть в списке, функция включена
+trusted-current-no = Функция выключена или сети нет в списке
+trusted-add = Добавить
+trusted-remove = Удалить
+pac-title = PAC-файл
+pac-on = Включить PAC-файл
+pac-hint = Указанные домены и поддомены идут через HTTP-прокси аккаунта; остальные — напрямую. Если прокси не отвечает, выбранные домены не переключаются напрямую.
+pac-domains = Домены
+pac-domains-hint = Имена через запятую. Поддомены включаются автоматически.
+pac-cgnat = Адреса 100.64.0.0/10 через прокси
+pac-cgnat-hint = Включает адреса tailnet из этого диапазона.
+pac-url = Адрес PAC-файла
+pac-url-hint = Вставьте этот адрес в настройках программы, поддерживающей PAC. Порт закреплён за аккаунтом.
+pac-copy = Копировать
+pac-off = Выключен
+pac-open = Работает
+pac-starting = Запускается
+pac-unknown = Состояние неизвестно
+trusted-source-wifi = Имя Wi-Fi
+trusted-source-gateway = MAC шлюза
+trusted-source-interface = Сеть интерфейса
+pac-tailnet = Имена tailnet через прокси
+pac-tailnet-hint = Добавляет текущий суффикс имени этого устройства к списку доменов. Если имя изменится, список нужно обновить.
+pac-tailnet-unknown = Суффикс неизвестен

@@ -1,0 +1,418 @@
+--- a/ipn/ipnlocal/local.go
++++ b/ipn/ipnlocal/local.go
+@@ -7675,6 +7675,10 @@
+ // OperatorUserID returns the current pref's OperatorUser's ID (in
+ // os/user.User.Uid string form), or the empty string if none.
+ func (b *LocalBackend) OperatorUserID() string {
++	// TailSocks desktop; see tailsocks_owner.go.
++	if uid, set := localAPIOwner(); set {
++		return uid
++	}
+ 	opUserName := b.OperatorUserName()
+ 	if opUserName == "" {
+ 		return ""
+--- /dev/null
++++ b/ipn/ipnlocal/tailsocks_owner.go
+@@ -0,0 +1,46 @@
++package ipnlocal
++
++// TailSocks desktop: who may change this node through LocalAPI when tailscaled
++// runs as a system service with TUN.
++//
++// Upstream lets root and the "operator" write. The operator is a user name in
++// the profile's prefs, so each profile has its own, any writer can name
++// another user, and a new profile has none: the person who turned TUN on
++// could not even log in. Here the service that starts tailscaled names the
++// one user who may write, in TS_LOCALAPI_OWNER as a number (UID), and the
++// profile's operator does not count at all.
++//
++// The owner gets what upstream gives an operator and no more: tailscaled
++// still asks for an administrator where a request would use its own rights,
++// such as serving a file or a Unix socket (localapi/serve.go, debug.go), and
++// that check wants root or "sudo tailscale" as before. Nothing forwards
++// requests for the owner, so every check sees the real caller.
++//
++// A value that is not a UID names nobody: then only root may write.
++//
++// On Windows the value is a SID, and everyone but its user and the system is
++// refused when they connect (ipnserver/tailsocks_owner.go has the table of
++// who may do what on each system). There this file names nobody, which
++// changes nothing: Windows has no operator.
++
++import (
++	"os"
++	"strconv"
++)
++
++// localAPIOwner returns the UID that may write, and whether the service has
++// named one at all.
++func localAPIOwner() (uid string, set bool) {
++	return parseLocalAPIOwner(os.Getenv("TS_LOCALAPI_OWNER"))
++}
++
++func parseLocalAPIOwner(v string) (uid string, set bool) {
++	if v == "" {
++		return "", false
++	}
++	// 4294967295 is -1, which the kernel uses for "no user".
++	if n, err := strconv.ParseUint(v, 10, 32); err != nil || n == 1<<32-1 || strconv.FormatUint(n, 10) != v {
++		return "", true
++	}
++	return v, true
++}
+--- /dev/null
++++ b/ipn/ipnlocal/tailsocks_owner_test.go
+@@ -0,0 +1,72 @@
++package ipnlocal
++
++import (
++	"os/user"
++	"testing"
++
++	"tailscale.com/ipn"
++)
++
++func TestParseLocalAPIOwner(t *testing.T) {
++	for _, c := range []struct {
++		in, uid string
++		set     bool
++	}{
++		{"", "", false},
++		{"1000", "1000", true},
++		{"0", "0", true},
++		{"4294967294", "4294967294", true},
++		// These name nobody, so that only root may write.
++		{"4294967295", "", true},
++		{"4294967296", "", true},
++		{"-1", "", true},
++		{"01000", "", true},
++		{"+5", "", true},
++		{" 1000", "", true},
++		{"ann", "", true},
++		{"1000,1001", "", true},
++	} {
++		if uid, set := parseLocalAPIOwner(c.in); uid != c.uid || set != c.set {
++			t.Errorf("%q: %q, %v; want %q, %v", c.in, uid, set, c.uid, c.set)
++		}
++	}
++}
++
++// The owner that the service names is the operator, and the one that a
++// profile names is not: a writer cannot hand the node to another user, and a
++// new profile is not closed to its owner.
++func TestLocalAPIOwnerReplacesTheOperator(t *testing.T) {
++	me, err := user.Current()
++	if err != nil {
++		t.Skip(err)
++	}
++	b := newTestLocalBackend(t)
++	operator := func(name string) {
++		t.Helper()
++		if _, err := b.EditPrefs(&ipn.MaskedPrefs{Prefs: ipn.Prefs{OperatorUser: name}, OperatorUserSet: true}); err != nil {
++			t.Fatal(err)
++		}
++	}
++
++	if got := b.OperatorUserID(); got != "" {
++		t.Errorf("without an owner or an operator: %q", got)
++	}
++	operator(me.Username)
++	if got := b.OperatorUserID(); got != me.Uid {
++		t.Errorf("upstream's operator: %q, want %q", got, me.Uid)
++	}
++
++	t.Setenv("TS_LOCALAPI_OWNER", "4000001")
++	if got := b.OperatorUserID(); got != "4000001" {
++		t.Errorf("with an owner the profile's operator counts: %q", got)
++	}
++	operator("")
++	if got := b.OperatorUserID(); got != "4000001" {
++		t.Errorf("a profile without an operator has no owner: %q", got)
++	}
++	operator(me.Username)
++	t.Setenv("TS_LOCALAPI_OWNER", "someone")
++	if got := b.OperatorUserID(); got != "" {
++		t.Errorf("a wrong owner let the profile's operator in: %q", got)
++	}
++}
+--- a/ipn/ipnserver/server.go
++++ b/ipn/ipnserver/server.go
+@@ -253,6 +253,10 @@
+ //
+ // s.mu must be held.
+ func (s *Server) checkConnIdentityLocked(ci ipnauth.Actor) error {
++	// TailSocks: a tailscaled with an owner lets nobody else in.
++	if err := checkOwner(envknob.String(ownerEnv), envknob.GOOS(), ci); err != nil {
++		return inUseOtherUserError{err}
++	}
+ 	// If clients are already connected, verify they're the same user.
+ 	// This mostly matters on Windows at the moment.
+ 	if len(s.activeReqs) > 0 {
+--- /dev/null
++++ b/ipn/ipnserver/tailsocks_owner.go
+@@ -0,0 +1,48 @@
++package ipnserver
++
++import (
++	"fmt"
++
++	"tailscale.com/ipn/ipnauth"
++)
++
++// TailSocks desktop: the owner of TUN.
++//
++// The TailSocks TUN service starts tailscaled with ownerEnv set to the one
++// user who may turn TUN on: a SID on Windows, a UID elsewhere. Without the
++// variable, as in a proxy account's tailscaled, nothing changes. With it:
++//
++//	                         Windows                    Linux
++//	the owner                everything                 what upstream gives an
++//	                                                    operator (read, write)
++//	the system's own account everything (LocalSystem)   everything (root)
++//	an administrator         nothing, like any user:    sudo makes them root;
++//	                         must become the owner      without it, like any user
++//	any other user           nothing                    read only, as upstream
++//
++// The two systems differ because upstream does. On Windows everyone who may
++// connect may read and write, and the first one to connect becomes the user
++// of the node: with TUN that is every user's way to send the whole computer's
++// traffic through a tailnet of their own. So there the connection itself is
++// refused, here, for every request, by the SID in the token of the
++// connection. Elsewhere upstream already tells readers from writers by the
++// UID of the socket's peer, and only who the one non-root writer is must not
++// come from a profile: see ipnlocal/tailsocks_owner.go.
++//
++// On no system does the owner get the service's own rights: what needs an
++// administrator upstream, such as serving a file, still does.
++const ownerEnv = "TS_LOCALAPI_OWNER"
++
++// checkOwner returns an error unless a may connect to a tailscaled that
++// belongs to owner on the system goos. No owner lets everyone on to
++// upstream's own checks, and so does every system but Windows. An actor
++// without a user ID is not the owner.
++func checkOwner(owner, goos string, a ipnauth.Actor) error {
++	if owner == "" || goos != "windows" || a.IsLocalSystem() {
++		return nil
++	}
++	if id := string(a.UserID()); id != "" && id == owner {
++		return nil
++	}
++	return fmt.Errorf("TUN on this computer belongs to the user %s, and only that user's programs may use it; an administrator can hand it over", owner)
++}
+--- /dev/null
++++ b/ipn/ipnserver/tailsocks_owner_internal_test.go
+@@ -0,0 +1,34 @@
++package ipnserver
++
++import (
++	"testing"
++
++	"tailscale.com/ipn/ipnauth"
++)
++
++// Only Windows refuses the connection. Elsewhere the owner is a UID, no actor
++// has a user ID, and readers must still get in: who may write is decided
++// later (ipnlocal's OperatorUserID).
++func TestCheckOwnerBySystem(t *testing.T) {
++	user := &ipnauth.TestActor{Name: "Other", UID: "S-1-5-21-1-2-3-1001"}
++	none := &ipnauth.TestActor{Name: "Unix"}
++	for _, goos := range []string{"linux", "darwin"} {
++		for _, a := range []ipnauth.Actor{user, none} {
++			if err := checkOwner("1000", goos, a); err != nil {
++				t.Errorf("%s: a reader was refused: %v", goos, err)
++			}
++		}
++	}
++	if err := checkOwner("S-1-5-21-1-2-3-1000", "windows", user); err == nil {
++		t.Error("windows: another user got in")
++	}
++	if err := checkOwner("S-1-5-21-1-2-3-1000", "windows", none); err == nil {
++		t.Error("windows: a caller without a user ID got in")
++	}
++	if err := checkOwner("S-1-5-21-1-2-3-1001", "windows", user); err != nil {
++		t.Errorf("windows: the owner was refused: %v", err)
++	}
++	if err := checkOwner("", "windows", user); err != nil {
++		t.Errorf("without an owner: %v", err)
++	}
++}
+--- /dev/null
++++ b/ipn/ipnserver/tailsocks_owner_test.go
+@@ -0,0 +1,67 @@
++package ipnserver_test
++
++import (
++	"context"
++	"strings"
++	"testing"
++
++	"tailscale.com/envknob"
++	"tailscale.com/ipn/ipnauth"
++	"tailscale.com/ipn/lapitest"
++)
++
++const tailsocksOwnerEnv = "TS_LOCALAPI_OWNER"
++
++func TestTailSocksOwner(t *testing.T) {
++	envknob.SetenvForTest(t, "TS_DEBUG_FAKE_GOOS", "windows")
++	ctx := context.Background()
++	server := lapitest.NewServer(t, lapitest.WithLogging(false))
++	owner, other := server.ClientWithName("Owner"), server.ClientWithName("Other")
++	if owner.Actor.UserID() == "" || owner.Actor.UserID() == other.Actor.UserID() {
++		t.Fatalf("the test's users are %q and %q", owner.Actor.UserID(), other.Actor.UserID())
++	}
++	refused := func(c *lapitest.Client, who string) {
++		t.Helper()
++		_, err := c.Status(ctx)
++		if err == nil || !strings.Contains(err.Error(), "401 Unauthorized: TUN on this computer belongs to the user "+string(owner.Actor.UserID())) {
++			t.Fatalf("%s: err = %v, want a refusal that names the owner", who, err)
++		}
++	}
++	allowed := func(c *lapitest.Client, who string) {
++		t.Helper()
++		if _, err := c.Status(ctx); err != nil {
++			t.Fatalf("%s: %v", who, err)
++		}
++	}
++
++	// CONTROL: without an owner, a user gets in while nobody is connected.
++	allowed(other, "another user, no owner set")
++
++	envknob.SetenvForTest(t, tailsocksOwnerEnv, string(owner.Actor.UserID()))
++	// Nobody is connected, and upstream would make this user the node's.
++	refused(other, "another user")
++	server.CheckCurrentUser(nil)
++	// An administrator is a user like any other here.
++	admin := server.ClientFor(&ipnauth.TestActor{Name: "Admin", UID: "S-1-5-21-1-0-0-500", LocalAdmin: true})
++	refused(admin, "an administrator")
++	// Someone whose user Windows did not tell.
++	refused(server.ClientFor(&ipnauth.TestActor{Name: "Nobody"}), "a caller without a user ID")
++
++	allowed(owner, "the owner")
++	_, cancel := owner.WatchIPNBus(ctx, 0)
++	server.CheckCurrentUser(owner.Actor)
++	// While the owner is connected: still nobody else, but the system.
++	refused(other, "another user while the owner is connected")
++	allowed(server.ClientFor(&ipnauth.TestActor{Name: "SYSTEM", UID: "S-1-5-18", LocalSystem: true}), "the system")
++	cancel()
++	server.BlockWhileInUse(ctx)
++	refused(other, "another user after the owner left")
++	server.CheckCurrentUser(nil)
++
++	// The owner is another user now, as after "take" and a new start.
++	envknob.SetenvForTest(t, tailsocksOwnerEnv, string(other.Actor.UserID()))
++	allowed(other, "the new owner")
++	if _, err := owner.Status(ctx); err == nil {
++		t.Fatal("the old owner still gets in")
++	}
++}
+--- a/ipn/ipnauth/ipnauth.go
++++ b/ipn/ipnauth/ipnauth.go
+@@ -196,7 +196,7 @@
+ 		logf("connection from userid %v; is configured operator", uid)
+ 		return rw
+ 	}
+-	if yes, err := isLocalAdmin(uid); err != nil {
++	if yes, err := adminWithoutProof(uid); err != nil { // TailSocks desktop; see tailsocks_owner.go
+ 		logf("connection from userid %v; read-only; %v", uid, err)
+ 		return ro
+ 	} else if yes {
+--- /dev/null
++++ b/ipn/ipnauth/tailsocks_owner.go
+@@ -0,0 +1,31 @@
++package ipnauth
++
++import "os"
++
++// TailSocks desktop: the owner of TUN on macOS.
++//
++// The TUN service starts tailscaled with TS_LOCALAPI_OWNER set to the UID of
++// the one user who may turn TUN on (ipnlocal/tailsocks_owner.go). On macOS
++// upstream also lets every member of the group "admin" write, though such a
++// user has shown no password: any program that they run could then send the
++// whole computer's traffic through another tailnet. With an owner, membership
++// in a group gives nothing:
++//
++//	the owner                what upstream gives an operator (read, write)
++//	root, also through sudo  everything
++//	a member of "admin"      read only, like any other user
++//	any other user           read only, as upstream
++//
++// Without the variable, as in a proxy account's tailscaled, nothing changes.
++
++// lookupAdmin is isLocalAdmin. Tests replace it.
++var lookupAdmin = isLocalAdmin
++
++// adminWithoutProof reports whether the user may write only because of a group
++// that they are in.
++func adminWithoutProof(uid string) (bool, error) {
++	if os.Getenv("TS_LOCALAPI_OWNER") != "" {
++		return false, nil
++	}
++	return lookupAdmin(uid)
++}
+--- /dev/null
++++ b/ipn/ipnauth/tailsocks_owner_test.go
+@@ -0,0 +1,62 @@
++//go:build darwin || linux
++
++package ipnauth
++
++import (
++	"errors"
++	"testing"
++)
++
++type tailsocksCreds string
++
++func (c tailsocksCreds) UserID() (string, bool) { return string(c), true }
++func (c tailsocksCreds) PID() (int, bool)       { return 0, false }
++
++// With an owner of TUN, a member of the group of administrators who is not
++// root is a reader like any other user. The owner and root still write.
++func TestOwnerNotAdminGroup(t *testing.T) {
++	old := lookupAdmin
++	defer func() { lookupAdmin = old }()
++	asked := 0
++	lookupAdmin = func(string) (bool, error) {
++		asked++
++		return true, nil
++	}
++	const admin, owner = "4000001", "4000002" // neither is this test's user
++	readOnly := func(uid, operator string) bool {
++		ci := &ConnIdentity{notWindows: true, isUnixSock: true, creds: tailsocksCreds(uid)}
++		return ci.IsReadonlyConn(operator, t.Logf)
++	}
++
++	// CONTROL: upstream lets the member of the group write.
++	if readOnly(admin, "") || asked != 1 {
++		t.Fatalf("control: without an owner the administrator must write, and the group must be asked (%d times)", asked)
++	}
++
++	t.Setenv("TS_LOCALAPI_OWNER", owner)
++	asked = 0
++	if !readOnly(admin, owner) {
++		t.Error("a member of the group of administrators may write, though TUN has an owner")
++	}
++	if asked != 0 {
++		t.Error("the group was asked though TUN has an owner")
++	}
++	if readOnly(owner, owner) {
++		t.Error("the owner may not write")
++	}
++	if readOnly("0", owner) {
++		t.Error("root may not write")
++	}
++	// An owner that names nobody (ipnlocal gives "" then) lets only root write.
++	t.Setenv("TS_LOCALAPI_OWNER", "someone")
++	if !readOnly(admin, "") || readOnly("0", "") {
++		t.Error("with an owner that names nobody, only root may write")
++	}
++
++	// A failed look at the group still means read-only without an owner.
++	t.Setenv("TS_LOCALAPI_OWNER", "")
++	lookupAdmin = func(string) (bool, error) { return false, errors.New("no such user") }
++	if !readOnly(admin, "") {
++		t.Error("an unknown user may write")
++	}
++}

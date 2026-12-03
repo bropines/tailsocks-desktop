@@ -1,0 +1,44 @@
+# Messages start with "why-", and the rest is a code of go/internal/protocol/reasons.go, in its order.
+# The layer's own words are shown too, so these must not say more than the code does.
+
+why-disk = There is no space left on the disk
+why-port = A port of the account is in use or not allowed
+why-closing = Its ports could not be closed to the networks, so it does not start
+why-byedpi = ByeDPI does not start, and the account does not start without it
+why-byedpi_program = The program for ByeDPI cannot be used
+why-byedpi_stop = ByeDPI could not be ended
+why-byedpi_start = ByeDPI could not be started
+why-byedpi_ended = ByeDPI has ended by itself
+why-byedpi_process = It is not certain which ByeDPI runs, so nothing is started
+why-control_password = Enter the password of the proxy for the control server again
+why-proxy_password = The proxy password cannot be used. Set a new one or remove it
+why-kill_switch = The networks that the kill switch allows cannot be used
+why-core_start = tailscaled could not be started
+why-core_ended = tailscaled has ended by itself
+why-core_silent = tailscaled runs but does not answer
+why-core_status = The list of devices cannot be read
+why-core_unknown = This may be another tailscaled than the one of this TailSocks
+why-process = It is not certain which tailscaled runs, so nothing is started
+why-stop = tailscaled could not be stopped
+why-reach_write = The settings file for the tailnet cannot be written
+why-stop_save = The stop could not be saved
+why-reach_stop = Something may still be open to the network, and the account could not be stopped
+why-restart_core = tailscaled is started again once, because its program is another one
+why-restart_ports = tailscaled is started again once, because the ports have changed
+why-logs = This network requires logs, which TailSocks never uploads
+why-login = The login has not worked yet
+why-folder = The folder is missing or cannot be used
+why-folder_none = The downloads folder is not known. Choose a folder
+why-file_list = The list of files cannot be read
+why-file = This file cannot be sent
+why-file_changed = The file has changed while it was being sent
+why-file_name = The device does not accept this file name
+why-refused = The device does not accept files from you, or its Taildrop is off
+why-not_allowed = Files cannot be sent to this device
+why-connection = There is no connection to the device, or it broke
+why-device_silent = The device does not answer any more
+why-stopped = The account was stopped or restarted
+why-disconnected = The account was disconnected
+why-logged_out = The account was logged out
+why-ended = TailSocks ended before the file was sent
+why-incomplete = The file did not arrive as a whole

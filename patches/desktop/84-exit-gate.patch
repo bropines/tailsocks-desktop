@@ -1,0 +1,472 @@
+--- /dev/null
++++ b/cmd/tailscaled/exit_gate.go
+@@ -0,0 +1,169 @@
++package main
++
++// TailSocks desktop: the exit node kill switch of a tailscaled with a kernel
++// TUN, where traffic does not pass tailscaled's dials. There a system service
++// blocks the internet with firewall rules of its own that stay after a crash
++// of tailscaled (docs/TUN.md in the desktop repository). The rules must be
++// there before an exit node is used: one second later, a crash in between
++// would let traffic out directly.
++//
++// So tailscaled tells the service what the prefs select before it uses them,
++// and waits for the answer. TS_EXIT_GATE is the service's socket, or on
++// Windows its named pipe. The request
++// is one line, {"version":1,"method":"exit-node","selected":true,"lan":false},
++// and so is the answer, which has an "error" if the service could not do it.
++//
++//   - An exit node is selected, or the local network beside it changes: the
++//     service must confirm. If it does not, tailscaled ends, before the prefs
++//     are saved or used. Going on would mean an exit node without the block
++//     that the person asked for.
++//   - No exit node is selected: the service may open its block. If it cannot
++//     be told, it is told again later; until then the block stays, which is
++//     safe.
++//
++// What the service was told last is all it knows after a crash of tailscaled,
++// so "no exit node" is never said before it is true.
++
++import (
++	"bufio"
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"log"
++	"runtime"
++	"sync"
++	"time"
++
++	"tailscale.com/safesocket"
++	"tailscale.com/types/logger"
++)
++
++const (
++	exitGateTimeout = 3 * time.Second // for one answer; the service only changes rules
++	exitGateTries   = 5               // for a selected exit node, with waits of 0.2 s and more between them
++	exitGateLater   = 2 * time.Second // between attempts to say that none is selected
++)
++
++type exitGate struct {
++	logf  logger.Logf
++	tell  func(selected, lan bool) error
++	fatal func(format string, a ...any)
++	sleep func(time.Duration)
++
++	mu            sync.Mutex
++	told          bool // the service has confirmed selected and lan
++	selected, lan bool
++	seq           int // counts the calls of set, for the goroutine that tells later
++}
++
++func newExitGate(logf logger.Logf, socket string) *exitGate {
++	return &exitGate{
++		logf: logf,
++		tell: func(selected, lan bool) error {
++			// The service's block has no part for the local network on
++			// Windows: it stays closed there, and the service must not be
++			// told otherwise, or its status would say that it is open.
++			return tellExitGate(socket, selected, lan && runtime.GOOS != "windows")
++		},
++		fatal: log.Fatalf,
++		sleep: time.Sleep,
++	}
++}
++
++// set is tsdial.ExitGuard's Gate.
++func (g *exitGate) set(selected, lan bool) {
++	lan = selected && lan
++	g.mu.Lock()
++	defer g.mu.Unlock()
++	if g.told && g.selected == selected && g.lan == lan {
++		return
++	}
++	g.seq++
++	g.told, g.selected, g.lan = false, selected, lan
++	if !selected {
++		if err := g.tell(false, false); err != nil {
++			g.logf("exit node kill switch: the TUN service was not told that no exit node is selected, so it may go on blocking: %v", err)
++			go g.later(g.seq)
++			return
++		}
++		g.told = true
++		return
++	}
++	var err error
++	for try := range exitGateTries {
++		if try > 0 {
++			g.sleep(200 * time.Millisecond << (try - 1))
++		}
++		if err = g.tell(true, lan); err == nil {
++			g.told = true
++			return
++		}
++	}
++	g.fatal("exit node kill switch: the TUN service did not confirm its block, so the exit node is not used and tailscaled ends: %v", err)
++}
++
++// later tells the service that no exit node is selected, until that works or
++// is no longer true.
++func (g *exitGate) later(seq int) {
++	for {
++		g.sleep(exitGateLater)
++		g.mu.Lock()
++		if g.seq != seq {
++			g.mu.Unlock()
++			return
++		}
++		err := g.tell(false, false)
++		g.told = err == nil
++		g.mu.Unlock()
++		if err == nil {
++			g.logf("exit node kill switch: the TUN service knows now that no exit node is selected")
++			return
++		}
++	}
++}
++
++func tellExitGate(socket string, selected, lan bool) error {
++	// A Unix socket, or on Windows the service's named pipe, which lets the
++	// service see the token and the number of this process.
++	ctx, cancel := context.WithTimeout(context.Background(), exitGateTimeout)
++	defer cancel()
++	c, err := safesocket.ConnectContext(ctx, socket)
++	if err != nil {
++		return err
++	}
++	defer c.Close()
++	c.SetDeadline(time.Now().Add(exitGateTimeout))
++	req, err := json.Marshal(struct {
++		Version  int    `json:"version"`
++		Method   string `json:"method"`
++		Selected bool   `json:"selected"`
++		LAN      bool   `json:"lan,omitempty"`
++	}{1, "exit-node", selected, lan})
++	if err != nil {
++		return err
++	}
++	if _, err := c.Write(append(req, '\n')); err != nil {
++		return err
++	}
++	line, err := bufio.NewReader(c).ReadBytes('\n')
++	if err != nil {
++		return fmt.Errorf("no answer: %w", err)
++	}
++	var resp struct {
++		Version int `json:"version"`
++		Error   *struct {
++			Message string `json:"message"`
++		} `json:"error"`
++	}
++	if err := json.Unmarshal(line, &resp); err != nil {
++		return fmt.Errorf("the answer cannot be read: %w", err)
++	}
++	if resp.Error != nil {
++		return errors.New(resp.Error.Message)
++	}
++	if resp.Version != 1 {
++		return fmt.Errorf("the TUN service speaks version %d, tailscaled speaks 1", resp.Version)
++	}
++	return nil
++}
+--- /dev/null
++++ b/cmd/tailscaled/exit_gate_test.go
+@@ -0,0 +1,215 @@
++package main
++
++import (
++	"bufio"
++	"errors"
++	"fmt"
++	"net"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++)
++
++// gateService is the TUN service as the gate sees it.
++type gateService struct {
++	mu     sync.Mutex
++	heard  []string
++	err    error
++	failed string
++	slept  int
++}
++
++func (s *gateService) gate() *exitGate {
++	return &exitGate{
++		logf: func(string, ...any) {},
++		tell: func(selected, lan bool) error {
++			s.mu.Lock()
++			defer s.mu.Unlock()
++			s.heard = append(s.heard, fmt.Sprintf("%v/%v", selected, lan))
++			return s.err
++		},
++		fatal: func(format string, a ...any) {
++			s.failed = fmt.Sprintf(format, a...) // the lock is held by tell's caller, not by tell
++		},
++		sleep: func(time.Duration) {
++			s.mu.Lock()
++			s.slept++
++			s.mu.Unlock()
++			time.Sleep(time.Millisecond)
++		},
++	}
++}
++
++func (s *gateService) took() string {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	heard := strings.Join(s.heard, " ")
++	s.heard = nil
++	return heard
++}
++
++func TestExitGate(t *testing.T) {
++	s := &gateService{}
++	g := s.gate()
++	want := func(what, heard string) {
++		t.Helper()
++		if got := s.took(); got != heard {
++			t.Errorf("%s: the service heard %q, want %q", what, got, heard)
++		}
++		if s.failed != "" {
++			t.Fatalf("%s: tailscaled would have ended: %s", what, s.failed)
++		}
++	}
++	g.set(false, true) // the local network means nothing without an exit node
++	want("start without an exit node", "false/false")
++	g.set(false, false)
++	want("nothing new", "")
++	g.set(true, false)
++	g.set(true, false)
++	want("an exit node", "true/false")
++	g.set(true, true)
++	want("the local network opens", "true/true")
++	g.set(true, false)
++	want("the local network closes", "true/false")
++	g.set(false, false)
++	want("no exit node", "false/false")
++}
++
++// Without the service's answer an exit node must not be used.
++func TestExitGateEndsTailscaled(t *testing.T) {
++	s := &gateService{err: errors.New("no firewall")}
++	g := s.gate()
++	g.set(true, false)
++	if !strings.Contains(s.failed, "no firewall") || !strings.Contains(s.failed, "tailscaled ends") {
++		t.Errorf("tailscaled goes on with the exit node: %q", s.failed)
++	}
++	if heard := s.took(); heard != strings.TrimSpace(strings.Repeat("true/false ", exitGateTries)) {
++		t.Errorf("attempts: %q", heard)
++	}
++	// One failed answer is not the end: the service may just be starting.
++	s = &gateService{err: errors.New("not yet")}
++	g = s.gate()
++	inner := g.tell
++	g.tell = func(selected, lan bool) error {
++		err := inner(selected, lan)
++		s.mu.Lock()
++		s.err = nil
++		s.mu.Unlock()
++		return err
++	}
++	g.set(true, true)
++	if s.failed != "" || s.took() != "true/true true/true" {
++		t.Errorf("it gave up after one attempt: %q", s.failed)
++	}
++}
++
++// "No exit node" only opens the block, so it may arrive late, but it must
++// arrive, and never after an exit node was selected again.
++func TestExitGateTellsLater(t *testing.T) {
++	s := &gateService{err: errors.New("the service restarts")}
++	g := s.gate()
++	g.set(false, false)
++	if s.failed != "" {
++		t.Fatalf("tailscaled would have ended: %s", s.failed)
++	}
++	deadline := time.Now().Add(10 * time.Second)
++	for {
++		s.mu.Lock()
++		n := len(s.heard)
++		s.mu.Unlock()
++		if n >= 3 {
++			break
++		}
++		if time.Now().After(deadline) {
++			t.Fatal("it did not try again")
++		}
++		time.Sleep(time.Millisecond)
++	}
++	s.mu.Lock()
++	s.err = nil
++	s.mu.Unlock()
++	for !func() bool { g.mu.Lock(); defer g.mu.Unlock(); return g.told }() {
++		if time.Now().After(deadline) {
++			t.Fatal("it was never told")
++		}
++		time.Sleep(time.Millisecond)
++	}
++	s.took()
++	time.Sleep(20 * time.Millisecond)
++	if heard := s.took(); heard != "" {
++		t.Errorf("it goes on telling: %q", heard)
++	}
++
++	// An exit node is selected while "none" is still owed.
++	g.set(true, false)
++	s.mu.Lock()
++	s.err = errors.New("the service restarts")
++	s.mu.Unlock()
++	g.set(false, false)
++	s.mu.Lock()
++	s.err = nil
++	s.mu.Unlock()
++	g.set(true, false)
++	if s.failed != "" {
++		t.Fatalf("tailscaled would have ended: %s", s.failed)
++	}
++	s.took()
++	time.Sleep(20 * time.Millisecond)
++	if heard := s.took(); heard != "" {
++		t.Errorf("an old \"none\" after an exit node was selected: %q", heard)
++	}
++}
++
++// The real socket and the service's lines.
++func TestTellExitGate(t *testing.T) {
++	dir, err := os.MkdirTemp("", "gate") // a socket's path must be short
++	ok(t, err)
++	defer os.RemoveAll(dir)
++	socket := filepath.Join(dir, "s")
++	ln, err := net.Listen("unix", socket)
++	ok(t, err)
++	defer ln.Close()
++	answers := make(chan string, 1)
++	requests := make(chan string, 1)
++	go func() {
++		for {
++			c, err := ln.Accept()
++			if err != nil {
++				return
++			}
++			line, _ := bufio.NewReader(c).ReadString('\n')
++			requests <- line
++			c.Write([]byte(<-answers))
++			c.Close()
++		}
++	}()
++	for _, c := range []struct {
++		selected, lan   bool
++		request, answer string
++		err             string
++	}{
++		{true, true, `{"version":1,"method":"exit-node","selected":true,"lan":true}`, `{"version":1,"status":{"block":"on"}}` + "\n", ""},
++		{false, false, `{"version":1,"method":"exit-node","selected":false}`, `{"version":1}` + "\n", ""},
++		{true, false, `{"version":1,"method":"exit-node","selected":true}`, `{"version":1,"error":{"code":"failed","message":"no firewall"}}` + "\n", "no firewall"},
++		{true, false, `{"version":1,"method":"exit-node","selected":true}`, `{"version":2}` + "\n", "version 2"},
++		{true, false, `{"version":1,"method":"exit-node","selected":true}`, "", "no answer"},
++		{true, false, `{"version":1,"method":"exit-node","selected":true}`, "what\n", "cannot be read"},
++		{true, false, `{"version":1,"method":"exit-node","selected":true}`, `{"version":1`, "no answer"},
++	} {
++		answers <- c.answer
++		err := tellExitGate(socket, c.selected, c.lan)
++		if got := strings.TrimSpace(<-requests); got != c.request {
++			t.Errorf("request %s, want %s", got, c.request)
++		}
++		if (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) {
++			t.Errorf("answer %q: %v, want %q", c.answer, err, c.err)
++		}
++	}
++	ln.Close()
++	if err := tellExitGate(socket, true, false); err == nil {
++		t.Error("a service that does not run confirmed")
++	}
++}
+--- a/cmd/tailscaled/exit_guard.go
++++ b/cmd/tailscaled/exit_guard.go
+@@ -81,6 +81,12 @@
+ 	if os.Getenv("TS_EXIT_GUARD_EXPECT") == "1" {
+ 		g.ExpectExitNode()
+ 	}
++	// TailSocks desktop: the TUN service blocks before an exit node is used;
++	// see exit_gate.go.
++	if socket := os.Getenv("TS_EXIT_GATE"); socket != "" {
++		g.Gate = newExitGate(logf, socket).set
++		logf("exit node kill switch: the TUN service at %s blocks before an exit node is used", socket)
++	}
+ 	var warning atomic.Bool
+ 	g.OnBlock = func() {
+ 		if !warning.CompareAndSwap(false, true) {
+--- /dev/null
++++ b/net/tsdial/exit_gate_test.go
+@@ -0,0 +1,38 @@
++package tsdial
++
++import (
++	"fmt"
++	"slices"
++	"testing"
++)
++
++// The gate hears every SetPrefs before the guard itself changes: a service
++// behind it must have blocked before an exit node counts as selected.
++func TestExitGuardGate(t *testing.T) {
++	var calls []string
++	g := &ExitGuard{}
++	g.Gate = func(selected, allowLAN bool) {
++		calls = append(calls, fmt.Sprintf("selected=%v lan=%v, the guard still has %v", selected, allowLAN, g.state.Load()))
++	}
++	g.SetPrefs(false, false) // the prefs were loaded
++	g.SetPrefs(true, false)
++	g.SetPrefs(true, true)
++	g.SetPrefs(false, false)
++	g.ExpectExitNode() // the app will hand one over
++	g.SetPrefs(false, true)
++	g.PrefsEdited(false)
++	g.SetPrefs(false, false)
++	want := []string{
++		fmt.Sprintf("selected=false lan=false, the guard still has %v", exitUnknown),
++		fmt.Sprintf("selected=true lan=false, the guard still has %v", exitNone),
++		fmt.Sprintf("selected=true lan=true, the guard still has %v", exitSelected),
++		fmt.Sprintf("selected=false lan=false, the guard still has %v", exitSelected),
++		fmt.Sprintf("selected=true lan=true, the guard still has %v", exitNone),
++		fmt.Sprintf("selected=false lan=false, the guard still has %v", exitNone),
++	}
++	if !slices.Equal(calls, want) {
++		t.Errorf("the gate heard:\n%q\nwant:\n%q", calls, want)
++	}
++	var none *ExitGuard
++	none.SetPrefs(true, true) // the switch is off
++}
+--- a/net/tsdial/exit_guard.go
++++ b/net/tsdial/exit_guard.go
+@@ -84,6 +84,13 @@
+ 	// OnState, if non-nil, is called when Enforcing may have changed after
+ 	// the prefs became known. It must not block. Set before use.
+ 	OnState func()
++
++	// Gate, if non-nil, is called with what SetPrefs got, before anything
++	// uses those prefs: whether an exit node is selected and whether the
++	// local network stays reachable beside it. Unlike the others it may
++	// block, and the backend waits for it. Set before use. TailSocks
++	// desktop; see cmd/tailscaled/exit_gate.go.
++	Gate func(selected, allowLAN bool)
+ 
+ 	// SearchDomains lets Go add the system's search domains to a public name
+ 	// also where the longer name may be asked directly; see
+@@ -134,6 +141,9 @@
+ func (g *ExitGuard) SetPrefs(selected, allowLAN bool) {
+ 	if g == nil {
+ 		return
++	}
++	if g.Gate != nil {
++		g.Gate(selected || g.pending.Load(), allowLAN)
+ 	}
+ 	g.allowLAN.Store(allowLAN)
+ 	switch {

@@ -1,0 +1,25 @@
+# WebDAV 프록시를 디스크로 연결: 파일 → 공유 폴더 → 다른 프로그램.
+disk = 디스크
+disk-connect = 연결
+disk-disconnect = 연결 해제
+disk-open = 열기
+disk-not-connected = 연결되지 않음
+disk-checking = 확인 중…
+disk-working = 처리 중…
+disk-info = 공유 폴더가 이 컴퓨터의 디스크가 되어 모든 프로그램에서 쓸 수 있습니다. 비밀번호는 TailSocks가 시스템에 직접 넘기며 표시하거나 보관하지 않습니다. 프록시가 닫혀 있으면 같은 질문 뒤에 먼저 엽니다.
+disk-info-mac = macOS가 Finder의 서버에 연결처럼 /Volumes에 마운트합니다. Finder의 위치에 보입니다.
+disk-info-linux = 파일 관리자의 dav://처럼 gvfs가 마운트합니다. 프로그램은 /run/user/…/gvfs에서 찾습니다.
+disk-info-windows = WinFsp가 드라이브 문자로 보여 줍니다. WinFsp는 직접 설치하는 무료 프로그램입니다.
+disk-missing-gio = gio가 없습니다: gvfs를 설치하세요
+disk-missing-winfsp = WinFsp가 설치되어 있지 않습니다
+disk-missing-helper = 앱 옆에 tailsocks-mount.exe가 없습니다
+disk-missing-system = 이 시스템은 디스크로 연결할 수 없습니다
+disk-winfsp = WinFsp
+disk-winfsp-info = 공식 페이지 winfsp.dev를 엽니다. 거기서 WinFsp를 설치한 뒤 돌아오세요. TailSocks는 직접 아무것도 설치하지 않습니다.
+disk-winfsp-get = 다운로드…
+disk-auto = 계정이 멈추면 연결 해제
+disk-auto-info = 프록시를 닫을 때와 TailSocks를 종료할 때도 해제합니다. 연결된 채로 남은 디스크는 계정이 다시 실행될 때까지 작동하지 않습니다.
+disk-auto-failed = 디스크 연결을 해제하지 못했습니다: { $reason }
+disk-write-failed = 디스크의 마지막 변경 사항이 기기에 전달되지 않았습니다: { $reason }
+disk-force = 그래도 연결 해제
+disk-force-info = 프로그램이 아직 디스크의 파일을 열어 두었거나 변경 사항이 아직 전송되지 않았습니다. 지금 해제하면 사라질 수 있습니다.

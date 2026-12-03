@@ -1,0 +1,14 @@
+Routing tables
+
+Internet6:
+Destination                             Gateway                                 Flags               Netif Expire
+default                                 fe80::%utun0                            UGcIg               utun0       
+default                                 fe80::%utun1                            UGcIg               utun1       
+default                                 fe80::%utun2                            UGcIg               utun2       
+default                                 fe80::%utun3                            UGcIg               utun3       
+default                                 fd7a:115c:a1e0::                        UGcIg               utun4       
+::1                                     ::1                                     UHL                   lo0       
+fd00:1234:5678:9abc::/64                fe80::1234:5678:9abc:def0%utun100        Uc                utun100       
+fd00:1234:5678:9abc:ee76:435:8b15:a796  link#21                                 UHL                   lo0       
+fd7a:115c:a1e0::/48                     fe80::1234:5678:9abc:def0%utun4          Uc                  utun4       
+fd7a:115c:a1e0::53/128                  link#20                                 UCS                 utun4       

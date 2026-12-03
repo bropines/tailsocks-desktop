@@ -1,0 +1,22 @@
+# Messages start with "aweb-". They are about the pages of Tailscale's website.
+aweb-title = Tailscale 웹사이트
+aweb-intro = 일부 기능은 Tailscale 웹사이트에서만 작동합니다. 클릭하면 브라우저에서 페이지가 열립니다.
+aweb-account = 올바른 tailnet인지 그곳에서 확인하세요: 브라우저에는 이 프로필이 아닌 자체 로그인이 있습니다.
+aweb-billing = 결제 및 요금제
+aweb-billing-info = 요금제, 청구서, 결제 정보입니다.
+aweb-identity = ID 공급자
+aweb-identity-info = 사용자가 tailnet에 로그인하는 방법입니다(예: Google, Microsoft, GitHub, Okta).
+aweb-policy = Tailscale 정책 편집기
+aweb-policy-info = 규칙, 그룹, 태그를 위한 Tailscale 자체 편집기입니다. TailSocks는 그곳에서 저장하는 내용을 검사하지 않습니다. 여기 “정책”에서도 정책을 편집할 수 있습니다.
+aweb-lock = Tailnet Lock
+aweb-lock-info = Tailnet Lock을 쓰면 새 기기는 신뢰하는 기기가 서명해야 합니다.
+aweb-apps = 앱 통합
+aweb-apps-info = 다른 서비스와의 연결입니다(예: Slack, GitHub).
+aweb-general = 일반 설정
+aweb-general-info = tailnet의 일반 설정입니다.
+aweb-dns = tailnet 이름
+aweb-dns-info = .ts.net으로 끝나는 이름은 웹사이트에서만 변경할 수 있습니다.
+aweb-owner = 소유권 이전
+aweb-owner-info = 소유자 역할은 웹사이트에서만 다른 사람에게 줄 수 있습니다.
+aweb-update = Tailscale 웹사이트에서 업데이트
+aweb-update-info = API로는 기기를 업데이트할 수 없습니다. 브라우저에서 해당 기기의 페이지를 엽니다. 링크에 기기의 주소가 들어 있습니다. 해당 기기에 자동 업데이트가 켜져 있고 온라인이며 Mac이 아니면 그곳에 “업데이트 시작”이 있습니다.

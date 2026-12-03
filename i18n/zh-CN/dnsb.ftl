@@ -1,0 +1,26 @@
+# DNS 桥，位于“设置 > DNS”。
+dnsb-on = DNS 桥
+dnsb-hint = 这台电脑上的 DNS 服务器，供能把 DNS 服务器设成“地址和端口”、但不能使用 SOCKS5 代理的程序使用。它通过所选账号的 SOCKS5 代理向该账号的解析器查询：tailnet 的名称和 split DNS 照常解析，其余的经它的 exit node（如已设置）。账号已停止或未连接时，它返回错误，不会去问别处。
+dnsb-state-off = 已关闭
+dnsb-state-starting = 正在启动
+dnsb-state-on = 已开启：{ $address }
+dnsb-state-error = 未监听：{ $reason }
+dnsb-state-unknown = 状态未知
+dnsb-unknown = 未知：TailSocks 没有告知
+dnsb-choose = 请先选择账号
+dnsb-account = DNS 桥账号
+dnsb-account-hint = 桥向谁的解析器查询。该账号的 SOCKS5 代理是桥连接任何地方的唯一途径。
+dnsb-account-none = 未选择
+dnsb-account-gone = 已删除的账号
+dnsb-address = DNS 桥地址
+dnsb-address-hint = 桥监听的地址。127.0.0.1 仅限这台电脑。换成别的地址，那个网络里的设备就能使用这座桥，而桥没有密码。
+dnsb-outside = 该网络里的设备可以使用这座桥。它没有密码。
+dnsb-port = DNS 桥端口
+dnsb-port-hint = 保持您选的值，不会自行改变。如果被其他程序占用，会显示错误并说明原因。
+dnsb-port-bad = 端口是 1 到 65535 之间的数字。
+dnsb-copy = 给程序用的地址
+dnsb-copy-hint = 填入能把 DNS 服务器设成“地址和端口”的程序中。
+dnsb-copy-button = 复制
+dnsb-queries = DNS 桥查询
+dnsb-queries-hint = 自 TailSocks 启动以来桥收到的查询数，以及因账号无法使用而由桥自己返回错误的数量。
+dnsb-queries-line = { $queries } 次查询，{ $failures } 次失败

@@ -1,0 +1,7 @@
+   route to: 1.1.1.1
+destination: 1.1.1.1
+    gateway: 192.168.1.1
+  interface: en0
+      flags: <UP,GATEWAY,HOST,DONE,PROTO1,WASCLONED,IFSCOPE,IFREF,GLOBAL>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+       0         0         0         9         4         0      1500         0 

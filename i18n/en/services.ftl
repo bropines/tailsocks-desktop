@@ -1,0 +1,64 @@
+# Tailscale Services. Messages start with "svc-".
+svc-title = Tailscale Service
+svc-group = Tailscale Services
+svc-new = Share in a Service
+svc-new-line = Enter its name under “Share something”
+svc-new-hint = A Service has its own name and addresses in the tailnet, and several devices can host it. Funnel does not work for it. Until you ask the admin console, TailSocks only knows the Services that are set up on this device.
+svc-approve-hint = To reach it, the Service must exist in the tailnet, and this device must be approved as its host. An admin does both in the Tailscale admin console, or the tailnet's rules approve the device at once. The device cannot tell which of them is missing.
+svc-blocked-server = The server does not offer them (usual for Headscale)
+svc-blocked-untagged = This device needs a tag for this
+svc-blocked = They are not possible
+
+svc-admin = State in the tailnet
+svc-admin-line = Ask with a profile of the admin console
+svc-admin-hint = TailSocks asks the Tailscale API only when you click. It first checks in the device lists of your profiles which profile is for the tailnet of this device, and never uses one for another tailnet. Profiles that may make changes come first. The answer is not updated by itself, so ask again after a change. The server may need some seconds to list the device.
+svc-admin-ask = Ask
+svc-admin-from = { $profile }, { $ago }
+svc-admin-no-profile = No profile is for this tailnet
+svc-admin-unknown = Not known: not all profiles could be asked
+svc-admin-missing = The tailnet does not have this Service
+svc-admin-unlisted = The Service does not list this device yet
+svc-admin-waiting = This device is not approved yet
+svc-admin-approved = Approved, but this device has no address yet
+svc-admin-auto = Approved by the rules, but this device has no address yet
+svc-admin-create = Create the Service
+svc-admin-create-hint = Creates it in the tailnet, with the ports that this device shares in it now. First you see the exact change. The tailnet's rules may then approve this device at once. Otherwise, ask again and approve the device here.
+svc-admin-ports = Set the ports of the Service
+svc-admin-ports-hint = In the tailnet, the Service has other ports than this device shares. While they differ, the tailnet may send no connections here. The new ports are for all of its devices, so those that do not share them may stop getting connections.
+svc-admin-approve = Approve this device
+svc-admin-approve-hint = Connections to the Service can then come to this device. First you see the exact change.
+svc-known = Known Services
+svc-known-hint = Those of this device and, if you have asked the admin console, all of the tailnet's.
+svc-known-choose = Choose
+
+svc-off = This device does not offer it
+svc-empty = Offered, but nothing is shared in it
+svc-unknown = Not known whether the tailnet has approved it
+svc-approved = Approved in the tailnet
+svc-waiting = Waits for an admin of the tailnet
+svc-name = Service
+svc-address-hint = In the tailnet, the Service has this name, whichever device hosts it.
+svc-state = State
+svc-state-hint = “Approved” means that the tailnet has given this device the addresses of the Service. The tailnet's rules still decide who can connect.
+svc-ips = IP addresses
+svc-offer = Offer this device as a host
+svc-offer-hint = When this is off, the tailnet sends no new connections here, but everything stays set up. Connections that are already open can go on.
+svc-offer-on = Offer
+svc-offer-off = Stop offering
+svc-nothing = Nothing is shared in it
+svc-remove = Remove the Service
+svc-remove-hint = Removes everything that this device shares in it, also what another program has set up. Other hosts, and the Service in the tailnet, stay.
+svc-remove-yes = Remove
+svc-gone = This device has nothing of it any more
+
+svc-of = In a Service
+svc-of-hint = It is reached under the name of the Service. When its last entry is removed or paused, this device no longer offers the Service.
+svc-access = The tailnet, if this host is approved
+svc-whole = You can only remove the whole Service
+svc-no-funnel = It does not work for Services
+svc-field = Tailscale Service
+svc-field-hint = Leave it empty to share under the name of this device. With a name such as web, it is shared in the Service svc:web. If it is new on this device, the device is also offered as its host.
+svc-more-hint = This device offers to host Services. You can change them above, under “Tailscale Services”.
+
+svc-ask-on = This device is offered to the tailnet as a host of { $name }.
+svc-ask-off = This device is no longer offered as a host of { $name }.

@@ -1,0 +1,26 @@
+# DNS 브리지(설정 > DNS).
+dnsb-on = DNS 브리지
+dnsb-hint = DNS 서버를 주소와 포트로 지정할 수 있지만 SOCKS5 프록시는 쓰지 못하는 프로그램을 위한, 이 컴퓨터의 DNS 서버입니다. 선택한 계정의 리졸버에 그 계정의 SOCKS5 프록시를 통해 질의합니다. tailnet 이름과 split DNS는 그대로, 나머지는 exit node가 있으면 그것을 거칩니다. 계정이 중지되었거나 연결되지 않았으면 오류로 응답하고 다른 곳에는 묻지 않습니다.
+dnsb-state-off = 꺼짐
+dnsb-state-starting = 시작하는 중
+dnsb-state-on = 켜짐: { $address }
+dnsb-state-error = 수신하지 않음: { $reason }
+dnsb-state-unknown = 상태를 알 수 없음
+dnsb-unknown = 알 수 없음: TailSocks가 알려주지 않습니다
+dnsb-choose = 먼저 계정을 선택하세요
+dnsb-account = DNS 브리지 계정
+dnsb-account-hint = 브리지가 질의할 리졸버의 계정입니다. 이 계정의 SOCKS5 프록시가 브리지가 연결하는 유일한 경로입니다.
+dnsb-account-none = 선택 안 함
+dnsb-account-gone = 삭제된 계정
+dnsb-address = DNS 브리지 주소
+dnsb-address-hint = 브리지가 수신하는 곳입니다. 127.0.0.1은 이 컴퓨터만 해당합니다. 다른 주소로 하면 그 네트워크의 기기가 브리지를 쓸 수 있으며, 브리지에는 비밀번호가 없습니다.
+dnsb-outside = 네트워크의 기기가 이 브리지를 쓸 수 있습니다. 비밀번호가 없습니다.
+dnsb-port = DNS 브리지 포트
+dnsb-port-hint = 선택한 그대로 유지되며 저절로 바뀌지 않습니다. 다른 프로그램이 쓰고 있으면 이유와 함께 오류를 표시합니다.
+dnsb-port-bad = 포트는 1에서 65535 사이의 숫자입니다.
+dnsb-copy = 프로그램용 주소
+dnsb-copy-hint = DNS 서버를 주소와 포트로 받는 프로그램에 입력하세요.
+dnsb-copy-button = 복사
+dnsb-queries = DNS 브리지 질의
+dnsb-queries-hint = TailSocks를 시작한 뒤 브리지가 받은 질의 수와, 계정을 쓸 수 없어 브리지가 직접 오류로 응답한 수입니다.
+dnsb-queries-line = 질의 { $queries }건, 실패 { $failures }건

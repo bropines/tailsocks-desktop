@@ -1,0 +1,64 @@
+# Tailscale Services. Messages start with "svc-".
+svc-title = Tailscale Service
+svc-group = Tailscale Services
+svc-new = Service で共有
+svc-new-line = 「共有する」の下で名前を入力してください
+svc-new-hint = Service は tailnet 内に独自の名前とアドレスを持ち、複数のデバイスがホストできます。Funnel は使えません。管理コンソールに問い合わせるまで、TailSocks はこのデバイスで設定済みの Service しか把握していません。
+svc-approve-hint = 到達できるようにするには、Service が tailnet に存在し、このデバイスがそのホストとして承認されている必要があります。どちらも Tailscale の管理コンソールで管理者が行うか、tailnet のルールがデバイスを即座に承認します。どちらが足りないかは、デバイスからは分かりません。
+svc-blocked-server = サーバーが対応していません (Headscale では通常です)
+svc-blocked-untagged = このためには、このデバイスにタグが必要です
+svc-blocked = 利用できません
+
+svc-admin = tailnet での状態
+svc-admin-line = 管理コンソールのプロファイルで問い合わせます
+svc-admin-hint = TailSocks は、クリックしたときだけ Tailscale API に問い合わせます。まず、プロファイルのデバイス一覧から、このデバイスの tailnet に対応するプロファイルを調べ、別の tailnet のものは決して使いません。変更権限のあるプロファイルが優先されます。回答は自動では更新されないため、変更後はもう一度問い合わせてください。サーバーがデバイスを一覧に載せるまで数秒かかることがあります。
+svc-admin-ask = 問い合わせ
+svc-admin-from = { $profile }、{ $ago }
+svc-admin-no-profile = この tailnet に対応するプロファイルがありません
+svc-admin-unknown = 不明: すべてのプロファイルに問い合わせられたわけではありません
+svc-admin-missing = tailnet にこの Service はありません
+svc-admin-unlisted = Service の一覧にまだこのデバイスがありません
+svc-admin-waiting = このデバイスはまだ承認されていません
+svc-admin-approved = 承認済みですが、このデバイスにはまだアドレスがありません
+svc-admin-auto = ルールで承認済みですが、このデバイスにはまだアドレスがありません
+svc-admin-create = Service を作成
+svc-admin-create-hint = このデバイスがその中で現在共有しているポートで、tailnet 内に作成します。先に正確な変更内容が表示されます。その後、tailnet のルールがこのデバイスを即座に承認する場合があります。そうでなければ、もう一度問い合わせて、ここでデバイスを承認してください。
+svc-admin-ports = Service のポートを設定
+svc-admin-ports-hint = tailnet 内の Service のポートが、このデバイスが共有しているものと異なります。異なっている間、tailnet はここに接続を送らない可能性があります。新しいポートはすべてのデバイスに適用されるため、それを共有していないデバイスは接続を受けられなくなる場合があります。
+svc-admin-approve = このデバイスを承認
+svc-admin-approve-hint = その後、Service への接続がこのデバイスに届くようになります。先に正確な変更内容が表示されます。
+svc-known = 既知の Service
+svc-known-hint = このデバイスのもの、および管理コンソールに問い合わせた場合は tailnet のすべてです。
+svc-known-choose = 選択
+
+svc-off = このデバイスは提供していません
+svc-empty = 提供中ですが、何も共有されていません
+svc-unknown = tailnet が承認したか不明です
+svc-approved = tailnet で承認済み
+svc-waiting = tailnet の管理者の承認待ち
+svc-name = Service
+svc-address-hint = tailnet 内では、どのデバイスがホストしていても、Service はこの名前になります。
+svc-state = 状態
+svc-state-hint = 「承認済み」は、tailnet がこのデバイスに Service のアドレスを割り当てたことを意味します。誰が接続できるかは、引き続き tailnet のルールが決めます。
+svc-ips = IP アドレス
+svc-offer = このデバイスをホストとして提供
+svc-offer-hint = オフにすると、tailnet はここに新しい接続を送らなくなりますが、設定はすべて残ります。すでに開いている接続は続行できます。
+svc-offer-on = 提供する
+svc-offer-off = 提供をやめる
+svc-nothing = 何も共有されていません
+svc-remove = Service を削除
+svc-remove-hint = このデバイスがその中で共有しているものをすべて削除します。他のプログラムが設定したものも含まれます。他のホストと tailnet 内の Service はそのまま残ります。
+svc-remove-yes = 削除
+svc-gone = このデバイスには、もう何もありません
+
+svc-of = Service 内
+svc-of-hint = Service の名前でアクセスされます。最後のエントリが削除または一時停止されると、このデバイスはその Service を提供しなくなります。
+svc-access = このホストが承認されている場合は tailnet
+svc-whole = Service 全体しか削除できません
+svc-no-funnel = Service では使えません
+svc-field = Tailscale Service
+svc-field-hint = 空欄にすると、このデバイスの名前で共有します。web のような名前を指定すると、Service svc:web で共有されます。このデバイスで新しい Service の場合、デバイスはそのホストとしても提供されます。
+svc-more-hint = このデバイスは Service のホストを提供します。上の「Tailscale Services」で変更できます。
+
+svc-ask-on = このデバイスは { $name } のホストとして tailnet に提供されます。
+svc-ask-off = このデバイスは { $name } のホストとして提供されなくなります。

@@ -1,0 +1,45 @@
+app-accounts = Аккаунты
+app-devices = Устройства
+app-exit-nodes = Exit nodes
+app-serve = Serve / Funnel
+app-settings = Настройки
+app-section-network = Сеть
+app-section-tools = Инструменты
+app-onboarding = Добро пожаловать в TailSocks
+app-link-connecting = Запускается…
+app-link-stopped = TailSocks выключен.
+app-link-start = Включить
+app-link-version = Работает фоновая программа TailSocks другой версии, это окно её не понимает.
+app-link-replace = Заменить
+app-link-failed = Фоновая программа TailSocks не работает. TailSocks пробует снова.
+app-link-retry = Попробовать сейчас
+app-dismiss = Понятно
+app-cancel = Отмена
+app-working = Выполняется…
+app-close-hide-title = TailSocks продолжит работать
+app-close-hide = { $os ->
+        [macos] Окно закроется, а аккаунты продолжат работать. Чтобы снова открыть окно или выйти из TailSocks, нажмите на его значок в строке меню.
+       *[other] Окно закроется, а аккаунты продолжат работать. Чтобы снова открыть окно, нажмите на значок TailSocks в трее или запустите TailSocks ещё раз. Выйти можно через меню значка.
+    }
+app-close-hide-button = Закрыть окно
+app-close-quit-title = TailSocks закроется полностью
+app-close-quit = Система не показывает значок TailSocks в трее, поэтому вместе с окном закроется и программа. Аккаунты продолжат работать. Чтобы управлять ими, запустите TailSocks ещё раз.
+app-close-quit-gnome = В GNOME значки в трее видны только с расширением AppIndicator.
+app-close-quit-button = Выйти
+app-close-not-saved = Не удалось запомнить, что вы видели сообщение о закрытии окна, поэтому оно появится ещё раз.
+app-second-no-answer = Уже запущен другой TailSocks, но он не отвечает, поэтому открылся и этот.
+app-second-impossible = Если запустить TailSocks ещё раз, он не сможет показать это окно.
+app-fatal-options = TailSocks запущен с неверным параметром.
+app-fatal-graphics = TailSocks не может показать окно из-за проблемы с графикой.
+app-fatal-graphics-hint = Нужен OpenGL 2.0 или новее. Обновите драйвер видеокарты. Если это удалённый сеанс или виртуальная машина, их графики может не хватать: попробуйте на самом компьютере.
+app-fatal-link = Ссылка не открыта: TailSocks запущен, но не отвечает.
+app-fatal-panic = TailSocks закрывается из-за внутренней ошибки.
+app-fatal-other = TailSocks не может работать дальше и закрывается.
+app-fatal-accounts = Аккаунты, которые уже работали, продолжат работать.
+app-other-title = Вы запустили другой TailSocks, но работает этот
+app-other-line = Чтобы перейти на другой, сначала выйдите из этого
+app-other-hint = Одновременно работает только один TailSocks, поэтому другой закрылся. Ничего не заменено. «Как выйти» откроет настройки: там можно остановить все аккаунты и выйти. Потом снова запустите другой. Если просто выйти, аккаунты продолжат работать со старыми файлами.
+app-other-how = Как выйти
+app-other-running = Этот, он работает
+app-other-started = Тот, который вы запустили
+app-other-unknown = Версия неизвестна

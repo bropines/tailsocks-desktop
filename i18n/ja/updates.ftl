@@ -1,0 +1,65 @@
+# Messages start with "updates-".
+updates-title = 新しいバージョン
+updates-on-launch = 起動時に新しいバージョンを確認
+updates-on-launch-not-here-short = この TailSocks ではボタンのみ
+updates-on-launch-not-here = この TailSocks は起動時に確認しません：独自のデータフォルダーがある、起動時に設定を読み取れなかった、または別の TailSocks がすでに動作していた、のいずれかです。ボタンでいつでも確認できます。
+updates-kill-switch-short = キルスイッチのため、ボタンのみ
+updates-kill-switch = アカウントのキルスイッチがオンの間、問い合わせがエグジットノードを迂回してしまうため、TailSocks は起動時に確認しません。ボタンをクリックしたときのみ確認します。
+updates-betas = ベータ版
+updates-betas-hint = ベータ版は、リリースの前に公開される次のバージョンのビルドで、テスト用です。機能しないところがあるかもしれません。元に戻すには、これをオフにして、次の安定版リリースが出たらインストールしてください。
+updates-privacy = TailSocks は GitHub（api.github.com）に問い合わせます。GitHub には、このコンピューターの IP アドレス（プロキシがある場合はプロキシのもの）が見えます。この問い合わせは、そのプロキシがアカウント自身のものでない限り、アカウントのエグジットノードを経由しません。何もダウンロードやインストールされません。
+updates-route = GitHub への経路
+updates-route-hint = 自動：TailSocks の起動時に指定されたプロキシ変数、次に読み取れる場合はシステムのプロキシ（macOS、Windows、GNOME）を使います。プロキシスクリプト（PAC）には対応していません。使えない経路が直接の問い合わせに置き換わることはありません。
+updates-route-direct = プロキシなし
+updates-route-proxy = プロキシ { $proxy } 経由
+updates-route-bad = GitHub への経路を使えないため、何も問い合わせていません：{ $reason }
+updates-route-used = 現在使用中
+updates-route-proxy-env = プロキシ { $proxy } 経由（変数から）
+updates-route-proxy-system = プロキシ { $proxy } 経由（システムから）
+updates-route-proxy-account = プロキシ { $proxy } 経由（アカウントの）
+updates-route-proxy-custom = プロキシ { $proxy } 経由（指定のアドレス）
+updates-route-system-none = システムに GitHub 用のプロキシはありません：プロキシなし
+updates-way-auto = 自動
+updates-way-system = システムのプロキシ
+updates-way-account = アカウント経由
+updates-way-direct = プロキシなし
+updates-way-custom = 独自のアドレス
+updates-route-account = アカウント
+updates-route-account-hint = このアカウントの HTTP ポートを使います。アカウントがオンで、プロキシにパスワードがない必要があります。
+updates-route-no-accounts = アカウントがありません
+updates-route-address = アドレス
+updates-route-address-hint = ホストとポートを含む http://、https://、socks5:// または socks5h://。例：socks5h://127.0.0.1:1080
+updates-route-unknown = プロキシが使われているか不明です：{ $reason }
+updates-check = 今すぐ確認
+updates-checking = GitHub に問い合わせ中…
+updates-new = 新しいバージョン：{ $version }
+updates-new-beta = 新しいベータ版：{ $version }
+updates-current = 新しいリリースはありません。
+updates-current-betas = 新しいリリースやベータ版はありません。
+# GitHub says the same if it does not show the repository at all.
+updates-none = GitHub に TailSocks のリリースは表示されていません。
+updates-none-stable = GitHub に TailSocks の安定版リリースは表示されていません。
+updates-limited = GitHub は当面、このアドレスからの問い合わせに応答しません。後でもう一度お試しください。
+updates-limited-until = { $minutes ->
+        [one] GitHub は当面、このアドレスからの問い合わせに応答しません。{ $minutes } 分後にもう一度お試しください。
+       *[other] GitHub は当面、このアドレスからの問い合わせに応答しません。{ $minutes } 分後にもう一度お試しください。
+    }
+updates-refused = GitHub は問い合わせに応答しませんでした。ステータスは { $status } です。
+updates-broken = GitHub の応答が意味をなさないため、新しいバージョンがあるか不明です。
+updates-failed = GitHub に接続できなかったため、新しいバージョンがあるか不明です。
+updates-unknown = 確認に失敗したため、新しいバージョンがあるか不明です。
+updates-unknown-short = あるかどうか不明です
+updates-details = 新機能
+updates-release = 新しいバージョンについて
+updates-later = 後で
+updates-no-notes = このリリースには説明がありません。
+updates-page-hint = リリースのページがブラウザーで開きます。そこから新しいバージョンをダウンロードして、ご自身でインストールしてください。
+updates-page = ページを開く
+updates-skip = このバージョンをスキップ
+updates-close = 閉じる
+updates-skipped = このバージョンは起動時に通知されません
+updates-unskip = 再び通知する
+updates-stop-line = プログラムのファイルを置き換える前にこれを行ってください
+updates-stop = 停止して終了
+updates-stop-hint = 終了だけでは、アカウントとバックグラウンドプログラムが動作し続け、古いファイルが使われたままになります。これですべてを停止します。その後、ファイルを置き換えて新しいバージョンを起動してください：ご自身でオフにしなかったアカウントは、再び起動します。
+updates-stop-offline = バックグラウンドプログラムに接続できないと何も停止できず、アカウントがまだ動作している可能性があります。まず接続を修復してください。

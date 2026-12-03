@@ -1,0 +1,15 @@
+look-icon = Значок приложения
+look-icon-hint = Где-то он меняется сразу, а где-то после следующего запуска TailSocks. Сначала выйдите из приложения через меню в трее: закрытое окно может быть просто скрыто. В Linux с Wayland значок берётся из записи в меню, и он не меняется. Значок самого файла программы тоже остаётся прежним.
+look-icon-fox-sock = Лисий носок
+look-icon-flat-curl = Завиток
+look-icon-line-tail = Контур
+look-icon-pixel-sock = 8-битный носок
+look-icon-pixel-fox = 8-битная лиса
+look-icon-sleepy-fox = Спящая лиса
+look-icon-facet-fox = Гранёная лиса
+look-icon-sock-thief = Похититель носков
+look-icon-mesh-paw = Лапка-сеть
+look-icon-stocking = Чулок
+look-icon-pumpkin = Носок-тыква
+look-icon-knit = Вязка
+look-icon-hex-tile = Шестигранник

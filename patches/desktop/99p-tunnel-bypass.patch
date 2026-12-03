@@ -1,0 +1,500 @@
+--- a/cmd/tailscaled/tailscaled.go
++++ b/cmd/tailscaled/tailscaled.go
+@@ -921,6 +921,7 @@
+ 	androidVPNMode = name == androidVPNTunName
+ 	netstackSubnetRouter := onlyNetstack // but mutated later on some platforms
+ 	netns.SetEnabled(!onlyNetstack && !androidVPNMode)
++	setTunnelBypass(logf, onlyNetstack && !androidVPNMode) // TailSocks desktop: see tunnel_bypass.go
+ 
+ 	if buildfeatures.HasBird && args.birdSocketPath != "" {
+ 		conf.BIRDSocket = args.birdSocketPath
+--- a/net/netns/netns.go
++++ b/net/netns/netns.go
+@@ -92,7 +92,8 @@
+ 		panic("netns.Listener called with nil netMon")
+ 	}
+ 	if disabled.Load() {
+-		return new(net.ListenConfig)
++		// TailSocks desktop: see tunnel_bypass.go.
++		return &net.ListenConfig{Control: tunnelBypassControl(logf, netMon)}
+ 	}
+ 	return &net.ListenConfig{Control: control(logf, netMon)}
+ }
+@@ -119,6 +120,9 @@
+ 		panic("netns.FromDialer called with nil netMon")
+ 	}
+ 	if disabled.Load() {
++		if c := tunnelBypassControl(logf, netMon); c != nil { // TailSocks desktop: see tunnel_bypass.go
++			d.Control = c
++		}
+ 		if wrapDialer != nil {
+ 			return wrapDialer(d)
+ 		}
+--- a/net/netns/unproxied.go
++++ b/net/netns/unproxied.go
+@@ -20,6 +20,8 @@
+ 	d := &net.Dialer{KeepAlive: netknob.PlatformTCPKeepAlive()}
+ 	if !disabled.Load() {
+ 		d.Control = control(logf, netMon)
++	} else {
++		d.Control = tunnelBypassControl(logf, netMon) // see tunnel_bypass.go
+ 	}
+ 	return d
+ }
+--- /dev/null
++++ b/cmd/tailscaled/tunnel_bypass.go
+@@ -0,0 +1,28 @@
++package main
++
++// TailSocks desktop: see net/netns/tunnel_bypass.go.
++
++import (
++	"os"
++
++	"tailscale.com/net/netns"
++	"tailscale.com/types/logger"
++)
++
++// tunnelBypassEnv names the tunnel of the TUN service's "TUN via hev" mode.
++// The layer sets it for the accounts' daemons, which run in
++// userspace-networking mode. While that interface exists their sockets bind
++// to the default route's interface, so they do not enter the tunnel that
++// leads back into their own proxy.
++const tunnelBypassEnv = "TS_TUNNEL_BYPASS"
++
++// setTunnelBypass is called where netns is turned on or off: userspace is
++// whether it is off for userspace-networking mode. Elsewhere netns already
++// binds as upstream does.
++func setTunnelBypass(logf logger.Logf, userspace bool) {
++	tunnel := ""
++	if userspace {
++		tunnel = os.Getenv(tunnelBypassEnv)
++	}
++	netns.SetTunnelBypass(logf, tunnel)
++}
+--- /dev/null
++++ b/cmd/tailscaled/tunnel_bypass_test.go
+@@ -0,0 +1,26 @@
++package main
++
++import (
++	"testing"
++
++	"tailscale.com/net/netns"
++)
++
++func TestSetTunnelBypass(t *testing.T) {
++	defer netns.SetTunnelBypass(t.Logf, "")
++	t.Setenv(tunnelBypassEnv, "tailsocks-hev")
++	setTunnelBypass(t.Logf, true)
++	if got := netns.TunnelBypass(); got != "tailsocks-hev" {
++		t.Errorf("userspace mode with %s: %q", tunnelBypassEnv, got)
++	}
++	// A kernel TUN: netns is on and binds as upstream does.
++	setTunnelBypass(t.Logf, false)
++	if got := netns.TunnelBypass(); got != "" {
++		t.Errorf("TUN mode: %q", got)
++	}
++	t.Setenv(tunnelBypassEnv, "")
++	setTunnelBypass(t.Logf, true)
++	if got := netns.TunnelBypass(); got != "" {
++		t.Errorf("without %s: %q", tunnelBypassEnv, got)
++	}
++}
+--- /dev/null
++++ b/net/netns/tunnel_bypass.go
+@@ -0,0 +1,100 @@
++package netns
++
++// TailSocks desktop: a tailscaled in userspace-networking mode whose own
++// sockets must not enter a TUN that carries its own proxy.
++//
++// In "TUN via hev" mode the TUN service routes the whole system into a tunnel
++// whose far end is this tailscaled's SOCKS5 proxy. Upstream turns netns off in
++// userspace-networking mode, so control, DERP, magicsock's UDP and the rest
++// would follow those routes back into the same proxy: a loop, no connection.
++// The service lets out the sockets that are bound to the interface of the
++// default route (Linux: a rule "oif <interface> lookup main" for each
++// interface; macOS: a default route scoped to that interface; Windows: the
++// default route stays, the tunnel has more specific ones).
++//
++// So, with SetTunnelBypass, netns binds the sockets again while the named
++// tunnel exists, as it does outside userspace mode: macOS and Windows as
++// upstream does, Linux always with SO_BINDTODEVICE and never silently without
++// it (tunnel_bypass_linux.go). Without the tunnel nothing changes: sockets
++// stay unbound as upstream leaves them in this mode, so a proxy account
++// keeps reaching networks behind other interfaces and other VPNs.
++
++import (
++	"errors"
++	"fmt"
++	"net"
++	"strings"
++	"sync/atomic"
++	"syscall"
++
++	"tailscale.com/net/netmon"
++	"tailscale.com/types/logger"
++)
++
++var tunnelBypass atomic.Pointer[string]
++
++// SetTunnelBypass makes the sockets of a process in which netns is off bind
++// to the default route's interface while the interface tunnel exists. An
++// empty name turns it off. Call it before the sockets are made.
++func SetTunnelBypass(logf logger.Logf, tunnel string) {
++	old := TunnelBypass()
++	if tunnel == "" {
++		tunnelBypass.Store(nil)
++	} else {
++		tunnelBypass.Store(&tunnel)
++	}
++	if old != tunnel {
++		logf("netns: tunnel bypass changed from %q to %q", old, tunnel)
++	}
++}
++
++// TunnelBypass is the tunnel of SetTunnelBypass, or "".
++func TunnelBypass() string {
++	if p := tunnelBypass.Load(); p != nil {
++		return *p
++	}
++	return ""
++}
++
++// interfaceExists is asked at each socket, so that it is never stale. The
++// sockets made before the tunnel stay unbound until they are made again.
++var interfaceExists = func(name string) bool {
++	_, err := net.InterfaceByName(name)
++	return err == nil
++}
++
++// bypassControlFor is bypassControl, and something else in tests.
++var bypassControlFor = bypassControl
++
++// tunnelBypassControl is the Control of the sockets while netns is off: nil
++// without SetTunnelBypass.
++func tunnelBypassControl(logf logger.Logf, netMon *netmon.Monitor) func(network, address string, c syscall.RawConn) error {
++	if TunnelBypass() == "" {
++		return nil
++	}
++	bind := bypassControlFor(logf, netMon)
++	return func(network, address string, c syscall.RawConn) error {
++		tunnel := TunnelBypass()
++		if tunnel == "" || !interfaceExists(tunnel) {
++			return nil // as upstream in userspace-networking mode
++		}
++		return bind(network, address, c)
++	}
++}
++
++// bypassInterface chooses the interface to bind to from the default route's
++// one: never loopback, the tunnel itself or a Tailscale interface. Without
++// one there is no connection, with the reason: an unbound socket would loop.
++func bypassInterface(tunnel, def string, err error) (string, error) {
++	switch {
++	case err != nil:
++		return "", fmt.Errorf("no default route outside the tunnel %s: %w", tunnel, err)
++	case def == "":
++		return "", fmt.Errorf("no default route outside the tunnel %s", tunnel)
++	case def == "lo" || def == tunnel || strings.HasPrefix(def, "tailscale"):
++		return "", fmt.Errorf("the default route is on %s, not outside the tunnel %s", def, tunnel)
++	}
++	return def, nil
++}
++
++var errNoBypass = errors.New("netns: this socket cannot be kept out of the tunnel")
+--- /dev/null
++++ b/net/netns/tunnel_bypass_linux.go
+@@ -0,0 +1,44 @@
++//go:build linux && !android
++
++package netns
++
++import (
++	"fmt"
++	"syscall"
++
++	"golang.org/x/sys/unix"
++	"tailscale.com/net/netmon"
++	"tailscale.com/types/logger"
++)
++
++// defaultRouteInterface is the main table's default route: rules of the TUN
++// service send the tunnel's traffic through a table of its own.
++var defaultRouteInterface = netmon.DefaultRouteInterface
++
++// bypassControl binds with SO_BINDTODEVICE, which Linux 5.7 and newer allow
++// without rights. Never SO_MARK, also as root: the TUN service lets out the
++// sockets by their interface, it has no rule for tailscaled's mark. Unlike
++// upstream's controlC a failure is never ignored: the socket would loop.
++func bypassControl(logger.Logf, *netmon.Monitor) func(network, address string, c syscall.RawConn) error {
++	return func(network, address string, c syscall.RawConn) error {
++		if isLocalhost(address) {
++			return nil
++		}
++		tunnel := TunnelBypass()
++		def, err := defaultRouteInterface()
++		ifc, err := bypassInterface(tunnel, def, err)
++		if err != nil {
++			return fmt.Errorf("%w: %v", errNoBypass, err)
++		}
++		var sockErr error
++		if err := c.Control(func(fd uintptr) {
++			sockErr = unix.SetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE, ifc)
++		}); err != nil {
++			return fmt.Errorf("RawConn.Control on %T: %w", c, err)
++		}
++		if sockErr != nil {
++			return fmt.Errorf("%w: binding it to %s (SO_BINDTODEVICE, which needs Linux 5.7 or newer without rights): %v", errNoBypass, ifc, sockErr)
++		}
++		return nil
++	}
++}
+--- /dev/null
++++ b/net/netns/tunnel_bypass_other.go
+@@ -0,0 +1,17 @@
++//go:build !linux || android
++
++package netns
++
++import (
++	"syscall"
++
++	"tailscale.com/net/netmon"
++	"tailscale.com/types/logger"
++)
++
++// bypassControl is upstream's binding: macOS binds to the default route's
++// interface (IP_BOUND_IF), Windows to the default route's interface that is
++// not a Tailscale adapter (IP_UNICAST_IF).
++func bypassControl(logf logger.Logf, netMon *netmon.Monitor) func(network, address string, c syscall.RawConn) error {
++	return control(logf, netMon)
++}
+--- /dev/null
++++ b/net/netns/tunnel_bypass_test.go
+@@ -0,0 +1,125 @@
++package netns
++
++import (
++	"context"
++	"errors"
++	"net"
++	"strings"
++	"syscall"
++	"testing"
++
++	"tailscale.com/net/netmon"
++	"tailscale.com/types/logger"
++)
++
++// fakeBypass stands for the tunnel and the binding.
++func fakeBypass(t *testing.T, tunnelUp *bool, bound *[]string, fail error) {
++	oldExists, oldBind := interfaceExists, bypassControlFor
++	t.Cleanup(func() {
++		interfaceExists, bypassControlFor = oldExists, oldBind
++		SetTunnelBypass(t.Logf, "")
++		SetEnabled(true)
++	})
++	interfaceExists = func(name string) bool { return name == "tailsocks-hev" && *tunnelUp }
++	bypassControlFor = func(logger.Logf, *netmon.Monitor) func(string, string, syscall.RawConn) error {
++		return func(network, address string, c syscall.RawConn) error {
++			*bound = append(*bound, address)
++			return fail
++		}
++	}
++}
++
++func TestTunnelBypassControl(t *testing.T) {
++	var up bool
++	var bound []string
++	fakeBypass(t, &up, &bound, nil)
++	netMon := netmon.NewStatic()
++	SetEnabled(false) // userspace-networking mode
++
++	// Upstream: no Control, and a caller's own stays.
++	own := func(string, string, syscall.RawConn) error { return nil }
++	if d := FromDialer(t.Logf, netMon, &net.Dialer{Control: own}).(*net.Dialer); d.Control == nil {
++		t.Error("without a bypass the dialer's own Control was dropped")
++	}
++	if NewDialer(t.Logf, netMon).(*net.Dialer).Control != nil || Listener(t.Logf, netMon).Control != nil ||
++		NewUnproxiedDialer(t.Logf, netMon).Control != nil {
++		t.Fatal("without a bypass a socket gets a Control")
++	}
++
++	SetTunnelBypass(t.Logf, "tailsocks-hev")
++	controls := map[string]func(string, string, syscall.RawConn) error{
++		"dialer":     NewDialer(t.Logf, netMon).(*net.Dialer).Control,
++		"listener":   Listener(t.Logf, netMon).Control,
++		"unproxied":  NewUnproxiedDialer(t.Logf, netMon).Control,
++		"fromDialer": FromDialer(t.Logf, netMon, &net.Dialer{}).(*net.Dialer).Control,
++	}
++	for name, c := range controls {
++		if c == nil {
++			t.Fatalf("%s: no Control with a bypass", name)
++		}
++		bound = nil
++		up = false
++		if err := c("tcp4", "192.0.2.1:443", nil); err != nil || len(bound) != 0 {
++			t.Errorf("%s without the tunnel: %v, bound %q", name, err, bound)
++		}
++		up = true
++		if err := c("tcp4", "192.0.2.1:443", nil); err != nil || len(bound) != 1 {
++			t.Errorf("%s with the tunnel: %v, bound %q", name, err, bound)
++		}
++	}
++	// It is asked at each socket: the tunnel that goes stops the binding.
++	SetTunnelBypass(t.Logf, "")
++	bound = nil
++	if err := controls["dialer"]("tcp4", "192.0.2.1:443", nil); err != nil || len(bound) != 0 {
++		t.Errorf("after the bypass is off: %v, bound %q", err, bound)
++	}
++}
++
++// A socket that cannot be bound is no connection, not an unbound one.
++func TestTunnelBypassFailureRefuses(t *testing.T) {
++	up := true
++	var bound []string
++	fakeBypass(t, &up, &bound, errNoBypass)
++	SetEnabled(false)
++	SetTunnelBypass(t.Logf, "tailsocks-hev")
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer ln.Close()
++	d := NewDialer(t.Logf, netmon.NewStatic())
++	c, err := d.DialContext(context.Background(), "tcp", ln.Addr().String())
++	if err == nil {
++		c.Close()
++		t.Fatal("connected although the socket could not be bound")
++	}
++	if !errors.Is(err, errNoBypass) || len(bound) != 1 {
++		t.Errorf("error %v, bound %q", err, bound)
++	}
++}
++
++func TestBypassInterface(t *testing.T) {
++	failed := errors.New("no route")
++	for _, tc := range []struct {
++		def  string
++		err  error
++		want string // "" is an error
++	}{
++		{"eth0", nil, "eth0"},
++		{"wlp2s0", nil, "wlp2s0"},
++		{"", nil, ""},
++		{"", failed, ""},
++		{"eth0", failed, ""},
++		{"lo", nil, ""},
++		{"tailsocks-hev", nil, ""},
++		{"tailscale0", nil, ""},
++	} {
++		got, err := bypassInterface("tailsocks-hev", tc.def, tc.err)
++		if got != tc.want || (err == nil) != (tc.want != "") {
++			t.Errorf("%q, %v: %q, %v; want %q", tc.def, tc.err, got, err, tc.want)
++		}
++		if err != nil && !strings.Contains(err.Error(), "tailsocks-hev") {
++			t.Errorf("%q: the reason does not name the tunnel: %v", tc.def, err)
++		}
++	}
++}
+--- /dev/null
++++ b/net/netns/tunnel_bypass_linux_test.go
+@@ -0,0 +1,96 @@
++//go:build linux && !android
++
++package netns
++
++import (
++	"context"
++	"errors"
++	"net"
++	"testing"
++
++	"golang.org/x/sys/unix"
++	"tailscale.com/net/netmon"
++)
++
++func fakeDefaultRoute(t *testing.T, name string, err error) {
++	old := defaultRouteInterface
++	t.Cleanup(func() { defaultRouteInterface = old })
++	defaultRouteInterface = func() (string, error) { return name, err }
++}
++
++// physical is an interface that is up and not loopback, or "".
++func physical(t *testing.T) string {
++	ifs, err := net.Interfaces()
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, i := range ifs {
++		if i.Flags&net.FlagUp != 0 && i.Flags&net.FlagLoopback == 0 {
++			return i.Name
++		}
++	}
++	return ""
++}
++
++func boundTo(t *testing.T, pc net.PacketConn) (dev string, mark int) {
++	rc, err := pc.(*net.UDPConn).SyscallConn()
++	if err != nil {
++		t.Fatal(err)
++	}
++	var e1, e2 error
++	rc.Control(func(fd uintptr) {
++		dev, e1 = unix.GetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE)
++		mark, e2 = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK)
++	})
++	if e1 != nil || e2 != nil {
++		t.Fatal(e1, e2)
++	}
++	return dev, mark
++}
++
++// The listener of magicsock, as the account's daemon makes it.
++func TestTunnelBypassBindsToDevice(t *testing.T) {
++	ifc := physical(t)
++	if ifc == "" {
++		t.Skip("no interface but loopback")
++	}
++	oldExists := interfaceExists
++	t.Cleanup(func() { interfaceExists = oldExists; SetTunnelBypass(t.Logf, ""); SetEnabled(true) })
++	interfaceExists = func(string) bool { return true }
++	fakeDefaultRoute(t, ifc, nil)
++	SetEnabled(false)
++	SetTunnelBypass(t.Logf, "tailsocks-hev")
++
++	pc, err := Listener(t.Logf, netmon.NewStatic()).ListenPacket(context.Background(), "udp4", ":0")
++	if err != nil {
++		// Older than 5.7 without CAP_NET_RAW: a refusal, never an unbound socket.
++		if !errors.Is(err, errNoBypass) {
++			t.Fatalf("not refused with the reason: %v", err)
++		}
++		t.Skipf("SO_BINDTODEVICE is not allowed here: %v", err)
++	}
++	defer pc.Close()
++	dev, mark := boundTo(t, pc)
++	if dev != ifc || mark != 0 {
++		t.Errorf("bound to %q with mark %#x, want %q and no mark", dev, mark, ifc)
++	}
++
++	// Loopback stays unbound: hev's own way to the proxy.
++	lpc, err := Listener(t.Logf, netmon.NewStatic()).ListenPacket(context.Background(), "udp4", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer lpc.Close()
++	if dev, _ := boundTo(t, lpc); dev != "" {
++		t.Errorf("a loopback socket is bound to %q", dev)
++	}
++
++	// No default route outside the tunnel: no socket.
++	fakeDefaultRoute(t, "tailsocks-hev", nil)
++	if pc, err := Listener(t.Logf, netmon.NewStatic()).ListenPacket(context.Background(), "udp4", ":0"); err == nil {
++		pc.Close()
++		t.Error("a socket without a default route outside the tunnel")
++	} else if !errors.Is(err, errNoBypass) {
++		t.Errorf("not refused with the reason: %v", err)
++	}
++}

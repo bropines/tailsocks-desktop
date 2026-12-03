@@ -1,0 +1,65 @@
+# Messages start with "updates-".
+updates-title = 新版本
+updates-on-launch = 启动时检查新版本
+updates-on-launch-not-here-short = 此 TailSocks 不适用，只能用按钮检查
+updates-on-launch-not-here = 此 TailSocks 启动时不检查：它有自己的数据文件夹，启动时无法读取其设置，或者已有另一个在运行。你随时可以用按钮检查。
+updates-kill-switch-short = 因断网开关，只能用按钮检查
+updates-kill-switch = 只要有账号开启了断网开关，TailSocks 启动时就不检查，因为该询问会绕过出口节点。只有在你点击按钮时才会检查。
+updates-betas = 测试版
+updates-betas-hint = 测试版是下一版本在正式发布之前推出的构建，供测试使用。其中某些功能可能无法工作。要退回，请关闭此项，并在下一个稳定版发布后安装它。
+updates-privacy = TailSocks 会询问 GitHub（api.github.com）。GitHub 随后会看到这台电脑的 IP 地址，如果有代理则看到代理的地址。该询问不会经过账号的出口节点，除非该代理就是账号自己的代理。不会下载或安装任何内容。
+updates-route = 通向 GitHub 的路径
+updates-route-hint = 自动：先用 TailSocks 启动时的代理变量，再用系统代理（macOS、Windows、GNOME，能读取时）。不支持代理脚本（PAC）。不可用的路径绝不会改为直接询问。
+updates-route-direct = 不使用代理
+updates-route-proxy = 通过代理 { $proxy }
+updates-route-bad = 通向 GitHub 的路径无法使用，未发出询问：{ $reason }
+updates-route-used = 当前使用
+updates-route-proxy-env = 通过代理 { $proxy }（来自变量）
+updates-route-proxy-system = 通过代理 { $proxy }（来自系统）
+updates-route-proxy-account = 通过代理 { $proxy }（账户的）
+updates-route-proxy-custom = 通过代理 { $proxy }（你的地址）
+updates-route-system-none = 系统没有用于 GitHub 的代理：不使用代理
+updates-way-auto = 自动
+updates-way-system = 系统代理
+updates-way-account = 通过账户
+updates-way-direct = 不使用代理
+updates-way-custom = 自定义地址
+updates-route-account = 账户
+updates-route-account-hint = 使用该账户的 HTTP 端口。账户必须已开启，其代理不能设置密码。
+updates-route-no-accounts = 没有账户
+updates-route-address = 地址
+updates-route-address-hint = 带主机和端口的 http://、https://、socks5:// 或 socks5h://，例如 socks5h://127.0.0.1:1080。
+updates-route-unknown = 不知道是否使用了代理：{ $reason }
+updates-check = 立即检查
+updates-checking = 正在询问 GitHub…
+updates-new = 新版本：{ $version }
+updates-new-beta = 新测试版：{ $version }
+updates-current = 没有更新的正式版。
+updates-current-betas = 没有更新的正式版或测试版。
+# GitHub says the same if it does not show the repository at all.
+updates-none = GitHub 上没有显示 TailSocks 的任何发布版本。
+updates-none-stable = GitHub 上没有显示 TailSocks 的稳定版。
+updates-limited = GitHub 暂时不再应答来自此地址的询问。请稍后再试。
+updates-limited-until = { $minutes ->
+        [one] GitHub 暂时不再应答来自此地址的询问。请在 { $minutes } 分钟后重试。
+       *[other] GitHub 暂时不再应答来自此地址的询问。请在 { $minutes } 分钟后重试。
+    }
+updates-refused = GitHub 没有应答该询问。其状态为 { $status }。
+updates-broken = GitHub 的应答没有意义，因此不知道是否有新版本。
+updates-failed = 无法连接 GitHub，因此不知道是否有新版本。
+updates-unknown = 检查失败，因此不知道是否有新版本。
+updates-unknown-short = 不知道是否有新版本
+updates-details = 新内容
+updates-release = 关于新版本
+updates-later = 以后再说
+updates-no-notes = 此版本没有说明。
+updates-page-hint = 发布页面会在你的浏览器中打开。请从那里自行下载并安装新版本。
+updates-page = 打开页面
+updates-skip = 跳过此版本
+updates-close = 关闭
+updates-skipped = 启动时不会提示此版本
+updates-unskip = 重新提示
+updates-stop-line = 在替换程序文件之前请先这样做
+updates-stop = 停止并退出
+updates-stop-hint = 仅退出会让账号和后台程序继续运行，并继续占用旧文件。此操作会停止一切。然后替换文件并启动新版本：你自己没有关闭的账号会重新启动。
+updates-stop-offline = 没有与后台程序的连接，就无法停止任何内容，账号可能仍在运行。请先修复连接。

@@ -1,0 +1,102 @@
+# Messages start with "settings-".
+settings-save = 저장
+settings-cancel = 취소
+settings-unsaved = 저장되지 않음: { $name }
+settings-saving = 저장하는 중…
+settings-saving-restart = 저장하는 중입니다. 실행 중인 계정이 한 번 다시 시작되며 연결이 끊어집니다.
+settings-failed = 작동하지 않았습니다
+settings-offline = 연결 없음: 마지막으로 알려진 상태입니다
+settings-not-running = 먼저 계정을 시작하세요
+settings-needs-login = 먼저 계정에 로그인하세요
+settings-unknown = 아직 알 수 없음
+
+# The categories, each with its line
+settings-look = 모양
+settings-look-line = 테마: { $theme }
+settings-account = 계정
+settings-connection = 연결
+settings-connection-line = 서브넷, 네트워크, 파일
+settings-protection = 보호
+settings-proxies = 로컬 프록시
+settings-dns = DNS
+settings-dns-line = MagicDNS와 백업 서버
+settings-bypass = 차단 우회
+settings-bypass-line = 로그인용 프록시와 포트
+settings-background = 백그라운드
+settings-background-line = 로그인 시 시작, 알림
+settings-updates = 업데이트
+settings-updates-line = 버전 { $version }
+settings-diagnostics = 진단
+settings-diagnostics-line = 점검, 로그, 재시작
+settings-diagnostics-open = 점검, 로그, 보고서
+settings-tun = TUN(시험용)
+settings-tun-line = 전용 페이지를 엽니다
+
+# Whose settings they are
+settings-whose = 계정:
+settings-no-account = 계정이 없습니다
+settings-no-account-line = 이 설정은 계정에 속합니다.
+settings-add-account = 계정 열기
+
+# The page of the account
+settings-name = 계정 이름
+settings-name-hint = 이 컴퓨터의 TailSocks에서만 표시됩니다.
+settings-hostname = 네트워크에서 이 컴퓨터의 이름
+settings-hostname-hint = 다른 기기에 이 이름이 보입니다. 영문자, 숫자, 하이픈을 사용하세요. 제어 서버가 이름을 바꿀 수 있습니다(예: 이미 사용 중인 경우).
+settings-hostname-empty = 시스템 설정과 동일
+settings-server = 제어 서버
+settings-key = 로그인 만료
+settings-key-days = 남은 일수: { $count }
+settings-key-day = 하루 미만 남음
+settings-key-over = 만료되었습니다
+settings-logout-title = 이 계정에서 로그아웃
+settings-logout-ask = 로그아웃…
+settings-logout = 로그아웃
+settings-logout-hint = 계정은 TailSocks에 남아 있으며 새로 로그인해야 합니다.
+settings-logout-running = 로그아웃하는 중…
+settings-logout-not-running = 먼저 계정을 시작하세요
+settings-logout-unconfirmed = 제어 서버가 로그아웃을 확인하지 않았습니다
+settings-logout-unconfirmed-hint = 이 컴퓨터는 로그아웃되었지만 기기가 서버의 목록에 아직 있을 수 있습니다. 있다면 그곳에서 제거하세요.
+settings-logged-out = 이 계정은 로그인되어 있지 않습니다
+settings-question = “{ $name }”에서 로그아웃할까요?
+settings-question-node = 이 컴퓨터가 이 계정의 네트워크에서 연결이 끊어집니다. 다시 연결하려면 로그인해야 하며 주소가 바뀔 수 있습니다.
+settings-question-proxy = 계정과 프록시 주소는 그대로 남습니다. 로그아웃한 동안 이 프록시를 쓰는 프로그램은 Tailscale 없이 직접 연결합니다. 이를 막으려면 계정을 중지하세요.
+settings-question-reset = 이 계정의 네트워크 설정과 exit node 선택이 초기화됩니다.
+
+# The page of the connection
+settings-routes = 다른 기기의 서브넷 사용
+settings-routes-hint = 이 계정의 프록시를 통해 다른 기기 뒤의 네트워크(예: 집 네트워크)에 접근할 수 있습니다. 해당 기기의 관리자가 허용하는 경우에 한합니다.
+settings-shields = 들어오는 연결 차단
+settings-shields-hint = 다른 기기가 이 계정을 통해 이 컴퓨터로 새 연결을 열 수 없습니다. 이 컴퓨터에서 그 기기로는 계속 연결할 수 있습니다. 이미 열려 있는 연결은 유지됩니다.
+settings-shields-ask = 들어오는 연결을 허용할까요?
+settings-shields-risk = tailnet의 기기가 이 컴퓨터가 제공하는 서비스에 접근할 수 있습니다.
+settings-shields-allow = 들어오는 연결 허용
+trusted-title = 신뢰할 수 있는 네트워크
+trusted-on = 신뢰할 수 있는 네트워크에서 연결 끊기
+trusted-hint = 선택한 네트워크에서는 계정 연결을 끊고, 그 밖에서는 다시 연결합니다. 직접 끊거나 중지한 경우에는 그대로 유지됩니다. 킬 스위치가 있으면 보호된 트래픽은 직접 보내지지 않고 차단됩니다. macOS에서는 Wi-Fi 이름에 위치 권한이 필요할 수 있으며, 없으면 게이트웨이나 인터페이스 네트워크를 사용합니다.
+trusted-current = 현재 네트워크
+trusted-unknown = 네트워크 알 수 없음
+trusted-current-yes = 이 네트워크는 목록에 있고 기능이 켜져 있습니다
+trusted-current-no = 기능이 꺼져 있거나 이 네트워크가 목록에 없습니다
+trusted-add = 추가
+trusted-remove = 삭제
+pac-title = PAC 파일
+pac-on = PAC 파일 사용
+pac-hint = 목록의 도메인과 하위 도메인은 이 계정의 HTTP 프록시를 사용하고, 나머지는 직접 연결합니다. 프록시가 실패해도 선택한 도메인은 직접 연결로 바뀌지 않습니다.
+pac-domains = 도메인
+pac-domains-hint = 쉼표로 구분한 이름. 하위 도메인은 자동으로 포함됩니다.
+pac-cgnat = 100.64.0.0/10 주소 프록시
+pac-cgnat-hint = 이 범위의 tailnet 주소를 포함합니다.
+pac-url = PAC 파일 URL
+pac-url-hint = PAC를 지원하는 프로그램에 이 URL을 붙여 넣으세요. 포트는 이 계정에 고정됩니다.
+pac-copy = 복사
+pac-off = 꺼짐
+pac-open = 실행 중
+pac-starting = 시작 중
+pac-unknown = 상태 알 수 없음
+trusted-source-wifi = Wi-Fi 이름
+trusted-source-gateway = 게이트웨이 MAC
+trusted-source-interface = 인터페이스 네트워크
+pac-tailnet = tailnet 이름 프록시
+pac-tailnet-hint = 이 기기의 현재 이름 접미사를 도메인 목록에 추가합니다. 이름이 바뀌면 목록을 업데이트하세요.
+pac-tailnet-unknown = 접미사 알 수 없음

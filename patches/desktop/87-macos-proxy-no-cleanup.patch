@@ -1,0 +1,93 @@
+--- /dev/null
++++ b/cmd/tailscaled/cleanup_userspace.go
+@@ -0,0 +1,23 @@
++package main
++
++// TailSocks desktop: a proxy must not clean up after TUN on macOS.
++//
++// Upstream cleans up the system's DNS and routes at every start, "in case
++// tailscaled crashed". Since patch 80 every tailscaled of ours uses the same
++// names for them, the proxy accounts too. A tailscaled with userspace
++// networking never sets any of this, so its cleanup can only remove what the
++// tailscaled of the TUN service has set: the resolver in the system's dynamic
++// store and the files in /etc/resolver. With an exit node the system would
++// then ask the network's own DNS server, around the exit node. An ordinary
++// user's process has no right to remove them, but one started by root has,
++// and nothing would show it.
++//
++// So on macOS a start with userspace networking leaves both alone. An
++// explicit --cleanup still does all of it, and so does every start with TUN.
++// Windows has the same rule in cleanup_rules.go. Linux is as upstream.
++
++// skipStartCleanUp reports whether this start must not clean up DNS and
++// routes.
++func skipStartCleanUp(goos, tun string, cleanUpAsked bool) bool {
++	return goos == "darwin" && tun == "userspace-networking" && !cleanUpAsked
++}
+--- /dev/null
++++ b/cmd/tailscaled/cleanup_userspace_test.go
+@@ -0,0 +1,47 @@
++package main
++
++import (
++	"os"
++	"strings"
++	"testing"
++)
++
++func TestSkipStartCleanUp(t *testing.T) {
++	for _, c := range []struct {
++		goos, tun string
++		asked     bool
++		want      bool
++	}{
++		{"darwin", "userspace-networking", false, true},
++		{"darwin", "userspace-networking", true, false}, // --cleanup was asked for
++		{"darwin", "utun", false, false},
++		{"darwin", "utun842", false, false},
++		// A TUN with a fallback may still be a TUN.
++		{"darwin", "utun,userspace-networking", false, false},
++		{"linux", "userspace-networking", false, false},
++		{"windows", "userspace-networking", false, false},
++	} {
++		if got := skipStartCleanUp(c.goos, c.tun, c.asked); got != c.want {
++			t.Errorf("%+v: %v", c, got)
++		}
++	}
++}
++
++// The rule is worth nothing if run does not ask it right before the cleanup.
++func TestStartCleanUpAsksTheRule(t *testing.T) {
++	b, err := os.ReadFile("tailscaled.go")
++	if err != nil {
++		t.Fatal(err)
++	}
++	src := string(b)
++	rule := strings.Index(src, "if !skipStartCleanUp(runtime.GOOS, args.tunname, args.cleanUp) {\n\t\tdns.CleanUp(")
++	if rule < 0 {
++		t.Fatal("run does not ask skipStartCleanUp right before dns.CleanUp")
++	}
++	if strings.Count(src, "dns.CleanUp(") != 1 || strings.Count(src, "router.CleanUp(") != 1 {
++		t.Error("there is a cleanup that the rule does not cover")
++	}
++	if at := strings.Index(src, "router.CleanUp("); at < rule || at > rule+400 {
++		t.Error("router.CleanUp is not inside the rule")
++	}
++}
+--- a/cmd/tailscaled/tailscaled.go
++++ b/cmd/tailscaled/tailscaled.go
+@@ -577,8 +577,12 @@
+ 	// Always clean up, even if we're going to run the server. This covers cases
+ 	// such as when a system was rebooted without shutting down, or tailscaled
+ 	// crashed, and would for example restore system DNS configuration.
+-	dns.CleanUp(logf, netMon, sys.Bus.Get(), sys.HealthTracker.Get(), args.tunname)
+-	router.CleanUp(logf, netMon, args.tunname)
++	// TailSocks desktop: but not where this start can only harm; see
++	// cleanup_userspace.go.
++	if !skipStartCleanUp(runtime.GOOS, args.tunname, args.cleanUp) {
++		dns.CleanUp(logf, netMon, sys.Bus.Get(), sys.HealthTracker.Get(), args.tunname)
++		router.CleanUp(logf, netMon, args.tunname)
++	}
+ 	// If the cleanUp flag was passed, then exit.
+ 	if args.cleanUp {
+ 		return nil

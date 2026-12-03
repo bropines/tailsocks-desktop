@@ -1,0 +1,2 @@
+# The tests compare this file byte by byte.
+*.hujson text eol=lf

@@ -1,0 +1,102 @@
+# Messages start with "settings-".
+settings-save = 保存
+settings-cancel = 取消
+settings-unsaved = 未保存：{ $name }
+settings-saving = 正在保存…
+settings-saving-restart = 正在保存。运行中的账号会重启一次，其连接会中断。
+settings-failed = 操作未成功
+settings-offline = 没有连接：这是最后已知的状态
+settings-not-running = 请先启动账号
+settings-needs-login = 请先登录账号
+settings-unknown = 暂未知
+
+# The categories, each with its line
+settings-look = 外观
+settings-look-line = 主题：{ $theme }
+settings-account = 账号
+settings-connection = 连接
+settings-connection-line = 子网、网络、文件
+settings-protection = 保护
+settings-proxies = 本地代理
+settings-dns = DNS
+settings-dns-line = MagicDNS 和备用服务器
+settings-bypass = 绕过封锁
+settings-bypass-line = 登录所用的代理和端口
+settings-background = 后台
+settings-background-line = 登录时启动、通知
+settings-updates = 更新
+settings-updates-line = 版本 { $version }
+settings-diagnostics = 诊断
+settings-diagnostics-line = 检查、日志、重启
+settings-diagnostics-open = 检查、日志和报告
+settings-tun = TUN（试用）
+settings-tun-line = 打开其专属页面
+
+# Whose settings they are
+settings-whose = 账号：
+settings-no-account = 没有账号
+settings-no-account-line = 这些设置属于某个账号。
+settings-add-account = 打开账号页面
+
+# The page of the account
+settings-name = 账号名称
+settings-name-hint = 只有这台电脑上的 TailSocks 会显示它。
+settings-hostname = 这台电脑在网络中的名称
+settings-hostname-hint = 其他设备会看到此名称。请使用拉丁字母、数字和连字符。协调服务器可能会更改它，例如名称已被占用时。
+settings-hostname-empty = 跟随系统
+settings-server = 协调服务器
+settings-key = 登录到期时间
+settings-key-days = 剩余天数：{ $count }
+settings-key-day = 不到一天
+settings-key-over = 已过期
+settings-logout-title = 退出此账号的登录
+settings-logout-ask = 退出登录…
+settings-logout = 退出登录
+settings-logout-hint = 账号会保留在 TailSocks 中，但需要重新登录。
+settings-logout-running = 正在退出登录…
+settings-logout-not-running = 请先启动账号
+settings-logout-unconfirmed = 协调服务器未确认退出登录
+settings-logout-unconfirmed-hint = 这台电脑已退出登录，但该设备可能仍在服务器的列表中。如果是，请在那里将其移除。
+settings-logged-out = 此账号未登录
+settings-question = 退出“{ $name }”的登录？
+settings-question-node = 这台电脑会与此账号的网络断开。要重新连接，需要登录，其地址也可能改变。
+settings-question-proxy = 账号及其代理地址会保留。退出登录期间，使用此代理的程序会绕过 Tailscale 直接连接。要避免这种情况，请停止账号。
+settings-question-reset = 此账号的网络设置和出口节点的选择会被重置。
+
+# The page of the connection
+settings-routes = 使用其他设备的子网
+settings-routes-hint = 通过此账号的代理，你可以访问其他设备背后的网络，例如你的家庭网络，前提是其管理员允许。
+settings-shields = 阻止传入连接
+settings-shields-hint = 其他设备无法通过此账号向这台电脑打开新连接。你仍然可以连接到它们。已经打开的连接保持不变。
+settings-shields-ask = 允许传入连接？
+settings-shields-risk = 你 tailnet 中的设备可以访问这台电脑提供的服务。
+settings-shields-allow = 允许传入连接
+trusted-title = 受信任的网络
+trusted-on = 在受信任的网络中断开
+trusted-hint = 在所选网络中账户会断开，离开这些网络后重新连接。你自己的断开或停止保持不变。启用终止开关时，受保护的流量会被阻止，而不是直接发送。在 macOS 上，Wi-Fi 名称可能需要定位权限；否则使用网关或接口网络。
+trusted-current = 当前网络
+trusted-unknown = 网络未知
+trusted-current-yes = 此网络在列表中，且功能已开启
+trusted-current-no = 功能已关闭，或此网络不在列表中
+trusted-add = 添加
+trusted-remove = 移除
+pac-title = PAC 文件
+pac-on = 启用 PAC 文件
+pac-hint = 列出的域名及其子域名使用此账户的 HTTP 代理，其他目标直连。代理失败时，所选域名不会改为直连。
+pac-domains = 域名
+pac-domains-hint = 用逗号分隔的名称。子域名会自动包含。
+pac-cgnat = 代理 100.64.0.0/10 地址
+pac-cgnat-hint = 包含此范围内的 tailnet 地址。
+pac-url = PAC 文件网址
+pac-url-hint = 将此网址粘贴到支持 PAC 的程序中。端口固定分配给此账户。
+pac-copy = 复制
+pac-off = 关闭
+pac-open = 运行中
+pac-starting = 正在启动
+pac-unknown = 状态未知
+trusted-source-wifi = Wi-Fi 名称
+trusted-source-gateway = 网关 MAC
+trusted-source-interface = 接口网络
+pac-tailnet = 代理 tailnet 名称
+pac-tailnet-hint = 将此设备当前名称的后缀加入域名列表。名称变化时请更新列表。
+pac-tailnet-unknown = 后缀未知

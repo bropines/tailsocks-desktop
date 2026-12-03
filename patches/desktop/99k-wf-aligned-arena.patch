@@ -1,0 +1,4214 @@
+--- a/go.mod
++++ b/go.mod
+@@ -559,3 +559,6 @@
+ 	github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+ 	github.com/stacklok/frizbee
+ )
++
++// TailSocks: the copy of wf with an aligned arena, see third_party/wf/README.md.
++replace github.com/tailscale/wf => ./third_party/wf
+--- /dev/null
++++ b/third_party/wf/AUTHORS
+@@ -0,0 +1,1 @@
++Tailscale Inc.
+--- /dev/null
++++ b/third_party/wf/LICENSE
+@@ -0,0 +1,27 @@
++Copyright (c) 2021 The Inet.af AUTHORS. All rights reserved.
++
++Redistribution and use in source and binary forms, with or without
++modification, are permitted provided that the following conditions are
++met:
++
++   * Redistributions of source code must retain the above copyright
++notice, this list of conditions and the following disclaimer.
++   * Redistributions in binary form must reproduce the above
++copyright notice, this list of conditions and the following disclaimer
++in the documentation and/or other materials provided with the
++distribution.
++   * Neither the name of Tailscale Inc. nor the names of its
++contributors may be used to endorse or promote products derived from
++this software without specific prior written permission.
++
++THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
++A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
++OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
++SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
++LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+--- /dev/null
++++ b/third_party/wf/README.md
+@@ -0,0 +1,20 @@
++# wf (копия с выравниванием арены)
++
++Копия `github.com/tailscale/wf` версии `v0.0.0-20240214030419-6fbb0a674ee6` (та же, что в `go.mod`
++Tailscale), лицензия BSD в `LICENSE`. `go/go.mod` подключает её через `replace`, ядро — патч
++`patches/desktop/99k-wf-aligned-arena.patch` (там такая же копия в `third_party/wf`).
++
++Взяты только файлы библиотеки и её тест. Не взяты `cmd/wfpcli`, `generators`, `generate.go`, `tooldeps.go`,
++`check_license_headers.sh` и `.github`. Код библиотеки не менялся, кроме:
++
++- `malloc.go`: `arena.Alloc` выравнивает начало и размер каждого куска на размер указателя (8 на amd64 и arm64).
++  Раньше после строки или блока нечётной длины следующая структура лежала по невыровненному адресу. Когда у GC
++  включён write barrier, копирование структуры с указателями туда (`*ret = fwpmFilter0{...}` в `toFilter0`)
++  кончается `throw("bulkBarrierPreWrite: unaligned arguments")`, и процесс падает. `grow()` тоже начинает с
++  выровненного адреса: `LocalAlloc` и так даёт выровненную память, проверка только на всякий случай.
++- `internal/arenaalign`: сама арифметика выравнивания, чтобы её тест шёл на любой ОС.
++- Тесты `malloc_windows_test.go` (только Windows) и `internal/arenaalign/align_test.go`.
++
++`toUint16` ставит длину среза по `len(s)` (байты UTF-8), а не по числу кодов UTF-16. Память это не портит: `copy`
++пишет не больше выделенного, а последний ноль уже есть, потому что `LocalAlloc(LPTR)` обнуляет память и арена
++её не переиспользует. Поэтому это не исправлено.
+--- /dev/null
++++ b/third_party/wf/compose.go
+@@ -0,0 +1,559 @@
++// Copyright (c) 2021 The Inet.Af AUTHORS. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package wf
++
++import (
++	"encoding/binary"
++	"errors"
++	"fmt"
++	"net"
++	"net/netip"
++	"reflect"
++	"unsafe"
++
++	"go4.org/netipx"
++	"golang.org/x/sys/windows"
++)
++
++// toSession0 converts opts into an arena-allocated fwpmSession0.
++func toSession0(a *arena, opts *Options) *fwpmSession0 {
++	ret := (*fwpmSession0)(a.Alloc(unsafe.Sizeof(fwpmSession0{})))
++	*ret = fwpmSession0{
++		DisplayData: fwpmDisplayData0{
++			Name:        toUint16(a, opts.Name),
++			Description: toUint16(a, opts.Description),
++		},
++		TxnWaitTimeoutMillis: uint32(opts.TransactionStartTimeout.Milliseconds()),
++	}
++	if opts.Dynamic {
++		ret.Flags = fwpmSession0FlagDynamic
++	}
++	return ret
++}
++
++// toSublayerEnumTemplate0 returns an arena-allocated
++// fwpmSublayerEnumTemplate0 that filters on the given provider, or
++// all if provider is nil.
++func toSublayerEnumTemplate0(a *arena, provider ProviderID) *fwpmSublayerEnumTemplate0 {
++	ret := (*fwpmSublayerEnumTemplate0)(a.Alloc(unsafe.Sizeof(fwpmSublayerEnumTemplate0{})))
++	ret.ProviderKey = toGUID(a, windows.GUID(provider))
++	return ret
++}
++
++// toSublayer0 converts sl into an arena-allocated fwpmSublayer0.
++func toSublayer0(a *arena, sl *Sublayer) *fwpmSublayer0 {
++	ret := (*fwpmSublayer0)(a.Alloc(unsafe.Sizeof(fwpmSublayer0{})))
++	*ret = fwpmSublayer0{
++		SublayerKey: sl.ID,
++		DisplayData: fwpmDisplayData0{
++			Name:        toUint16(a, sl.Name),
++			Description: toUint16(a, sl.Description),
++		},
++		ProviderKey: toGUID(a, windows.GUID(sl.Provider)),
++		ProviderData: fwpByteBlob{
++			Size: uint32(len(sl.ProviderData)),
++			Data: toBytes(a, sl.ProviderData),
++		},
++		Weight: sl.Weight,
++	}
++	if sl.Persistent {
++		ret.Flags = fwpmSublayerFlagsPersistent
++	}
++
++	return ret
++}
++
++// toProvider0 converts p into an arena-allocated fwpmProvider0.
++func toProvider0(a *arena, p *Provider) *fwpmProvider0 {
++	ret := (*fwpmProvider0)(a.Alloc(unsafe.Sizeof(fwpmProvider0{})))
++	*ret = fwpmProvider0{
++		ProviderKey: p.ID,
++		DisplayData: fwpmDisplayData0{
++			Name:        toUint16(a, p.Name),
++			Description: toUint16(a, p.Description),
++		},
++		ProviderData: fwpByteBlob{
++			Size: uint32(len(p.Data)),
++			Data: toBytes(a, p.Data),
++		},
++		ServiceName: toUint16(a, p.ServiceName),
++	}
++	if p.Persistent {
++		ret.Flags = fwpmProviderFlagsPersistent
++	}
++
++	return ret
++}
++
++// toFilter0 converts r into an arena-allocated fwpmFilter0, using lt
++// as necessary to correctly cast values.
++func toFilter0(a *arena, r *Rule, lt layerTypes) (*fwpmFilter0, error) {
++	conds, err := toCondition0(a, r.Conditions, lt[r.Layer])
++	if err != nil {
++		return nil, err
++	}
++
++	typ, val, err := toValue0(a, r.Weight, typeUint64)
++	if err != nil {
++		return nil, err
++	}
++
++	ret := (*fwpmFilter0)(a.Alloc(unsafe.Sizeof(fwpmFilter0{})))
++	*ret = fwpmFilter0{
++		FilterKey: r.ID,
++		DisplayData: fwpmDisplayData0{
++			Name:        toUint16(a, r.Name),
++			Description: toUint16(a, r.Description),
++		},
++		ProviderKey: toGUID(a, windows.GUID(r.Provider)),
++		ProviderData: fwpByteBlob{
++			Size: uint32(len(r.ProviderData)), // todo: overflow?
++			Data: toBytes(a, r.ProviderData),
++		},
++		LayerKey:    r.Layer,
++		SublayerKey: r.Sublayer,
++		Weight: fwpValue0{
++			Type:  typ,
++			Value: val,
++		},
++		NumFilterConditions: uint32(len(r.Conditions)), // TODO: overflow?
++		FilterConditions:    conds,
++		Action: fwpmAction0{
++			Type: r.Action,
++			GUID: r.Callout,
++		},
++	}
++
++	if r.HardAction {
++		ret.Flags |= fwpmFilterFlagsClearActionRight
++	}
++	if r.PermitIfMissing {
++		ret.Flags |= fwpmFilterFlagsPermitIfCalloutUnregistered
++	}
++	if r.Persistent {
++		ret.Flags |= fwpmFilterFlagsPersistent
++	}
++	if r.BootTime {
++		ret.Flags |= fwpmFilterFlagsBootTime
++	}
++
++	return ret, nil
++}
++
++// toCondition0 converts ms into an arena-allocated
++// fwpmFilterCondition0 array, using lt as necessary to correctly cast
++// values.
++func toCondition0(a *arena, ms []*Match, ft fieldTypes) (array *fwpmFilterCondition0, err error) {
++	if len(ms) == 0 {
++		return nil, nil
++	}
++	array = (*fwpmFilterCondition0)(a.Alloc(uintptr(len(ms)) * unsafe.Sizeof(fwpmFilterCondition0{})))
++
++	var conds []fwpmFilterCondition0
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&conds))
++	sh.Cap = len(ms)
++	sh.Len = len(ms)
++	sh.Data = uintptr(unsafe.Pointer(array))
++
++	for i, m := range ms {
++		c := &conds[i]
++
++		typ, val, err := toValue0(a, m.Value, ft[m.Field])
++		if err != nil {
++			return nil, fmt.Errorf("invalid match %v: %w", m, err)
++		}
++
++		*c = fwpmFilterCondition0{
++			FieldKey:  m.Field,
++			MatchType: m.Op,
++			Value: fwpConditionValue0{
++				Type:  typ,
++				Value: val,
++			},
++		}
++	}
++
++	return array, nil
++}
++
++// toValue0 converts v into the component parts of an fwpValue0 or
++// fwpConditionValue0.
++func toValue0(a *arena, v interface{}, ftype reflect.Type) (typ dataType, val uintptr, err error) {
++	mapErr := func() (dataType, uintptr, error) {
++		return 0, 0, fmt.Errorf("cannot map Go type %T to field type %s", v, ftype)
++	}
++
++	switch ftype {
++	case typeUint8:
++		switch u := v.(type) {
++		case uint8:
++			typ = dataTypeUint8
++			*(*uint8)(unsafe.Pointer(&val)) = u
++		case IPProto:
++			typ = dataTypeUint8
++			*(*uint8)(unsafe.Pointer(&val)) = uint8(u)
++		case Range:
++			r0, err := toRange0(a, u, ftype)
++			if err != nil {
++				return 0, 0, err
++			}
++			typ = dataTypeRange
++			val = uintptr(unsafe.Pointer(r0))
++		default:
++			return mapErr()
++		}
++	case typeUint16:
++		switch u := v.(type) {
++		case uint16:
++			typ = dataTypeUint16
++			*(*uint16)(unsafe.Pointer(&val)) = u
++		case Range:
++			r0, err := toRange0(a, u, ftype)
++			if err != nil {
++				return 0, 0, err
++			}
++			typ = dataTypeRange
++			val = uintptr(unsafe.Pointer(r0))
++		default:
++			return mapErr()
++		}
++	case typeUint32:
++		switch u := v.(type) {
++		case uint32:
++			typ = dataTypeUint32
++			*(*uint32)(unsafe.Pointer(&val)) = u
++		case ConditionFlag:
++			typ = dataTypeUint32
++			*(*uint32)(unsafe.Pointer(&val)) = uint32(u)
++		case Range:
++			r0, err := toRange0(a, u, ftype)
++			if err != nil {
++				return 0, 0, err
++			}
++			typ = dataTypeRange
++			val = uintptr(unsafe.Pointer(r0))
++		default:
++			return mapErr()
++		}
++	case typeUint64:
++		switch u := v.(type) {
++		case uint64:
++			typ = dataTypeUint64
++			p := a.Alloc(unsafe.Sizeof(u))
++			*(*uint64)(p) = u
++			val = uintptr(p)
++		case Range:
++			r0, err := toRange0(a, u, ftype)
++			if err != nil {
++				return 0, 0, err
++			}
++			typ = dataTypeRange
++			val = uintptr(unsafe.Pointer(r0))
++		default:
++			return mapErr()
++		}
++	case typeBytes:
++		switch bb := v.(type) {
++		case []byte:
++			typ = dataTypeByteBlob
++			p := a.Alloc(unsafe.Sizeof(fwpByteBlob{}))
++			*(*fwpByteBlob)(p) = fwpByteBlob{
++				Size: uint32(len(bb)),
++				Data: toBytes(a, bb),
++			}
++			val = uintptr(p)
++		case Range:
++			r0, err := toRange0(a, bb, ftype)
++			if err != nil {
++				return 0, 0, err
++			}
++			typ = dataTypeRange
++			val = uintptr(unsafe.Pointer(r0))
++		default:
++			return mapErr()
++		}
++	case typeString:
++		switch s := v.(type) {
++		case string:
++			bb, l := toBytesFromString(a, s)
++
++			p := a.Alloc(unsafe.Sizeof(fwpByteBlob{}))
++			*(*fwpByteBlob)(p) = fwpByteBlob{
++				Size: uint32(l),
++				Data: bb,
++			}
++			typ = dataTypeByteBlob
++			val = uintptr(p)
++		case Range:
++			r0, err := toRange0(a, s, ftype)
++			if err != nil {
++				return 0, 0, err
++			}
++			typ = dataTypeRange
++			val = uintptr(unsafe.Pointer(r0))
++		default:
++			return mapErr()
++		}
++	case typeSID:
++		typ = dataTypeSID
++		s, ok := v.(*windows.SID)
++		if !ok {
++			return mapErr()
++		}
++		sidLen := windows.GetLengthSid(s)
++		p := a.Alloc(uintptr(sidLen))
++		if err := windows.CopySid(sidLen, (*windows.SID)(p), s); err != nil {
++			return 0, 0, err
++		}
++		val = uintptr(p)
++	case typeArray16:
++		switch bs := v.(type) {
++		case [16]byte:
++			typ = dataTypeByteArray16
++			val = uintptr(unsafe.Pointer(toBytes(a, bs[:])))
++		case Range:
++			r0, err := toRange0(a, bs, ftype)
++			if err != nil {
++				return 0, 0, err
++			}
++			typ = dataTypeRange
++			val = uintptr(unsafe.Pointer(r0))
++		default:
++			return mapErr()
++		}
++	case typeMAC:
++		typ = dataTypeArray6
++		mac, ok := v.(net.HardwareAddr)
++		if !ok {
++			return mapErr()
++		}
++		if len(mac) != 6 {
++			return mapErr() // TODO: better error
++		}
++		val = uintptr(unsafe.Pointer(toBytes(a, mac[:])))
++	case typeIP:
++		switch m := v.(type) {
++		case netip.Addr:
++			if m.Is4() {
++				typ = dataTypeUint32
++				*(*uint32)(unsafe.Pointer(&val)) = u32FromIPv4(m)
++			} else {
++				typ = dataTypeByteArray16
++				b16 := m.As16()
++				val = uintptr(unsafe.Pointer(toBytes(a, b16[:])))
++			}
++		case netip.Prefix:
++			if m.Addr().Is4() {
++				typ = dataTypeV4AddrMask
++				val = uintptr(unsafe.Pointer(toFwpV4AddrAndMask(a, m)))
++			} else {
++				typ = dataTypeV6AddrMask
++				val = uintptr(unsafe.Pointer(toFwpV6AddrAndMask(a, m)))
++			}
++		case netipx.IPRange:
++			if !m.IsValid() {
++				return 0, 0, fmt.Errorf("invalid IPRange %v", m)
++			}
++			r, err := toRange0(a, Range{m.From(), m.To()}, ftype)
++			if err != nil {
++				return 0, 0, err
++			}
++			typ = dataTypeRange
++			val = uintptr(unsafe.Pointer(r))
++		default:
++			return mapErr()
++		}
++	case typeSecurityDescriptor:
++		sd, ok := v.(*windows.SECURITY_DESCRIPTOR)
++		if !ok {
++			return mapErr()
++		}
++		csd, err := toSecurityDescriptor(a, sd)
++		if err != nil {
++			return 0, 0, err
++		}
++
++		// This should be a FWP_BYTE_BLOB pointing to a
++		// SECURITY_DESCRIPTOR struct according to the Win32
++		// Documentation.
++		// https://docs.microsoft.com/en-us/windows/win32/api/fwptypes/ns-fwptypes-fwp_condition_value0
++		p := a.Alloc(unsafe.Sizeof(fwpByteBlob{}))
++		*(*fwpByteBlob)(p) = fwpByteBlob{
++			Size: uint32(sd.Length()),
++			Data: (*uint8)(unsafe.Pointer(csd)),
++		}
++		typ = dataTypeSecurityDescriptor
++		val = uintptr(p)
++	case typeRange:
++		r, ok := v.(Range)
++		if !ok {
++			return mapErr()
++		}
++		r0, err := toRange0(a, r, ftype)
++		if err != nil {
++			return 0, 0, err
++		}
++		typ = dataTypeRange
++		val = uintptr(unsafe.Pointer(r0))
++	default:
++		return mapErr()
++	}
++
++	// TODO: dataTypeTokenInformation
++	// TODO: dataTypeTokenAccessInformation
++
++	return typ, val, nil
++}
++
++// toRange0 converts r into an arena-allocated fwpRange0.
++func toRange0(a *arena, r Range, ftype reflect.Type) (ret *fwpRange0, err error) {
++	if _, ok := r.From.(Range); ok {
++		return nil, errors.New("can't have a Range of Ranges")
++	}
++	if _, ok := r.To.(Range); ok {
++		return nil, errors.New("can't have a Range of Ranges")
++	}
++
++	ftyp, fval, err := toValue0(a, r.From, ftype)
++	if err != nil {
++		return nil, err
++	}
++	ttyp, tval, err := toValue0(a, r.To, ftype)
++	if err != nil {
++		return nil, err
++	}
++	if ftyp != ttyp {
++		return nil, fmt.Errorf("range type mismatch: %T vs. %T", r.From, r.To)
++	}
++	ret = (*fwpRange0)(a.Alloc(unsafe.Sizeof(fwpRange0{})))
++
++	*ret = fwpRange0{
++		From: fwpValue0{
++			Type:  ftyp,
++			Value: fval,
++		},
++		To: fwpValue0{
++			Type:  ttyp,
++			Value: tval,
++		},
++	}
++	return ret, nil
++}
++
++// toUint16 converts s into an arena-allocated, null-terminated UTF-16
++// array pointer.
++func toUint16(a *arena, s string) *uint16 {
++	if len(s) == 0 {
++		return nil
++	}
++
++	n := windows.StringToUTF16(s)
++	ret := a.Alloc(2 * uintptr(len(n)))
++
++	var sl []uint16
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&sl))
++	sh.Cap = len(s)
++	sh.Len = len(s)
++	sh.Data = uintptr(ret)
++
++	copy(sl, n)
++	return (*uint16)(ret)
++}
++
++// toBytes converts bs into an arena-allocated byte array pointer.
++func toBytes(a *arena, bs []byte) *byte {
++	if len(bs) == 0 {
++		return nil
++	}
++
++	ret := a.Alloc(uintptr(len(bs)))
++
++	var sl []byte
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&sl))
++	sh.Cap = len(bs)
++	sh.Len = len(bs)
++	sh.Data = uintptr(ret)
++
++	copy(sl, bs)
++	return (*byte)(ret)
++}
++
++// toBytes converts s into an arena-allocated byte array pointer,
++// containing a utf-16 encoded, null-terminated string.
++func toBytesFromString(a *arena, s string) (*byte, int) {
++	bs := windows.StringToUTF16(s)
++
++	l := 2 * len(bs)
++	ret := a.Alloc(uintptr(l))
++
++	var retSlice []uint16
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&retSlice))
++	sh.Cap = len(bs)
++	sh.Len = len(bs)
++	sh.Data = uintptr(ret)
++	copy(retSlice, bs)
++
++	return (*byte)(ret), l
++}
++
++// toGUID returns an arena-allocated copy of guid.
++func toGUID(a *arena, guid windows.GUID) *windows.GUID {
++	if guid == (windows.GUID{}) {
++		return nil
++	}
++	ret := (*windows.GUID)(a.Alloc(unsafe.Sizeof(guid)))
++	*ret = guid
++	return ret
++}
++
++// toFwpV4AddrAndMask converts pfx into an arena-allocated
++// fwpV4AddrAndMask.
++func toFwpV4AddrAndMask(a *arena, pfx netip.Prefix) *fwpV4AddrAndMask {
++	ret := (*fwpV4AddrAndMask)(a.Alloc(unsafe.Sizeof(fwpV4AddrAndMask{})))
++	ret.Addr = u32FromIPv4(pfx.Masked().Addr())
++	ret.Mask = (^uint32(0)) << (32 - pfx.Bits())
++	return ret
++}
++
++// toFwpV6AddrAndMask converts pfx into an arena-allocated
++// fwpV6AddrAndMask.
++func toFwpV6AddrAndMask(a *arena, pfx netip.Prefix) *fwpV6AddrAndMask {
++	ret := (*fwpV6AddrAndMask)(a.Alloc(unsafe.Sizeof(fwpV6AddrAndMask{})))
++	ret.Addr = pfx.Addr().As16()
++	ret.PrefixLength = uint8(pfx.Bits())
++	return ret
++}
++
++// toSecurityDescriptor returns an arena-allocated copy of s.
++func toSecurityDescriptor(a *arena, s *windows.SECURITY_DESCRIPTOR) (*windows.SECURITY_DESCRIPTOR, error) {
++	s, err := s.ToSelfRelative()
++	if err != nil {
++		return nil, err
++	}
++
++	sl := s.Length()
++	var from []byte
++	sf := (*reflect.SliceHeader)(unsafe.Pointer(&from))
++	sf.Cap = int(sl)
++	sf.Len = int(sl)
++	sf.Data = uintptr(unsafe.Pointer(s))
++
++	p := a.Alloc(uintptr(s.Length()))
++	var to []byte
++	st := (*reflect.SliceHeader)(unsafe.Pointer(&to))
++	st.Cap = int(sl)
++	st.Len = int(sl)
++	st.Data = uintptr(p)
++
++	copy(to, from)
++
++	return (*windows.SECURITY_DESCRIPTOR)(p), nil
++}
++
++// u32FromIPv4 returns ip as a big-endian uint32.
++func u32FromIPv4(ip netip.Addr) uint32 {
++	b4 := ip.As4()
++	return binary.BigEndian.Uint32(b4[:])
++}
+--- /dev/null
++++ b/third_party/wf/firewall.go
+@@ -0,0 +1,757 @@
++// Copyright (c) 2021 The Inet.Af AUTHORS. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package wf
++
++import (
++	"errors"
++	"fmt"
++	"net/netip"
++	"reflect"
++	"time"
++	"unsafe"
++
++	"golang.org/x/sys/windows"
++)
++
++type fieldTypes map[FieldID]reflect.Type
++type layerTypes map[LayerID]fieldTypes
++
++// Session is a connection to the WFP API.
++type Session struct {
++	handle windows.Handle
++	// layerTypes is a map of layer ID -> field ID -> Go type for that field.
++	layerTypes layerTypes
++}
++
++// Options configures a Session.
++type Options struct {
++	// Name is a short name for the session, shown in Windows
++	// administrative tools.
++	Name string
++	// Description is a short description for the session, shown in
++	// Windows administrative tools.
++	Description string
++	// Dynamic, if true, indicates that all objects created during the
++	// session should be removed when the session is closed or the
++	// current process terminates. Dynamic sessions are meant for
++	// adding firewall configuration that should not outlast your
++	// program's execution.
++	Dynamic bool
++	// TransactionStartTimeout is how long the session is willing to
++	// wait to acquire the global transaction lock. If zero, WFP's
++	// default timeout (15 seconds) is used.
++	TransactionStartTimeout time.Duration
++}
++
++// New connects to the WFP API.
++func New(opts *Options) (*Session, error) {
++	if opts == nil {
++		opts = &Options{}
++	}
++
++	var a arena
++	defer a.Dispose()
++
++	s0 := toSession0(&a, opts)
++
++	var handle windows.Handle
++	err := fwpmEngineOpen0(nil, authnServiceWinNT, nil, s0, &handle)
++	if err != nil {
++		return nil, err
++	}
++
++	ret := &Session{
++		handle:     handle,
++		layerTypes: layerTypes{},
++	}
++
++	// Populate the layer type cache.
++	layers, err := ret.Layers()
++	if err != nil {
++		ret.Close()
++		return nil, err
++	}
++	for _, layer := range layers {
++		fields := fieldTypes{}
++		for _, field := range layer.Fields {
++			fields[field.ID] = field.Type
++		}
++		ret.layerTypes[layer.ID] = fields
++	}
++
++	return ret, nil
++}
++
++// Close implements io.Closer.
++func (s *Session) Close() error {
++	if s.handle == 0 {
++		return nil
++	}
++	err := fwpmEngineClose0(s.handle)
++	s.handle = 0
++	return err
++}
++
++// LayerID identifies a WFP layer.
++type LayerID windows.GUID
++
++func (id LayerID) String() string {
++	if s := guidNames[windows.GUID(id)]; s != "" {
++		return s
++	}
++	return windows.GUID(id).String()
++}
++
++// IsZero reports whether id is nil or the zero GUID.
++func (id *LayerID) IsZero() bool {
++	return id == nil || *id == LayerID{}
++}
++
++// ConditionFlag represents special conditions that can be tested.
++type ConditionFlag uint32 // do not change type, used in C calls
++
++const (
++	ConditionFlagIsLoopback             ConditionFlag = 0x00000001
++	ConditionFlagIsIPSecSecured         ConditionFlag = 0x00000002
++	ConditionFlagIsReauthorize          ConditionFlag = 0x00000004
++	ConditionFlagIsWildcardBind         ConditionFlag = 0x00000008
++	ConditionFlagIsRawEndpoint          ConditionFlag = 0x00000010
++	ConditionFlagIsFragmant             ConditionFlag = 0x00000020
++	ConditionFlagIsFragmantGroup        ConditionFlag = 0x00000040
++	ConditionFlagIsIPSecNATTReclassify  ConditionFlag = 0x00000080
++	ConditionFlagIsRequiresALEClassify  ConditionFlag = 0x00000100
++	ConditionFlagIsImplicitBind         ConditionFlag = 0x00000200
++	ConditionFlagIsReassembled          ConditionFlag = 0x00000400
++	ConditionFlagIsNameAppSpecified     ConditionFlag = 0x00004000
++	ConditionFlagIsPromiscuous          ConditionFlag = 0x00008000
++	ConditionFlagIsAuthFW               ConditionFlag = 0x00010000
++	ConditionFlagIsReclassify           ConditionFlag = 0x00020000
++	ConditionFlagIsOutboundPassThru     ConditionFlag = 0x00040000
++	ConditionFlagIsInboundPassThru      ConditionFlag = 0x00080000
++	ConditionFlagIsConnectionRedirected ConditionFlag = 0x00100000
++)
++
++// IPProto represents the protocol being used.
++type IPProto uint8 // do not change type, used in C calls
++
++// From: https://docs.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-socket
++const (
++	IPProtoICMP   IPProto = 1
++	IPProtoICMPV6 IPProto = 58
++	IPProtoTCP    IPProto = 6
++	IPProtoUDP    IPProto = 17
++)
++
++// AppID returns the application ID associated with the provided file.
++func AppID(file string) (string, error) {
++	var a arena
++	defer a.Dispose()
++	fileBytes, _ := toBytesFromString(&a, file)
++	var appID *fwpByteBlob
++	if err := fwpmGetAppIdFromFileName0(fileBytes, &appID); err != nil {
++		return "", err
++	}
++	defer fwpmFreeMemory0((*struct{})(unsafe.Pointer(&appID)))
++	return fromByteBlobToString(appID)
++}
++
++// Layer is a point in the packet processing path where filter rules
++// can be applied.
++type Layer struct {
++	// ID is the unique identifier for this layer.
++	ID LayerID
++	// KernelID is the internal kernel ID for this layer.
++	KernelID uint16
++	// Name is a short descriptive name.
++	Name string
++	// Description is a longer description of the layer's function.
++	Description string
++	// DefaultSublayer is the ID for the default sublayer into which
++	// filter rules are added.
++	DefaultSublayer SublayerID
++	// Fields describes the fields that are available in this layer to
++	// be matched against.
++	Fields []*Field
++}
++
++// FieldID identifies a WFP layer field.
++type FieldID windows.GUID
++
++func (id FieldID) String() string {
++	if s := guidNames[windows.GUID(id)]; s != "" {
++		return s
++	}
++	return windows.GUID(id).String()
++}
++
++// IsZero reports whether id is nil or the zero GUID.
++func (id *FieldID) IsZero() bool {
++	return id == nil || *id == FieldID{}
++}
++
++// Field is a piece of information that a layer makes available to
++// filter rules for matching.
++type Field struct {
++	// ID is the unique identifier for the field.
++	ID FieldID
++	// Type is the type of the field.
++	Type reflect.Type
++}
++
++// TokenAccessInformation represents all the information in a token
++// that is necessary to perform an access check.
++// This type is only present in Layer fields, and cannot be used
++// directly as a value in firewall rules.
++type TokenAccessInformation struct{}
++
++type Range struct {
++	From, To interface{}
++}
++
++// TokenInformation defines a set of security identifiers.
++// This type is only present in Layer fields, and cannot be used
++// directly as a value in firewall rules.
++type TokenInformation struct{}
++
++// Layers returns information on available WFP layers.
++func (s *Session) Layers() ([]*Layer, error) {
++	var enum windows.Handle
++	if err := fwpmLayerCreateEnumHandle0(s.handle, nil, &enum); err != nil {
++		return nil, err
++	}
++	defer fwpmLayerDestroyEnumHandle0(s.handle, enum)
++
++	var ret []*Layer
++
++	for {
++		layers, err := s.getLayerPage(enum)
++		if err != nil {
++			return nil, err
++		}
++		if len(layers) == 0 {
++			return ret, nil
++		}
++		ret = append(ret, layers...)
++	}
++}
++
++func (s *Session) getLayerPage(enum windows.Handle) ([]*Layer, error) {
++	const pageSize = 100
++	var (
++		array **fwpmLayer0
++		num   uint32
++	)
++	if err := fwpmLayerEnum0(s.handle, enum, pageSize, &array, &num); err != nil {
++		return nil, err
++	}
++	if num == 0 {
++		return nil, nil
++	}
++	defer fwpmFreeMemory0((*struct{})(unsafe.Pointer(&array)))
++
++	return fromLayer0(array, num)
++}
++
++// SublayerID identifies a WFP sublayer.
++type SublayerID windows.GUID
++
++func (id SublayerID) String() string {
++	if s := guidNames[windows.GUID(id)]; s != "" {
++		return s
++	}
++	return windows.GUID(id).String()
++}
++
++// IsZero reports whether id is nil or the zero GUID.
++func (id *SublayerID) IsZero() bool {
++	return id == nil || *id == SublayerID{}
++}
++
++// A Sublayer is a container for filtering rules.
++type Sublayer struct {
++	// ID is the unique identifier for this sublayer.
++	ID SublayerID
++	// Name is a short descriptive name.
++	Name string
++	// Description is a longer description of the Sublayer.
++	Description string
++	// Persistent indicates whether the sublayer is preserved across
++	// restarts of the filtering engine.
++	Persistent bool
++	// Provider optionally identifies the Provider that manages this
++	// sublayer.
++	Provider ProviderID
++	// ProviderData is optional opaque data that can be held on behalf
++	// of the Provider.
++	ProviderData []byte
++	// Weight specifies the priority of this sublayer relative to
++	// other sublayers. Higher-weighted sublayers are invoked first.
++	Weight uint16
++}
++
++// Sublayers returns available Sublayers. If providers are given,
++// returns only sublayers registered to those providers.
++func (s *Session) Sublayers(providers ...ProviderID) ([]*Sublayer, error) {
++	if len(providers) == 0 {
++		// Do one lookup with a zero provider, which returns all
++		// sublayers.
++		providers = []ProviderID{ProviderID{}}
++	}
++
++	var ret []*Sublayer
++	for _, provider := range providers {
++		sls, err := s.getOneProvider(provider)
++		if err != nil {
++			return nil, err
++		}
++		ret = append(ret, sls...)
++	}
++
++	return ret, nil
++}
++
++func (s *Session) getOneProvider(provider ProviderID) ([]*Sublayer, error) {
++	var a arena
++	defer a.Dispose()
++
++	tpl := toSublayerEnumTemplate0(&a, provider)
++
++	var enum windows.Handle
++	if err := fwpmSubLayerCreateEnumHandle0(s.handle, tpl, &enum); err != nil {
++		return nil, err
++	}
++	defer fwpmSubLayerDestroyEnumHandle0(s.handle, enum)
++
++	var ret []*Sublayer
++
++	for {
++		sublayers, err := s.getSublayerPage(enum)
++		if err != nil {
++			return nil, err
++		}
++		if len(sublayers) == 0 {
++			return ret, nil
++		}
++		ret = append(ret, sublayers...)
++	}
++}
++
++func (s *Session) getSublayerPage(enum windows.Handle) ([]*Sublayer, error) {
++	const pageSize = 100
++	var (
++		array **fwpmSublayer0
++		num   uint32
++	)
++	if err := fwpmSubLayerEnum0(s.handle, enum, pageSize, &array, &num); err != nil {
++		return nil, err
++	}
++	if num == 0 {
++		return nil, nil
++	}
++	defer fwpmFreeMemory0((*struct{})(unsafe.Pointer(&array)))
++
++	return fromSublayer0(array, num), nil
++}
++
++// AddSublayer creates a new Sublayer.
++func (s *Session) AddSublayer(sl *Sublayer) error {
++	// the WFP API accepts zero GUIDs and interprets it as "give me a
++	// random GUID". However, we can't get that GUID back out, so it
++	// would be pointless to make such a request. Stop it here.
++	if sl.ID.IsZero() {
++		return errors.New("Sublayer.ID cannot be zero")
++	}
++
++	var a arena
++	defer a.Dispose()
++
++	sl0 := toSublayer0(&a, sl)
++	return fwpmSubLayerAdd0(s.handle, sl0, nil) // TODO: security descriptor
++}
++
++// DeleteSublayer deletes the Sublayer whose GUID is id.
++func (s *Session) DeleteSublayer(id SublayerID) error {
++	if id.IsZero() {
++		return errors.New("GUID cannot be zero")
++	}
++
++	return fwpmSubLayerDeleteByKey0(s.handle, &id)
++}
++
++// ProviderID identifies a WFP provider.
++type ProviderID windows.GUID
++
++func (id ProviderID) String() string {
++	if s := guidNames[windows.GUID(id)]; s != "" {
++		return s
++	}
++	return windows.GUID(id).String()
++}
++
++// IsZero reports whether id is nil or the zero GUID.
++func (id *ProviderID) IsZero() bool {
++	return id == nil || *id == ProviderID{}
++}
++
++// A Provider is an entity that owns sublayers and filtering rules.
++type Provider struct {
++	// ID is the unique identifier for this provider.
++	ID ProviderID
++	// Name is a short descriptive name.
++	Name string
++	// Description is a longer description of the provider.
++	Description string
++	// Persistent indicates whether the provider is preserved across
++	// restarts of the filtering engine.
++	Persistent bool
++	// Data is optional opaque data that can be held on behalf of the
++	// Provider.
++	Data []byte
++	// ServiceName is an optional Windows service name. If present,
++	// the rules owned by this Provider are only activated when the
++	// service is active.
++	ServiceName string
++
++	// Disabled indicates whether the rules owned by this Provider are
++	// disabled due to its associated service being
++	// disabled. Read-only, ignored on Provider creation.
++	Disabled bool
++}
++
++func (s *Session) Providers() ([]*Provider, error) {
++	var enum windows.Handle
++	if err := fwpmProviderCreateEnumHandle0(s.handle, nil, &enum); err != nil {
++		return nil, err
++	}
++	defer fwpmProviderDestroyEnumHandle0(s.handle, enum)
++
++	var ret []*Provider
++
++	for {
++		providers, err := s.getProviderPage(enum)
++		if err != nil {
++			return nil, err
++		}
++		if len(providers) == 0 {
++			return ret, nil
++		}
++		ret = append(ret, providers...)
++	}
++}
++
++func (s *Session) getProviderPage(enum windows.Handle) ([]*Provider, error) {
++	const pageSize = 100
++	var (
++		array **fwpmProvider0
++		num   uint32
++	)
++	if err := fwpmProviderEnum0(s.handle, enum, pageSize, &array, &num); err != nil {
++		return nil, err
++	}
++	if num == 0 {
++		return nil, nil
++	}
++	defer fwpmFreeMemory0((*struct{})(unsafe.Pointer(&array)))
++
++	return fromProvider0(array, num), nil
++}
++
++// AddProvider creates a new provider.
++func (s *Session) AddProvider(p *Provider) error {
++	if p.ID.IsZero() {
++		return errors.New("Provider.ID cannot be zero")
++	}
++
++	var a arena
++	defer a.Dispose()
++
++	p0 := toProvider0(&a, p)
++
++	return fwpmProviderAdd0(s.handle, p0, nil)
++}
++
++// DeleteProvider deletes the Provider whose GUID is id. A provider
++// can only be deleted once all the resources it owns have been
++// deleted.
++func (s *Session) DeleteProvider(id ProviderID) error {
++	if id.IsZero() {
++		return errors.New("GUID cannot be zero")
++	}
++
++	return fwpmProviderDeleteByKey0(s.handle, &id)
++}
++
++// MatchType is the operator to use when testing a field in a Match.
++type MatchType uint32 // do not change type, used in C calls
++
++const (
++	MatchTypeEqual MatchType = iota
++	MatchTypeGreater
++	MatchTypeLess
++	MatchTypeGreaterOrEqual
++	MatchTypeLessOrEqual
++	MatchTypeRange // true if the field value is within the Range.
++	MatchTypeFlagsAllSet
++	MatchTypeFlagsAnySet
++	MatchTypeFlagsNoneSet
++	MatchTypeEqualCaseInsensitive // only valid on strings, no string fields exist
++	MatchTypeNotEqual
++	MatchTypePrefix    // TODO: not well documented. Is this prefix.Contains(ip) ?
++	MatchTypeNotPrefix // TODO: see above.
++)
++
++var mtStr = map[MatchType]string{
++	MatchTypeEqual:                "==",
++	MatchTypeGreater:              ">",
++	MatchTypeLess:                 "<",
++	MatchTypeGreaterOrEqual:       ">=",
++	MatchTypeLessOrEqual:          "<=",
++	MatchTypeRange:                "in",
++	MatchTypeFlagsAllSet:          "F[all]",
++	MatchTypeFlagsAnySet:          "F[any]",
++	MatchTypeFlagsNoneSet:         "F[none]",
++	MatchTypeEqualCaseInsensitive: "i==",
++	MatchTypeNotEqual:             "!=",
++	MatchTypePrefix:               "pfx",
++	MatchTypeNotPrefix:            "!pfx",
++}
++
++func (m MatchType) String() string {
++	return mtStr[m]
++}
++
++// Match is a matching test that gets run against a layer's field.
++type Match struct {
++	Field FieldID
++	Op    MatchType
++	Value interface{}
++}
++
++func (m Match) String() string {
++	return fmt.Sprintf("%s %s %v (%T)", m.Field, m.Op, m.Value, m.Value)
++}
++
++// Action is an action the filtering engine can execute.
++type Action uint32
++
++const (
++	// ActionBlock blocks a packet or session.
++	ActionBlock Action = 0x1001
++	// ActionPermit permits a packet or session.
++	ActionPermit Action = 0x1002
++	// ActionCalloutTerminating invokes a callout that must return a
++	// permit or block verdict.
++	ActionCalloutTerminating Action = 0x5003
++	// ActionCalloutInspection invokes a callout that is expected to
++	// not return a verdict (i.e. a read-only callout).
++	ActionCalloutInspection Action = 0x6004
++	// ActionCalloutUnknown invokes a callout that may return a permit
++	// or block verdict.
++	ActionCalloutUnknown Action = 0x4005
++)
++
++// RuleID identifies a WFP filtering rule.
++type RuleID windows.GUID
++
++func (id RuleID) String() string {
++	if s := guidNames[windows.GUID(id)]; s != "" {
++		return s
++	}
++	return windows.GUID(id).String()
++}
++
++// IsZero reports whether id is nil or the zero GUID.
++func (id *RuleID) IsZero() bool {
++	return id == nil || *id == RuleID{}
++}
++
++// CalloutID identifies a WFP callout function.
++type CalloutID windows.GUID
++
++func (id CalloutID) String() string {
++	if s := guidNames[windows.GUID(id)]; s != "" {
++		return s
++	}
++	return windows.GUID(id).String()
++}
++
++// IsZero reports whether id is nil or the zero GUID.
++func (id *CalloutID) IsZero() bool {
++	return id == nil || *id == CalloutID{}
++}
++
++// A Rule is an action to take on packets that match a set of
++// conditions.
++type Rule struct {
++	// ID is the unique identifier for this rule.
++	ID RuleID
++	// KernelID is the kernel ID for this rule.
++	KernelID uint64
++	// Name is a short descriptive name.
++	Name string
++	// Description is a longer description of the rule.
++	Description string
++	// Layer is the ID of the layer in which the rule runs.
++	Layer LayerID
++	// Sublayer is the ID of the sublayer in which the rule runs.
++	Sublayer SublayerID
++	// Weight is the priority of the rule relative to other rules in
++	// its sublayer.
++	Weight uint64
++	// Conditions are the tests which must pass for this rule to apply
++	// to a packet.
++	Conditions []*Match
++	// Action is the action to take on matching packets.
++	Action Action
++	// Callout is the ID of the callout to invoke. Only valid if
++	// Action is ActionCalloutTerminating, ActionCalloutInspection, or
++	// ActionCalloutUnknown.
++	Callout CalloutID
++	// PermitIfMissing, if set, indicates that a callout action to a
++	// callout ID that isn't registered should be translated into an
++	// ActionPermit, rather than an ActionBlock. Only relevant if
++	// Action is ActionCalloutTerminating or ActionCalloutUnknown.
++	PermitIfMissing bool
++	// HardAction, if set, indicates that the action type is hard and cannot
++	// be overridden except by a Veto.
++	HardAction bool
++
++	// Persistent indicates whether the rule is preserved across
++	// restarts of the filtering engine.
++	Persistent bool
++	// BootTime indicates that this rule applies only during early
++	// boot, before the filtering engine fully starts and hands off to
++	// the normal runtime rules.
++	BootTime bool
++
++	// Provider optionally identifies the Provider that manages this
++	// rule.
++	Provider ProviderID
++	// ProviderData is optional opaque data that can be held on behalf
++	// of the Provider.
++	ProviderData []byte
++
++	// Disabled indicates whether the rule is currently disabled due
++	// to its provider being associated with an inactive Windows
++	// service. See Provider.ServiceName for details.
++	Disabled bool
++}
++
++// TODO: figure out what currently unexposed flags do: Indexed
++// TODO: figure out what ProviderContextKey is about. MSDN doesn't explain what contexts are.
++
++func (s *Session) Rules() ([]*Rule, error) { // TODO: support filter settings
++	var enum windows.Handle
++	if err := fwpmFilterCreateEnumHandle0(s.handle, nil, &enum); err != nil {
++		return nil, err
++	}
++	defer fwpmFilterDestroyEnumHandle0(s.handle, enum)
++
++	var ret []*Rule
++
++	for {
++		rules, err := s.getRulePage(enum)
++		if err != nil {
++			return nil, err
++		}
++		if len(rules) == 0 {
++			return ret, nil
++		}
++		ret = append(ret, rules...)
++	}
++}
++
++func (s *Session) getRulePage(enum windows.Handle) ([]*Rule, error) {
++	const pageSize = 100
++	var (
++		array **fwpmFilter0
++		num   uint32
++	)
++	if err := fwpmFilterEnum0(s.handle, enum, pageSize, &array, &num); err != nil {
++		return nil, err
++	}
++	if num == 0 {
++		return nil, nil
++	}
++	defer fwpmFreeMemory0((*struct{})(unsafe.Pointer(&array)))
++
++	return fromFilter0(array, num, s.layerTypes)
++}
++
++func (s *Session) AddRule(r *Rule) error {
++	if r.ID.IsZero() {
++		return errors.New("Provider.ID cannot be zero")
++	}
++
++	var a arena
++	defer a.Dispose()
++
++	f, err := toFilter0(&a, r, s.layerTypes)
++	if err != nil {
++		return err
++	}
++	if err := fwpmFilterAdd0(s.handle, f, nil, &f.FilterID); err != nil {
++		return err
++	}
++
++	return nil
++}
++
++func (s *Session) DeleteRule(id RuleID) error {
++	if id.IsZero() {
++		return errors.New("GUID cannot be zero")
++	}
++
++	return fwpmFilterDeleteByKey0(s.handle, &id)
++}
++
++type DropEvent struct {
++	Timestamp  time.Time
++	IPProtocol uint8
++	LocalAddr  netip.AddrPort
++	RemoteAddr netip.AddrPort
++	AppID      string
++
++	LayerID  uint16
++	FilterID uint64
++}
++
++func (s *Session) DropEvents() ([]*DropEvent, error) {
++	var enum windows.Handle
++	if err := fwpmNetEventCreateEnumHandle0(s.handle, nil, &enum); err != nil {
++		return nil, err
++	}
++	defer fwpmNetEventDestroyEnumHandle0(s.handle, enum)
++
++	var ret []*DropEvent
++
++	for {
++		events, err := s.getEventPage(enum)
++		if err != nil {
++			return nil, err
++		}
++		if len(events) == 0 {
++			return ret, nil
++		}
++		ret = append(ret, events...)
++	}
++}
++
++func (s *Session) getEventPage(enum windows.Handle) ([]*DropEvent, error) {
++	const pageSize = 100
++	var (
++		array **fwpmNetEvent1
++		num   uint32
++	)
++	if err := fwpmNetEventEnum1(s.handle, enum, pageSize, &array, &num); err != nil {
++		return nil, err
++	}
++	if num == 0 {
++		return nil, nil
++	}
++	defer fwpmFreeMemory0((*struct{})(unsafe.Pointer(&array)))
++
++	return fromNetEvent1(array, num)
++}
+--- /dev/null
++++ b/third_party/wf/firewall_test.go
+@@ -0,0 +1,306 @@
++// Copyright (c) 2021 The Inet.Af AUTHORS. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package wf
++
++import (
++	"os"
++	"sort"
++	"testing"
++	"time"
++
++	"github.com/google/go-cmp/cmp"
++	"golang.org/x/sys/windows"
++)
++
++func skipIfUnprivileged(t *testing.T) {
++	if !windows.GetCurrentProcessToken().IsElevated() {
++		if os.Getenv("CI") != "" {
++			t.Fatal("test requires admin privileges")
++		}
++		t.Skipf("skipping test that requires admin privileges")
++	}
++}
++
++func TestSession(t *testing.T) {
++	skipIfUnprivileged(t)
++
++	tests := []struct {
++		name string
++		opts *Options
++	}{
++		{
++			name: "nil",
++			opts: nil,
++		},
++		{
++			name: "name_only",
++			opts: &Options{
++				Name: "test",
++			},
++		},
++		{
++			name: "name_and_desc",
++			opts: &Options{
++				Name:        "test2",
++				Description: "unit test session",
++			},
++		},
++		{
++			name: "dynamic",
++			opts: &Options{
++				Name:    "test2",
++				Dynamic: true,
++			},
++		},
++		{
++			name: "tx_timeout",
++			opts: &Options{
++				Name:                    "test2",
++				TransactionStartTimeout: 5 * time.Minute,
++			},
++		},
++	}
++
++	for _, test := range tests {
++		t.Run(test.name, func(t *testing.T) {
++			sess, err := New(test.opts)
++			if err != nil {
++				t.Fatalf("failed to open session: %v", err)
++			}
++			if err := sess.Close(); err != nil {
++				t.Errorf("closing session: %v", err)
++			}
++		})
++	}
++}
++
++func TestLayers(t *testing.T) {
++	skipIfUnprivileged(t)
++
++	s, err := New(nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer s.Close()
++
++	layers, err := s.Layers()
++	if err != nil {
++		t.Fatalf("getting layers: %v", err)
++	}
++
++	// Try to find a couple of the well-known layers that Windows
++	// should definitely have.
++	wantLayers := map[LayerID]*Layer{
++		LayerALEAuthRecvAcceptV4: {
++			ID:              LayerALEAuthRecvAcceptV4,
++			KernelID:        44,
++			Name:            "ALE Receive/Accept v4 Layer",
++			DefaultSublayer: guidSublayerUniversal,
++			Fields: []*Field{
++				{FieldALEAppID, typeString},
++				{FieldALENAPContext, typeUint32},
++				{FieldALEPackageID, typeSID},
++				{FieldALERemoteMachineID, typeSecurityDescriptor},
++				{FieldALERemoteUserID, typeSecurityDescriptor},
++				{FieldALESecurityAttributeFqbnValue, typeBytes},
++				{FieldALESioFirewallSystemPort, typeUint32},
++				{FieldALEUserID, typeSecurityDescriptor},
++				{FieldArrivalInterfaceIndex, typeUint32},
++				{FieldArrivalInterfaceType, typeUint32},
++				{FieldArrivalTunnelType, typeUint32},
++				{FieldBitmapIPLocalAddress, typeBitmapIndex},
++				{FieldBitmapIPLocalPort, typeBitmapIndex},
++				{FieldBitmapIPRemoteAddress, typeBitmapIndex},
++				{FieldBitmapIPRemotePort, typeBitmapIndex},
++				{FieldCompartmentID, typeUint32},
++				{FieldCurrentProfileID, typeUint32},
++				{FieldFlags, typeUint32},
++				{FieldInterfaceIndex, typeUint32},
++				{FieldInterfaceQuarantineEpoch, typeUint64},
++				{FieldInterfaceType, typeUint32},
++				{FieldIPArrivalInterface, typeUint64},
++				{FieldIPLocalAddress, typeIP},
++				{FieldIPLocalAddressType, typeUint8},
++				{FieldIPLocalInterface, typeUint64},
++				{FieldIPLocalPort, typeUint16},
++				{FieldIPNexthopInterface, typeUint64},
++				{FieldIPProtocol, typeUint8},
++				{FieldIPRemoteAddress, typeIP},
++				{FieldIPRemotePort, typeUint16},
++				{FieldNexthopInterfaceIndex, typeUint32},
++				{FieldNexthopInterfaceType, typeUint32},
++				{FieldNexthopSubInterfaceIndex, typeUint32},
++				{FieldNexthopTunnelType, typeUint32},
++				{FieldOriginalICMPType, typeUint16},
++				{FieldOriginalProfileID, typeUint32},
++				{FieldReauthorizeReason, typeUint32},
++				{FieldSubInterfaceIndex, typeUint32},
++				{FieldTunnelType, typeUint32},
++			},
++		},
++		LayerStreamV4Discard: {
++			ID:              LayerStreamV4Discard,
++			KernelID:        21,
++			Name:            "Stream v4 Discard Layer",
++			DefaultSublayer: guidSublayerUniversal,
++			Fields: []*Field{
++				{FieldCompartmentID, typeUint32},
++				{FieldDirection, typeUint32},
++				{FieldFlags, typeUint32},
++				{FieldIPLocalAddress, typeIP},
++				{FieldIPLocalAddressType, typeUint8},
++				{FieldIPLocalPort, typeUint16},
++				{FieldIPRemoteAddress, typeIP},
++				{FieldIPRemotePort, typeUint16},
++			},
++		},
++	}
++
++	for guid, want := range wantLayers {
++		found := false
++		for _, got := range layers {
++			if got.ID != guid {
++				continue
++			}
++			found = true
++			sort.Slice(got.Fields, func(i, j int) bool {
++				return got.Fields[i].ID.String() < got.Fields[j].ID.String()
++			})
++			fieldCmp := func(a, b *Field) bool {
++				return a.ID == b.ID && a.Type == b.Type
++			}
++			if diff := cmp.Diff(got, want, cmp.Comparer(fieldCmp)); diff != "" {
++				t.Errorf("unexpected layer def (-got+want):\n%s", diff)
++			}
++			break
++		}
++		if !found {
++			t.Errorf("layer %s (%s) not found", guid, windows.GUID(guid))
++		}
++	}
++}
++
++func TestSublayers(t *testing.T) {
++	skipIfUnprivileged(t)
++
++	s, err := New(&Options{
++		Dynamic: true,
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer s.Close()
++
++	guid, err := windows.GenerateGUID()
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	sl := &Sublayer{
++		ID:           SublayerID(guid),
++		Name:         "test sublayer",
++		Description:  "a test sublayer",
++		ProviderData: []byte("byte blob"),
++		Weight:       0x4242,
++	}
++	if err := s.AddSublayer(sl); err != nil {
++		t.Fatalf("add sublayer failed: %v", err)
++	}
++
++	sublayers, err := s.Sublayers(ProviderID{})
++	if err != nil {
++		t.Fatalf("get sublayers failed: %v", err)
++	}
++
++	found := false
++	for _, got := range sublayers {
++		if got.ID != sl.ID {
++			continue
++		}
++		found = true
++		if diff := cmp.Diff(got, sl); diff != "" {
++			t.Fatalf("sublayer is wrong (-got+want):\n%s", diff)
++		}
++		break
++	}
++	if !found {
++		t.Fatal("sublayer added but not found")
++	}
++
++	if err := s.DeleteSublayer(sl.ID); err != nil {
++		t.Fatalf("delete sublayer failed: %v", err)
++	}
++
++	sublayers, err = s.Sublayers(ProviderID{})
++	if err != nil {
++		t.Fatalf("get sublayers failed: %v", err)
++	}
++	for _, got := range sublayers {
++		if got.ID == sl.ID {
++			t.Fatalf("deleted sublayer but it's still there: %#v", got)
++		}
++	}
++}
++
++func TestProviders(t *testing.T) {
++	skipIfUnprivileged(t)
++
++	s, err := New(&Options{
++		Dynamic: true,
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer s.Close()
++
++	guid, err := windows.GenerateGUID()
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	p := &Provider{
++		ID:          ProviderID(guid),
++		Name:        "test provider",
++		Description: "a test provider",
++		Data:        []byte("byte blob"),
++	}
++	if err := s.AddProvider(p); err != nil {
++		t.Fatalf("add provider failed: %v", err)
++	}
++
++	providers, err := s.Providers()
++	if err != nil {
++		t.Fatalf("get providers failed: %v", err)
++	}
++
++	found := false
++	for _, got := range providers {
++		if got.ID != p.ID {
++			continue
++		}
++		found = true
++		if diff := cmp.Diff(got, p); diff != "" {
++			t.Fatalf("provider is wrong (-got+want):\n%s", diff)
++		}
++		break
++	}
++	if !found {
++		t.Fatal("provider added but not found")
++	}
++
++	if err := s.DeleteProvider(p.ID); err != nil {
++		t.Fatalf("delete provider failed: %v", err)
++	}
++
++	providers, err = s.Providers()
++	if err != nil {
++		t.Fatalf("get providers failed: %v", err)
++	}
++	for _, got := range providers {
++		if got.ID == p.ID {
++			t.Fatalf("deleted provider but it's still there: %#v", got)
++		}
++	}
++}
+--- /dev/null
++++ b/third_party/wf/go.mod
+@@ -0,0 +1,19 @@
++module github.com/tailscale/wf
++
++go 1.18
++
++require (
++	github.com/google/go-cmp v0.5.5
++	github.com/peterbourgon/ff/v3 v3.0.0
++	go4.org/netipx v0.0.0-20220725152314-7e7bdc8411bf
++	golang.org/x/sys v0.0.0-20211019181941-9d821ace8654
++	honnef.co/go/tools v0.3.2
++)
++
++require (
++	github.com/BurntSushi/toml v0.4.1 // indirect
++	golang.org/x/exp/typeparams v0.0.0-20220218215828-6cf2b201936e // indirect
++	golang.org/x/mod v0.6.0-dev.0.20220419223038-86c51ed26bb4 // indirect
++	golang.org/x/tools v0.1.11-0.20220513221640-090b14e8501f // indirect
++	golang.org/x/xerrors v0.0.0-20200804184101-5ec99f83aff1 // indirect
++)
+--- /dev/null
++++ b/third_party/wf/go.sum
+@@ -0,0 +1,28 @@
++github.com/BurntSushi/toml v0.3.1/go.mod h1:xHWCNGjB5oqiDr8zfno3MHue2Ht5sIBksp03qcyfWMU=
++github.com/BurntSushi/toml v0.4.1 h1:GaI7EiDXDRfa8VshkTj7Fym7ha+y8/XxIgD2okUIjLw=
++github.com/BurntSushi/toml v0.4.1/go.mod h1:CxXYINrC8qIiEnFrOxCa7Jy5BFHlXnUU2pbicEuybxQ=
++github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
++github.com/google/go-cmp v0.5.5 h1:Khx7svrCpmxxtHBq5j2mp/xVjsi8hQMfNLvJFAlrGgU=
++github.com/google/go-cmp v0.5.5/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/gNBxE=
++github.com/pelletier/go-toml v1.6.0/go.mod h1:5N711Q9dKgbdkxHL+MEfF31hpT7l0S0s/t2kKREewys=
++github.com/peterbourgon/ff/v3 v3.0.0 h1:eQzEmNahuOjQXfuegsKQTSTDbf4dNvr/eNLrmJhiH7M=
++github.com/peterbourgon/ff/v3 v3.0.0/go.mod h1:UILIFjRH5a/ar8TjXYLTkIvSvekZqPm5Eb/qbGk6CT0=
++go4.org/intern v0.0.0-20211027215823-ae77deb06f29 h1:UXLjNohABv4S58tHmeuIZDO6e3mHpW2Dx33gaNt03LE=
++go4.org/netipx v0.0.0-20220725152314-7e7bdc8411bf h1:IdwJUzqoIo5lkr2EOyKoe5qipUaEjbOKKY5+fzPBZ3A=
++go4.org/netipx v0.0.0-20220725152314-7e7bdc8411bf/go.mod h1:+QXzaoURFd0rGDIjDNpyIkv+F9R7EmeKorvlKRnhqgA=
++go4.org/unsafe/assume-no-moving-gc v0.0.0-20220617031537-928513b29760 h1:FyBZqvoA/jbNzuAWLQE2kG820zMAkcilx6BMjGbL/E4=
++golang.org/x/exp/typeparams v0.0.0-20220218215828-6cf2b201936e h1:qyrTQ++p1afMkO4DPEeLGq/3oTsdlvdH4vqZUBWzUKM=
++golang.org/x/exp/typeparams v0.0.0-20220218215828-6cf2b201936e/go.mod h1:AbB0pIl9nAr9wVwH+Z2ZpaocVmF5I4GyWCDIsVjR0bk=
++golang.org/x/mod v0.6.0-dev.0.20220419223038-86c51ed26bb4 h1:6zppjxzCulZykYSLyVDYbneBfbaBIQPYMevg0bEwv2s=
++golang.org/x/mod v0.6.0-dev.0.20220419223038-86c51ed26bb4/go.mod h1:jJ57K6gSWd91VN4djpZkiMVwK6gcyfeH4XE8wZrZaV4=
++golang.org/x/sys v0.0.0-20211019181941-9d821ace8654 h1:id054HUawV2/6IGm2IV8KZQjqtwAOo2CYlOToYqa0d0=
++golang.org/x/sys v0.0.0-20211019181941-9d821ace8654/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
++golang.org/x/tools v0.1.11-0.20220513221640-090b14e8501f h1:OKYpQQVE3DKSc3r3zHVzq46vq5YH7x8xpR3/k9ixmUg=
++golang.org/x/tools v0.1.11-0.20220513221640-090b14e8501f/go.mod h1:SgwaegtQh8clINPpECJMqnxLv9I09HLqnW3RMqW0CA4=
++golang.org/x/xerrors v0.0.0-20191204190536-9bdfabe68543/go.mod h1:I/5z698sn9Ka8TeJc9MKroUUfqBBauWjQqLJ2OPfmY0=
++golang.org/x/xerrors v0.0.0-20200804184101-5ec99f83aff1 h1:go1bK/D/BFZV2I8cIQd1NKEZ+0owSTG1fDTci4IqFcE=
++golang.org/x/xerrors v0.0.0-20200804184101-5ec99f83aff1/go.mod h1:I/5z698sn9Ka8TeJc9MKroUUfqBBauWjQqLJ2OPfmY0=
++gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
++gopkg.in/yaml.v2 v2.2.4/go.mod h1:hI93XBmqTisBFMUTm0b8Fm+jr3Dg1NNxqwp+5A1VGuI=
++honnef.co/go/tools v0.3.2 h1:ytYb4rOqyp1TSa2EPvNVwtPQJctSELKaMyLfqNP4+34=
++honnef.co/go/tools v0.3.2/go.mod h1:jzwdWgg7Jdq75wlfblQxO4neNaFFSvgc1tD5Wv8U0Yw=
+--- /dev/null
++++ b/third_party/wf/internal/arenaalign/align.go
+@@ -0,0 +1,20 @@
++// Added in TailSocks Desktop's copy of tailscale/wf. Same BSD-style
++// license as the rest of the package, see ../../LICENSE.
++
++// Package arenaalign holds the alignment arithmetic of the wf arena,
++// apart from its Windows-only allocator so that it can be tested on
++// any OS.
++package arenaalign
++
++import "unsafe"
++
++// Align is the alignment of every arena allocation: that of a
++// pointer (8 on amd64 and arm64). The runtime's write barrier throws
++// "bulkBarrierPreWrite: unaligned arguments" when a struct with
++// pointers is copied to an address that is not a multiple of it.
++const Align = unsafe.Alignof(uintptr(0))
++
++// Up rounds n up to the next multiple of Align.
++func Up(n uintptr) uintptr {
++	return (n + Align - 1) &^ (Align - 1)
++}
+--- /dev/null
++++ b/third_party/wf/internal/arenaalign/align_test.go
+@@ -0,0 +1,34 @@
++// Added in TailSocks Desktop's copy of tailscale/wf. Same BSD-style
++// license as the rest of the package, see ../../LICENSE.
++
++package arenaalign
++
++import (
++	"testing"
++	"unsafe"
++)
++
++func TestAlignIsPointerAlignment(t *testing.T) {
++	var p *byte
++	if Align != unsafe.Alignof(p) || Align&(Align-1) != 0 {
++		t.Fatalf("Align = %d, want the pointer alignment %d", Align, unsafe.Alignof(p))
++	}
++}
++
++func TestUp(t *testing.T) {
++	for n := uintptr(0); n < 4*Align+3; n++ {
++		got := Up(n)
++		if got%Align != 0 || got < n || got-n >= Align {
++			t.Fatalf("Up(%d) = %d: not the next multiple of %d", n, got, Align)
++		}
++	}
++	// A bump allocator that advances by Up(length) from an aligned
++	// start keeps every allocation aligned, whatever the lengths.
++	next := uintptr(4096)
++	for _, length := range []uintptr{1, 3, 7, 26, 2, 5, 13, 64, 9} {
++		if next%Align != 0 {
++			t.Fatalf("allocation at %d is not aligned to %d", next, Align)
++		}
++		next += Up(length)
++	}
++}
+--- /dev/null
++++ b/third_party/wf/malloc.go
+@@ -0,0 +1,83 @@
++// Copyright (c) 2021 The Inet.Af AUTHORS. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package wf
++
++import (
++	"fmt"
++	"unsafe"
++
++	"github.com/tailscale/wf/internal/arenaalign"
++	"golang.org/x/sys/windows"
++)
++
++// arena is a bump allocation arena that returns memory from the non-Go heap.
++// It exists because calling into the WFP API requires allocating
++// structs on the C heap and knitting them into nested structs, and
++// tracking individual allocations and their matching frees dirties
++// the APIs. Instead, top-level API functions create an arena, and all
++// subordinate allocations come out of that managed-lifetime pool.
++type arena struct {
++	slabs     []uintptr
++	next      uintptr
++	remaining uintptr
++}
++
++const slabSize = 4096
++
++// grow adds a new slab to the allocator and handles future calls to
++// alloc/calloc out of it.
++func (a *arena) grow() {
++	slab, err := windows.LocalAlloc(windows.LPTR, slabSize)
++	if err != nil {
++		panic(fmt.Sprintf("memory allocation failed: %v", err))
++	}
++	a.slabs = append(a.slabs, slab)
++	// LocalAlloc returns memory aligned for any type (16 bytes on
++	// 64-bit Windows), so this skips nothing; it only makes sure.
++	start := arenaalign.Up(slab)
++	a.next = start
++	a.remaining = slabSize - (start - slab)
++}
++
++// Alloc returns an unsafe.Pointer to a zeroed range of length bytes.
++// Both the start and the length are aligned to a pointer, so a struct
++// with pointers placed after an odd-sized string or blob is aligned:
++// the runtime's write barrier throws on an unaligned typed copy.
++func (a *arena) Alloc(length uintptr) unsafe.Pointer {
++	if length > slabSize {
++		panic(fmt.Sprintf("can't allocate something that big (%d bytes)", length))
++	}
++	if length == 0 {
++		panic("can't allocate zero bytes")
++	}
++	size := arenaalign.Up(length)
++	if size > a.remaining {
++		a.grow()
++		if size > a.remaining {
++			panic(fmt.Sprintf("can't allocate %d bytes from a new slab", length))
++		}
++	}
++
++	// Cast from *uintptr rather than plain uintptr to avoid the go
++	// vet unsafe.Pointer safety check. This pattern is safe because
++	// a.next never points into the Go heap.
++	ret := *(**struct{})(unsafe.Pointer(&a.next))
++	a.next += size
++	a.remaining -= size
++	return unsafe.Pointer(ret)
++}
++
++// Dispose frees all the memory returned by prior Alloc calls.
++// The arena can continue to be used after a call to Dispose.
++func (a *arena) Dispose() {
++	for _, slab := range a.slabs {
++		if _, err := windows.LocalFree(windows.Handle(slab)); err != nil {
++			panic(fmt.Sprintf("free failed: %v", err))
++		}
++	}
++	a.slabs = a.slabs[:0]
++	a.next = 0
++	a.remaining = 0
++}
+--- /dev/null
++++ b/third_party/wf/malloc_windows_test.go
+@@ -0,0 +1,118 @@
++// Added in TailSocks Desktop's copy of tailscale/wf. Same BSD-style
++// license as the rest of the package, see LICENSE.
++
++package wf
++
++import (
++	"fmt"
++	"runtime"
++	"strings"
++	"sync"
++	"testing"
++	"unsafe"
++
++	"github.com/tailscale/wf/internal/arenaalign"
++)
++
++func aligned(p unsafe.Pointer) bool {
++	return uintptr(p)%arenaalign.Align == 0
++}
++
++// Without alignment in Alloc, the allocation after an odd size is
++// unaligned.
++func TestArenaAlignedAfterOddSizes(t *testing.T) {
++	var a arena
++	defer a.Dispose()
++	sizes := []uintptr{1, 3, 26, 7, 2, 5, 14, 9, 4093, 1, 6, slabSize, 3}
++	for i := 0; i < 50; i++ {
++		for _, n := range sizes {
++			p := a.Alloc(n)
++			if !aligned(p) {
++				t.Fatalf("Alloc(%d) = %#x, not aligned to %d", n, uintptr(p), arenaalign.Align)
++			}
++			// The whole range is ours and zeroed.
++			b := unsafe.Slice((*byte)(p), n)
++			for j := range b {
++				if b[j] != 0 {
++					t.Fatalf("Alloc(%d): byte %d is %d, want 0", n, j, b[j])
++				}
++				b[j] = 0xff
++			}
++		}
++	}
++	for _, s := range a.slabs {
++		if s%arenaalign.Align != 0 {
++			t.Fatalf("slab %#x is not aligned", s)
++		}
++	}
++}
++
++// The crash on Windows: toFilter0 copies an fwpmFilter0 (it has
++// pointers) into arena memory after odd-sized names, blobs and AppIDs.
++// With the GC's write barrier on, an unaligned copy throws
++// "bulkBarrierPreWrite: unaligned arguments" and kills the process.
++func TestToFilter0UnderGC(t *testing.T) {
++	lt := layerTypes{
++		LayerALEAuthConnectV4: fieldTypes{
++			FieldALEAppID:     typeString,
++			FieldIPRemotePort: typeUint16,
++			FieldFlags:        typeUint32,
++		},
++	}
++	stop := make(chan struct{})
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for {
++			select {
++			case <-stop:
++				return
++			default:
++				runtime.GC()
++			}
++		}
++	}()
++	defer func() {
++		close(stop)
++		wg.Wait()
++	}()
++
++	for i := 0; i < 3000; i++ {
++		var a arena
++		var conds []*Match
++		for k := 0; k < 1+i%4; k++ {
++			app := fmt.Sprintf(`\device\harddiskvolume3\%s\app%d.exe`, strings.Repeat("x", (i+k)%11), k)
++			conds = append(conds,
++				&Match{Field: FieldALEAppID, Op: MatchTypeEqual, Value: app},
++				&Match{Field: FieldIPRemotePort, Op: MatchTypeEqual, Value: uint16(53 + k)},
++				&Match{Field: FieldFlags, Op: MatchTypeFlagsNoneSet, Value: ConditionFlagIsLoopback})
++		}
++		r := &Rule{
++			ID:           RuleID{Data1: uint32(i)},
++			Name:         strings.Repeat("n", 1+i%7),
++			Description:  strings.Repeat("d", i%5),
++			Layer:        LayerALEAuthConnectV4,
++			Weight:       uint64(i),
++			Conditions:   conds,
++			Action:       ActionBlock,
++			ProviderData: make([]byte, i%9),
++		}
++		// An odd-sized blob first, as a previous rule's data would.
++		a.Alloc(uintptr(1 + i%7))
++		f, err := toFilter0(&a, r, lt)
++		if err != nil {
++			a.Dispose()
++			t.Fatal(err)
++		}
++		if !aligned(unsafe.Pointer(f)) || (f.FilterConditions != nil && !aligned(unsafe.Pointer(f.FilterConditions))) {
++			a.Dispose()
++			t.Fatalf("rule %d: filter %p or conditions %p not aligned", i, f, f.FilterConditions)
++		}
++		if f.NumFilterConditions != uint32(len(conds)) || f.Weight.Type != dataTypeUint64 {
++			a.Dispose()
++			t.Fatalf("rule %d: filter not filled: %+v", i, *f)
++		}
++		a.Dispose()
++	}
++}
+--- /dev/null
++++ b/third_party/wf/parse.go
+@@ -0,0 +1,487 @@
++// Copyright (c) 2021 The Inet.Af AUTHORS. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package wf
++
++import (
++	"errors"
++	"fmt"
++	"math/bits"
++	"net"
++	"net/netip"
++	"reflect"
++	"time"
++	"unsafe"
++
++	"go4.org/netipx"
++	"golang.org/x/sys/windows"
++)
++
++// This file contains parsing code for structures returned by the WFP
++// API. These are the structs defined in types.go, allocated out of
++// the C heap by WFP. The parsers in this file convert those raw
++// structs (which require unsafe pointers to traverse) into safe Go
++// types.
++
++var (
++	typeUint8                  = reflect.TypeOf(uint8(0))
++	typeUint16                 = reflect.TypeOf(uint16(0))
++	typeUint32                 = reflect.TypeOf(uint32(0))
++	typeUint64                 = reflect.TypeOf(uint64(0))
++	typeArray16                = reflect.TypeOf([16]byte{})
++	typeBytes                  = reflect.TypeOf([]byte(nil))
++	typeSID                    = reflect.TypeOf(&windows.SID{})
++	typeSecurityDescriptor     = reflect.TypeOf(windows.SECURITY_DESCRIPTOR{})
++	typeTokenInformation       = reflect.TypeOf(TokenInformation{})
++	typeMAC                    = reflect.TypeOf(net.HardwareAddr{})
++	typeBitmapIndex            = reflect.TypeOf(uint8(0))
++	typeIP                     = reflect.TypeOf(netip.Addr{})
++	typePrefix                 = reflect.TypeOf(netip.Prefix{})
++	typeRange                  = reflect.TypeOf(Range{})
++	typeString                 = reflect.TypeOf("")
++)
++
++// fieldTypeMap maps a layer field's dataType to a Go value of that
++// type.
++// NOTE: According to documentation, all fields which report TokenAccessInformation
++// are actually a SECURITY_DESCRIPTOR type. For some reason, WFP responds
++// with a TOKEN_ACCESS_INFORMATION type when enumerating fields. This forces the
++// security descriptor type here to align with documentation.
++// https://docs.microsoft.com/en-us/windows/win32/fwp/filtering-condition-identifiers-
++var fieldTypeMap = map[dataType]reflect.Type{
++	dataTypeUint8:                  typeUint8,
++	dataTypeUint16:                 typeUint16,
++	dataTypeUint32:                 typeUint32,
++	dataTypeUint64:                 typeUint64,
++	dataTypeByteArray16:            typeArray16,
++	dataTypeByteBlob:               typeBytes,
++	dataTypeSID:                    typeSID,
++	dataTypeSecurityDescriptor:     typeSecurityDescriptor,
++	dataTypeTokenInformation:       typeTokenInformation,
++	dataTypeTokenAccessInformation: typeSecurityDescriptor,
++	dataTypeArray6:                 typeMAC,
++	dataTypeBitmapIndex:            typeBitmapIndex,
++	dataTypeV4AddrMask:             typePrefix,
++	dataTypeV6AddrMask:             typePrefix,
++	dataTypeRange:                  typeRange,
++}
++
++// fieldType returns the reflect.Type for a layer field, or an error
++// if the field has an unknown type.
++func fieldType(f *fwpmField0) (reflect.Type, error) {
++	// IP addresses are represented as either a uint32 or a 16-byte
++	// array, with a modifier flag indicating that it's an IP
++	// address. Use plain IPs when exposing in Go.
++	if f.Type == fwpmFieldTypeIPAddress {
++		if f.DataType != dataTypeUint32 && f.DataType != dataTypeByteArray16 {
++			return nil, fmt.Errorf("field has IP address type, but underlying datatype is %s (want Uint32 or ByteArray16)", f.DataType)
++		}
++		return typeIP, nil
++	}
++	// Flags are a uint32 with a modifier. This just checks that there
++	// are no surprise flag fields of other types.
++	if f.Type == fwpmFieldTypeFlags {
++		if f.DataType != dataTypeUint32 {
++			return nil, fmt.Errorf("field has flag type, but underlying datatype is %s (want Uint32)", f.DataType)
++		}
++		return typeUint32, nil
++	}
++
++	// FWPM_CONDITION_ALE_APP_ID is provided by WFP as a byte blob
++	// (aka []byte), but those bytes are actually a null-terminated,
++	// UTF-16 encoded string. Since WFP doesn't use its own "unicode
++	// string" datatype for anything, we use Go strings as a special
++	// case for thtat one field.
++	if f.DataType == dataTypeByteBlob && *f.FieldKey == FieldALEAppID {
++		return typeString, nil
++	}
++
++	// For everything else, there's a simple mapping.
++	if t, ok := fieldTypeMap[f.DataType]; ok {
++		return t, nil
++	}
++
++	return nil, fmt.Errorf("unknown data type %s", f.DataType)
++}
++
++// toLayers converts a C array of *fwpmLayer0 to a safe-to-use *Layer slice.
++func fromLayer0(array **fwpmLayer0, num uint32) ([]*Layer, error) {
++	var ret []*Layer
++
++	var layers []*fwpmLayer0
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&layers))
++	sh.Cap = int(num)
++	sh.Len = int(num)
++	sh.Data = uintptr(unsafe.Pointer(array))
++
++	for _, layer := range layers {
++		l := &Layer{
++			ID:              layer.LayerKey,
++			Name:            windows.UTF16PtrToString(layer.DisplayData.Name),
++			Description:     windows.UTF16PtrToString(layer.DisplayData.Description),
++			DefaultSublayer: layer.DefaultSublayerKey,
++			KernelID:        layer.LayerID,
++		}
++
++		var fields []fwpmField0
++		sh = (*reflect.SliceHeader)(unsafe.Pointer(&fields))
++		sh.Cap = int(layer.NumFields)
++		sh.Len = int(layer.NumFields)
++		sh.Data = uintptr(unsafe.Pointer(layer.Fields))
++
++		for i := range fields {
++			field := &fields[i]
++			typ, err := fieldType(field)
++			if err != nil {
++				return nil, fmt.Errorf("finding type of field %s: %w", *field.FieldKey, err)
++			}
++			l.Fields = append(l.Fields, &Field{
++				ID:   *field.FieldKey,
++				Type: typ,
++			})
++		}
++
++		ret = append(ret, l)
++	}
++
++	return ret, nil
++}
++
++// toSublayers converts a C array of *fwpmSublayer0 to a safe-to-use *Sublayer slice.
++func fromSublayer0(array **fwpmSublayer0, num uint32) []*Sublayer {
++	var ret []*Sublayer
++
++	var sublayers []*fwpmSublayer0
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&sublayers))
++	sh.Cap = int(num)
++	sh.Len = int(num)
++	sh.Data = uintptr(unsafe.Pointer(array))
++
++	for _, sublayer := range sublayers {
++		s := &Sublayer{
++			ID:           sublayer.SublayerKey,
++			Name:         windows.UTF16PtrToString(sublayer.DisplayData.Name),
++			Description:  windows.UTF16PtrToString(sublayer.DisplayData.Description),
++			Persistent:   (sublayer.Flags & fwpmSublayerFlagsPersistent) != 0,
++			ProviderData: fromByteBlob(&sublayer.ProviderData),
++			Weight:       sublayer.Weight,
++		}
++		if sublayer.ProviderKey != nil {
++			// Make a copy of the GUID, to ensure we're not aliasing C
++			// memory.
++			s.Provider = ProviderID(*sublayer.ProviderKey)
++		}
++		ret = append(ret, s)
++	}
++
++	return ret
++}
++
++// toProviders converts a C array of fwpmProvider0 to a safe-to-use Provider
++// slice.
++func fromProvider0(array **fwpmProvider0, num uint32) []*Provider {
++	var ret []*Provider
++
++	var providers []*fwpmProvider0
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&providers))
++	sh.Cap = int(num)
++	sh.Len = int(num)
++	sh.Data = uintptr(unsafe.Pointer(array))
++
++	for _, provider := range providers {
++		p := &Provider{
++			ID:          provider.ProviderKey,
++			Name:        windows.UTF16PtrToString(provider.DisplayData.Name),
++			Description: windows.UTF16PtrToString(provider.DisplayData.Description),
++			Persistent:  (provider.Flags & fwpmProviderFlagsPersistent) != 0,
++			Disabled:    (provider.Flags & fwpmProviderFlagsDisabled) != 0,
++			Data:        fromByteBlob(&provider.ProviderData),
++			ServiceName: windows.UTF16PtrToString(provider.ServiceName),
++		}
++		ret = append(ret, p)
++	}
++
++	return ret
++}
++
++// fromNetEvent1 converts a C array of fwpmNetEvent1 to a safe-to-use
++// DropEvent slice.
++func fromNetEvent1(array **fwpmNetEvent1, num uint32) ([]*DropEvent, error) {
++	var ret []*DropEvent
++
++	var events []*fwpmNetEvent1
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&events))
++	sh.Cap = int(num)
++	sh.Len = int(num)
++	sh.Data = uintptr(unsafe.Pointer(array))
++
++	for _, event := range events {
++		if event.Type != fwpmNetEventClassifyDrop {
++			continue
++		}
++
++		e := &DropEvent{
++			Timestamp:  time.Unix(0, event.Header.Timestamp.Nanoseconds()),
++			IPProtocol: event.Header.IPProtocol,
++			LocalAddr:  netip.AddrPortFrom(netip.Addr{}, event.Header.LocalPort),
++			RemoteAddr: netip.AddrPortFrom(netip.Addr{}, event.Header.RemotePort),
++			LayerID:    event.Drop.LayerID,
++			FilterID:   event.Drop.FilterID,
++		}
++		switch event.Header.IPVersion {
++		case fwpIPVersion4:
++			localIP := ipv4From32(*(*uint32)(unsafe.Pointer(&event.Header.LocalAddr[0])))
++			e.LocalAddr = netip.AddrPortFrom(localIP, e.LocalAddr.Port())
++			remoteIP := ipv4From32(*(*uint32)(unsafe.Pointer(&event.Header.RemoteAddr[0])))
++			e.RemoteAddr = netip.AddrPortFrom(remoteIP, e.RemoteAddr.Port())
++		case fwpIPVersion6:
++			localIP := netip.AddrFrom16(event.Header.LocalAddr).Unmap()
++			e.LocalAddr = netip.AddrPortFrom(localIP, e.LocalAddr.Port())
++			remoteIP := netip.AddrFrom16(event.Header.RemoteAddr).Unmap()
++			e.RemoteAddr = netip.AddrPortFrom(remoteIP, e.RemoteAddr.Port())
++		}
++		appID, err := fromByteBlobToString(&event.Header.AppID)
++		if err != nil {
++			return nil, err
++		}
++		e.AppID = appID
++		ret = append(ret, e)
++	}
++
++	return ret, nil
++}
++
++func fromFilter0(array **fwpmFilter0, num uint32, layerTypes layerTypes) ([]*Rule, error) {
++	var rules []*fwpmFilter0
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&rules))
++	sh.Cap = int(num)
++	sh.Len = int(num)
++	sh.Data = uintptr(unsafe.Pointer(array))
++
++	var ret []*Rule
++
++	for _, rule := range rules {
++		r := &Rule{
++			ID:           rule.FilterKey,
++			KernelID:     rule.FilterID,
++			Name:         windows.UTF16PtrToString(rule.DisplayData.Name),
++			Description:  windows.UTF16PtrToString(rule.DisplayData.Description),
++			Layer:        rule.LayerKey,
++			Sublayer:     rule.SublayerKey,
++			Action:       rule.Action.Type,
++			Persistent:   (rule.Flags & fwpmFilterFlagsPersistent) != 0,
++			BootTime:     (rule.Flags & fwpmFilterFlagsBootTime) != 0,
++			ProviderData: fromByteBlob(&rule.ProviderData),
++			Disabled:     (rule.Flags & fwpmFilterFlagsDisabled) != 0,
++		}
++		if rule.ProviderKey != nil {
++			r.Provider = ProviderID(*rule.ProviderKey)
++		}
++		if rule.EffectiveWeight.Type == dataTypeUint64 {
++			r.Weight = **(**uint64)(unsafe.Pointer(&rule.EffectiveWeight.Value))
++		}
++		if r.Action == ActionCalloutTerminating || r.Action == ActionCalloutInspection || r.Action == ActionCalloutUnknown {
++			r.Callout = rule.Action.GUID
++		}
++		if r.Action == ActionCalloutTerminating || r.Action == ActionCalloutUnknown {
++			r.PermitIfMissing = (rule.Flags & fwpmFilterFlagsPermitIfCalloutUnregistered) != 0
++		}
++		r.HardAction = (rule.Flags & fwpmFilterFlagsClearActionRight) != 0
++
++		ft := layerTypes[r.Layer]
++		if ft == nil {
++			return nil, fmt.Errorf("unknown layer %s", r.Layer)
++		}
++
++		ms, err := fromCondition0(rule.FilterConditions, rule.NumFilterConditions, ft)
++		if err != nil {
++			return nil, err
++		}
++
++		r.Conditions = ms
++
++		ret = append(ret, r)
++	}
++
++	return ret, nil
++}
++
++func fromCondition0(condArray *fwpmFilterCondition0, num uint32, fieldTypes fieldTypes) ([]*Match, error) {
++	var conditions []fwpmFilterCondition0
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&conditions))
++	sh.Cap = int(num)
++	sh.Len = int(num)
++	sh.Data = uintptr(unsafe.Pointer(condArray))
++
++	var ret []*Match
++
++	for i := range conditions {
++		cond := &conditions[i]
++		fieldType, ok := fieldTypes[cond.FieldKey]
++		if !ok {
++			return nil, fmt.Errorf("unknown field %s", cond.FieldKey)
++		}
++
++		v, err := fromValue0((*fwpValue0)(unsafe.Pointer(&cond.Value)), fieldType)
++		if err != nil {
++			return nil, fmt.Errorf("getting value for match [%s %s]: %w", cond.FieldKey, cond.MatchType, err)
++		}
++		m := &Match{
++			Field: cond.FieldKey,
++			Op:    cond.MatchType,
++			Value: v,
++		}
++
++		ret = append(ret, m)
++	}
++
++	return ret, nil
++}
++
++// fromValue converts a fwpValue0 to the corresponding Go value.
++func fromValue0(v *fwpValue0, ftype reflect.Type) (interface{}, error) {
++	switch v.Type {
++	case dataTypeUint8:
++		return *(*uint8)(unsafe.Pointer(&v.Value)), nil
++	case dataTypeUint16:
++		return *(*uint16)(unsafe.Pointer(&v.Value)), nil
++	case dataTypeUint32:
++		u := *(*uint32)(unsafe.Pointer(&v.Value))
++		if ftype == typeIP {
++			return ipv4From32(u), nil
++		}
++		return u, nil
++	case dataTypeUint64:
++		return **(**uint64)(unsafe.Pointer(&v.Value)), nil
++	case dataTypeByteArray16:
++		var ret [16]byte
++		copy(ret[:], fromBytes(v.Value, 16))
++		if ftype == typeIP {
++			return netip.AddrFrom16(ret).Unmap(), nil
++		}
++		return ret, nil
++	case dataTypeByteBlob:
++		if ftype == typeString {
++			return fromByteBlobToString(*(**fwpByteBlob)(unsafe.Pointer(&v.Value)))
++		} else {
++			return fromByteBlob(*(**fwpByteBlob)(unsafe.Pointer(&v.Value))), nil
++		}
++	case dataTypeSID:
++		return parseSID(&v.Value)
++	case dataTypeSecurityDescriptor:
++		return parseSecurityDescriptor(&v.Value)
++	case dataTypeArray6:
++		ret := make(net.HardwareAddr, 6)
++		copy(ret[:], fromBytes(v.Value, 6))
++		return ret, nil
++	case dataTypeV4AddrMask:
++		return parseV4AddrAndMask(&v.Value), nil
++	case dataTypeV6AddrMask:
++		return parseV6AddrAndMask(&v.Value), nil
++	case dataTypeRange:
++		return parseRange0(&v.Value, ftype)
++	}
++	// Deliberately omitted: TokenInformation, TokenAccessInformation
++	// and BitmapIndex seem to only be used as field types, but match
++	// against other types only.
++
++	return nil, fmt.Errorf("don't know how to map API type %s into Go", v.Type)
++}
++
++func parseV4AddrAndMask(v *uintptr) netip.Prefix {
++	v4 := *(**fwpV4AddrAndMask)(unsafe.Pointer(v))
++	ip := netip.AddrFrom4([4]byte{uint8(v4.Addr >> 24), uint8(v4.Addr >> 16), uint8(v4.Addr >> 8), uint8(v4.Addr)})
++	bits := 32 - bits.TrailingZeros32(v4.Mask)
++	return netip.PrefixFrom(ip, bits)
++}
++
++func parseV6AddrAndMask(v *uintptr) netip.Prefix {
++	v6 := *(**fwpV6AddrAndMask)(unsafe.Pointer(v))
++	return netip.PrefixFrom(netip.AddrFrom16(v6.Addr).Unmap(), int(v6.PrefixLength))
++}
++
++func parseSID(v *uintptr) (*windows.SID, error) {
++	// TODO: export IsValidSid in x/sys/windows so we can vaguely
++	// verify this pointer.
++	sid := *(**windows.SID)(unsafe.Pointer(v))
++	// Copy the SID into Go memory.
++	dsid, err := sid.Copy()
++	if err != nil {
++		return nil, err
++	}
++	return dsid, nil
++}
++
++func parseSecurityDescriptor(v *uintptr) (*windows.SECURITY_DESCRIPTOR, error) {
++	// The security descriptor is embedded in the API response as
++	// a byte slice.
++	bb := fromByteBlob(*(**fwpByteBlob)(unsafe.Pointer(v)))
++	relSD := (*windows.SECURITY_DESCRIPTOR)(unsafe.Pointer(&bb[0]))
++	return relSD, nil
++}
++
++func parseRange0(v *uintptr, ftype reflect.Type) (interface{}, error) {
++	r := *(**fwpRange0)(unsafe.Pointer(v))
++	from, err := fromValue0(&r.From, ftype)
++	if err != nil {
++		return nil, err
++	}
++	to, err := fromValue0(&r.To, ftype)
++	if err != nil {
++		return nil, err
++	}
++	if reflect.TypeOf(from) != reflect.TypeOf(to) {
++		return nil, fmt.Errorf("range.From and range.To types don't match: %s / %s", reflect.TypeOf(from), reflect.TypeOf(to))
++	}
++	if reflect.TypeOf(from) == typeIP {
++		return netipx.IPRangeFrom(from.(netip.Addr), to.(netip.Addr)), nil
++	}
++	return Range{from, to}, nil
++}
++
++func ipv4From32(v uint32) netip.Addr {
++	return netip.AddrFrom4([4]byte{uint8(v >> 24), uint8(v >> 16), uint8(v >> 8), uint8(v)})
++}
++
++func fromBytes(bb uintptr, length int) []byte {
++	var bs []byte
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&bs))
++	sh.Cap = length
++	sh.Len = length
++	sh.Data = bb
++	return append([]byte(nil), bs...)
++}
++
++// fromByteBlob extracts the bytes from bb and returns them as a
++// []byte that doesn't alias C memory.
++func fromByteBlob(bb *fwpByteBlob) []byte {
++	if bb == nil || bb.Size == 0 {
++		return nil
++	}
++
++	var blob []byte
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&blob))
++	sh.Cap = int(bb.Size)
++	sh.Len = sh.Cap
++	sh.Data = uintptr(unsafe.Pointer(bb.Data))
++
++	return append([]byte(nil), blob...)
++}
++
++func fromByteBlobToString(bb *fwpByteBlob) (string, error) {
++	if bb == nil || bb.Size == 0 {
++		return "", nil
++	}
++	if bb.Size%2 != 0 {
++		return "", errors.New("byte blob should be string, but has odd number of bytes")
++	}
++
++	var blob []uint16
++	sh := (*reflect.SliceHeader)(unsafe.Pointer(&blob))
++	sh.Cap = int(bb.Size) / 2
++	sh.Len = sh.Cap
++	sh.Data = uintptr(unsafe.Pointer(bb.Data))
++
++	return windows.UTF16ToString(blob), nil
++}
+--- /dev/null
++++ b/third_party/wf/syscall.go
+@@ -0,0 +1,41 @@
++// Copyright (c) 2021 The Inet.Af AUTHORS. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package wf
++
++//sys fwpmEngineOpen0(mustBeNil *uint16, authnService authnService, authIdentity *uintptr, session *fwpmSession0, engineHandle *windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmEngineOpen0
++//sys fwpmEngineClose0(engineHandle windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmEngineClose0
++
++//sys fwpmLayerCreateEnumHandle0(engineHandle windows.Handle, enumTemplate *fwpmLayerEnumTemplate0, handle *windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmLayerCreateEnumHandle0
++//sys fwpmLayerDestroyEnumHandle0(engineHandle windows.Handle, enumHandle windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmLayerDestroyEnumHandle0
++//sys fwpmLayerEnum0(engineHandle windows.Handle, enumHandle windows.Handle, numEntriesRequested uint32, entries ***fwpmLayer0, numEntriesReturned *uint32) (ret error) [failretval!=0] = fwpuclnt.FwpmLayerEnum0
++
++//sys fwpmSubLayerCreateEnumHandle0(engineHandle windows.Handle, enumTemplate *fwpmSublayerEnumTemplate0, handle *windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmSubLayerCreateEnumHandle0
++//sys fwpmSubLayerDestroyEnumHandle0(engineHandle windows.Handle, enumHandle windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmSubLayerDestroyEnumHandle0
++//sys fwpmSubLayerEnum0(engineHandle windows.Handle, enumHandle windows.Handle, numEntriesRequested uint32, entries ***fwpmSublayer0, numEntriesReturned *uint32) (ret error) [failretval!=0] = fwpuclnt.FwpmSubLayerEnum0
++//sys fwpmSubLayerAdd0(engineHandle windows.Handle, sublayer *fwpmSublayer0, nilForNow *uintptr) (ret error) [failretval!=0] = fwpuclnt.FwpmSubLayerAdd0
++//sys fwpmSubLayerDeleteByKey0(engineHandle windows.Handle, guid *SublayerID) (ret error) [failretval!=0] = fwpuclnt.FwpmSubLayerDeleteByKey0
++
++//sys fwpmProviderCreateEnumHandle0(engineHandle windows.Handle, enumTemplate *struct{}, handle *windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmProviderCreateEnumHandle0
++//sys fwpmProviderDestroyEnumHandle0(engineHandle windows.Handle, enumHandle windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmProviderDestroyEnumHandle0
++//sys fwpmProviderEnum0(engineHandle windows.Handle, enumHandle windows.Handle, numEntriesRequested uint32, entries ***fwpmProvider0, numEntriesReturned *uint32) (ret error) [failretval!=0] = fwpuclnt.FwpmProviderEnum0
++//sys fwpmProviderAdd0(engineHandle windows.Handle, provider *fwpmProvider0, nilForNow *uintptr) (ret error) [failretval!=0] = fwpuclnt.FwpmProviderAdd0
++//sys fwpmProviderDeleteByKey0(engineHandle windows.Handle, guid *ProviderID) (ret error) [failretval!=0] = fwpuclnt.FwpmProviderDeleteByKey0
++
++//sys fwpmFilterCreateEnumHandle0(engineHandle windows.Handle, enumTemplate *fwpmFilterEnumTemplate0, handle *windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmFilterCreateEnumHandle0
++//sys fwpmFilterDestroyEnumHandle0(engineHandle windows.Handle, enumHandle windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmFilterDestroyEnumHandle0
++//sys fwpmFilterEnum0(engineHandle windows.Handle, enumHandle windows.Handle, numEntriesRequested uint32, entries ***fwpmFilter0, numEntriesReturned *uint32) (ret error) [failretval!=0] = fwpuclnt.FwpmFilterEnum0
++//sys fwpmFilterAdd0(engineHandle windows.Handle, rule *fwpmFilter0, sd *windows.SECURITY_DESCRIPTOR, id *uint64) (ret error) [failretval!=0] = fwpuclnt.FwpmFilterAdd0
++//sys fwpmFilterDeleteByKey0(engineHandle windows.Handle, guid *RuleID) (ret error) [failretval!=0] = fwpuclnt.FwpmFilterDeleteByKey0
++
++//sys fwpmNetEventCreateEnumHandle0(engineHandle windows.Handle, enumTemplate *struct{}, handle *windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmNetEventCreateEnumHandle0
++//sys fwpmNetEventDestroyEnumHandle0(engineHandle windows.Handle, enumHandle windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmNetEventDestroyEnumHandle0
++//sys fwpmNetEventEnum1(engineHandle windows.Handle, enumHandle windows.Handle, numEntriesRequested uint32, entries ***fwpmNetEvent1, numEntriesReturned *uint32) (ret error) [failretval!=0] = fwpuclnt.FwpmNetEventEnum1
++
++//sys fwpmTransactionBegin0(engineHandle windows.Handle, flags uint32) (ret error) [failretval!=0] = fwpuclnt.FwpmTransactionBegin0
++//sys fwpmTransactionCommit0(engineHandle windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmTransactionCommit0
++//sys fwpmTransactionAbort0(engineHandle windows.Handle) (ret error) [failretval!=0] = fwpuclnt.FwpmTransactionAbort0
++
++//sys fwpmFreeMemory0(p *struct{}) = fwpuclnt.FwpmFreeMemory0
++//sys fwpmGetAppIdFromFileName0(path *byte, appId **fwpByteBlob) (ret error) [failretval!=0] = fwpuclnt.FwpmGetAppIdFromFileName0
+--- /dev/null
++++ b/third_party/wf/types.go
+@@ -0,0 +1,319 @@
++// Copyright (c) 2021 The Inet.Af AUTHORS. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package wf
++
++import (
++	"golang.org/x/sys/windows"
++)
++
++//go:notinheap
++type fwpmDisplayData0 struct {
++	Name        *uint16
++	Description *uint16
++}
++
++type fwpmSession0Flags uint32
++
++const fwpmSession0FlagDynamic = 1
++
++//go:notinheap
++type fwpmSession0 struct {
++	SessionKey           windows.GUID
++	DisplayData          fwpmDisplayData0
++	Flags                fwpmSession0Flags
++	TxnWaitTimeoutMillis uint32
++	ProcessID            uint32
++	SID                  *windows.SID
++	Username             *uint16
++	KernelMode           uint8
++}
++
++type authnService uint32
++
++const (
++	authnServiceWinNT   authnService = 0xa
++	authnServiceDefault authnService = 0xffffffff
++)
++
++//go:notinheap
++type fwpmLayerEnumTemplate0 struct {
++	reserved uint64
++}
++
++//go:notinheap
++type fwpmLayer0 struct {
++	LayerKey           LayerID
++	DisplayData        fwpmDisplayData0
++	Flags              uint32
++	NumFields          uint32
++	Fields             *fwpmField0
++	DefaultSublayerKey SublayerID
++	LayerID            uint16
++}
++
++type fwpmFieldType uint32
++
++const (
++	fwpmFieldTypeRawData   fwpmFieldType = iota // no special semantics
++	fwpmFieldTypeIPAddress                      // data is an IP address
++	fwpmFieldTypeFlags                          // data is a flag bitfield
++)
++
++type dataType uint32
++
++const (
++	dataTypeEmpty                  dataType = 0
++	dataTypeUint8                  dataType = 1
++	dataTypeUint16                 dataType = 2
++	dataTypeUint32                 dataType = 3
++	dataTypeUint64                 dataType = 4
++	dataTypeByteArray16            dataType = 11
++	dataTypeByteBlob               dataType = 12
++	dataTypeSID                    dataType = 13
++	dataTypeSecurityDescriptor     dataType = 14
++	dataTypeTokenInformation       dataType = 15
++	dataTypeTokenAccessInformation dataType = 16
++	dataTypeArray6                 dataType = 18
++	dataTypeBitmapIndex            dataType = 19
++	dataTypeV4AddrMask             dataType = 256
++	dataTypeV6AddrMask             dataType = 257
++	dataTypeRange                  dataType = 258
++)
++
++// Types not implemented, because WFP doesn't seem to use them.
++// dataTypeInt8 dataType = 5
++// dataTypeInt16 dataType = 6
++// dataTypeInt32 dataType = 7
++// dataTypeInt64 dataType = 8
++// dataTypeFloat dataType = 9
++// dataTypeDouble dataType = 10
++// dataTypeUnicodeString dataType = 17
++// dataTypeBitmapArray64 dataType = 20
++
++//go:notinheap
++type fwpmField0 struct {
++	FieldKey *FieldID
++	Type     fwpmFieldType
++	DataType dataType
++}
++
++//go:notinheap
++type fwpmSublayerEnumTemplate0 struct {
++	ProviderKey *windows.GUID
++}
++
++//go:notinheap
++type fwpByteBlob struct {
++	Size uint32
++	Data *uint8
++}
++
++type fwpmSublayerFlags uint32
++
++const fwpmSublayerFlagsPersistent fwpmSublayerFlags = 1
++
++//go:notinheap
++type fwpmSublayer0 struct {
++	SublayerKey  SublayerID
++	DisplayData  fwpmDisplayData0
++	Flags        fwpmSublayerFlags
++	ProviderKey  *windows.GUID
++	ProviderData fwpByteBlob
++	Weight       uint16
++}
++
++type fwpmProviderFlags uint32
++
++const (
++	fwpmProviderFlagsPersistent fwpmProviderFlags = 0x01
++	fwpmProviderFlagsDisabled   fwpmProviderFlags = 0x10
++)
++
++//go:notinheap
++type fwpmProvider0 struct {
++	ProviderKey  ProviderID
++	DisplayData  fwpmDisplayData0
++	Flags        fwpmProviderFlags
++	ProviderData fwpByteBlob
++	ServiceName  *uint16
++}
++
++//go:notinheap
++type fwpValue0 struct {
++	Type  dataType
++	Value uintptr // unioned value
++}
++
++type fwpmFilterFlags uint32
++
++const (
++	fwpmFilterFlagsPersistent fwpmFilterFlags = 1 << iota
++	fwpmFilterFlagsBootTime
++	fwpmFilterFlagsHasProviderContext
++	fwpmFilterFlagsClearActionRight
++	fwpmFilterFlagsPermitIfCalloutUnregistered
++	fwpmFilterFlagsDisabled
++	fwpmFilterFlagsIndexed
++)
++
++//go:notinheap
++type fwpmAction0 struct {
++	Type Action
++	GUID CalloutID
++}
++
++// fwpmFilter0 is the Go representation of FWPM_FILTER0,
++// which stores the state associated with a filter.
++// See https://docs.microsoft.com/en-us/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_filter0
++//go:notinheap
++type fwpmFilter0 struct {
++	FilterKey           RuleID
++	DisplayData         fwpmDisplayData0
++	Flags               fwpmFilterFlags
++	ProviderKey         *windows.GUID
++	ProviderData        fwpByteBlob
++	LayerKey            LayerID
++	SublayerKey         SublayerID
++	Weight              fwpValue0
++	NumFilterConditions uint32
++	FilterConditions    *fwpmFilterCondition0
++	Action              fwpmAction0
++
++	// Only one of RawContext/ProviderContextKey must be set.
++	RawContext         uint64
++	ProviderContextKey windows.GUID
++
++	Reserved        *windows.GUID
++	FilterID        uint64
++	EffectiveWeight fwpValue0
++}
++
++//go:notinheap
++type fwpConditionValue0 struct {
++	Type  dataType
++	Value uintptr
++}
++
++//go:notinheap
++type fwpmFilterCondition0 struct {
++	FieldKey  FieldID
++	MatchType MatchType
++	Value     fwpConditionValue0
++}
++
++//go:notinheap
++type fwpV4AddrAndMask struct {
++	Addr, Mask uint32
++}
++
++//go:notinheap
++type fwpV6AddrAndMask struct {
++	Addr         [16]byte
++	PrefixLength uint8
++}
++
++//go:notinheap
++type fwpmProviderContextEnumTemplate0 struct {
++	ProviderKey         *ProviderID
++	ProviderContextType uint32
++}
++
++//go:notinheap
++type fwpmFilterEnumTemplate0 struct {
++	ProviderKey             *ProviderID
++	LayerKey                windows.GUID
++	EnumType                filterEnumType
++	Flags                   filterEnumFlags
++	ProviderContextTemplate *fwpmProviderContextEnumTemplate0 // TODO: wtf?
++	NumConditions           uint32
++	Conditions              *fwpmFilterCondition0
++	ActionMask              uint32
++	CalloutKey              *windows.GUID
++}
++
++//go:notinheap
++type fwpRange0 struct {
++	From, To fwpValue0
++}
++
++type filterEnumType uint32
++
++const (
++	filterEnumTypeFullyContained filterEnumType = iota
++	filterEnumTypeOverlapping
++)
++
++type filterEnumFlags uint32
++
++const (
++	filterEnumFlagsBestTerminatingMatch filterEnumFlags = iota + 1
++	filterEnumFlagsSorted
++	filterEnumFlagsBootTimeOnly
++	filterEnumFlagsIncludeBootTime
++	filterEnumFlagsIncludeDisabled
++)
++
++type fwpIPVersion uint32
++
++const (
++	fwpIPVersion4 fwpIPVersion = 0
++	fwpIPVersion6 fwpIPVersion = 1
++)
++
++//go:notinheap
++type fwpmNetEventHeader1 struct {
++	Timestamp  windows.Filetime
++	Flags      uint32       // enum
++	IPVersion  fwpIPVersion // enum
++	IPProtocol uint8
++	_          [3]byte
++	LocalAddr  [16]byte
++	RemoteAddr [16]byte
++	LocalPort  uint16
++	RemotePort uint16
++	ScopeID    uint32
++	AppID      fwpByteBlob
++	UserID     *windows.SID
++
++	// Random reserved fields for an aborted attempt at including
++	// Ethernet frame information. Not used, but we have to pad out
++	// the struct appropriately.
++	_ struct {
++		reserved1 uint32
++		unused2   struct {
++			reserved2  [6]byte
++			reserved3  [6]byte
++			reserved4  uint32
++			reserved5  uint32
++			reserved6  uint16
++			reserved7  uint32
++			reserved8  uint32
++			reserved9  uint16
++			reserved10 uint64
++		}
++	}
++}
++
++//go:notinheap
++type fwpmNetEventClassifyDrop1 struct {
++	FilterID        uint64
++	LayerID         uint16
++	ReauthReason    uint32
++	OriginalProfile uint32
++	CurrentProfile  uint32
++	Direction       uint32
++	Loopback        uint32
++}
++
++type fwpmNetEventType uint32
++
++const fwpmNetEventClassifyDrop = 3
++
++//go:notinheap
++type fwpmNetEvent1 struct {
++	Header fwpmNetEventHeader1
++	Type   fwpmNetEventType
++	Drop   *fwpmNetEventClassifyDrop1
++}
+--- /dev/null
++++ b/third_party/wf/zaction_strings.go
+@@ -0,0 +1,43 @@
++// Code generated by "stringer -output=zaction_strings.go -type=Action -trimprefix=Action"; DO NOT EDIT.
++
++package wf
++
++import "strconv"
++
++func _() {
++	// An "invalid array index" compiler error signifies that the constant values have changed.
++	// Re-run the stringer command to generate them again.
++	var x [1]struct{}
++	_ = x[ActionBlock-4097]
++	_ = x[ActionPermit-4098]
++	_ = x[ActionCalloutTerminating-20483]
++	_ = x[ActionCalloutInspection-24580]
++	_ = x[ActionCalloutUnknown-16389]
++}
++
++const (
++	_Action_name_0 = "BlockPermit"
++	_Action_name_1 = "CalloutUnknown"
++	_Action_name_2 = "CalloutTerminating"
++	_Action_name_3 = "CalloutInspection"
++)
++
++var (
++	_Action_index_0 = [...]uint8{0, 5, 11}
++)
++
++func (i Action) String() string {
++	switch {
++	case 4097 <= i && i <= 4098:
++		i -= 4097
++		return _Action_name_0[_Action_index_0[i]:_Action_index_0[i+1]]
++	case i == 16389:
++		return _Action_name_1
++	case i == 20483:
++		return _Action_name_2
++	case i == 24580:
++		return _Action_name_3
++	default:
++		return "Action(" + strconv.FormatInt(int64(i), 10) + ")"
++	}
++}
+--- /dev/null
++++ b/third_party/wf/zconditionflag_strings.go
+@@ -0,0 +1,59 @@
++// Code generated by "stringer -output=zconditionflag_strings.go -type=ConditionFlag -trimprefix=ConditionFlag"; DO NOT EDIT.
++
++package wf
++
++import "strconv"
++
++func _() {
++	// An "invalid array index" compiler error signifies that the constant values have changed.
++	// Re-run the stringer command to generate them again.
++	var x [1]struct{}
++	_ = x[ConditionFlagIsLoopback-1]
++	_ = x[ConditionFlagIsIPSecSecured-2]
++	_ = x[ConditionFlagIsReauthorize-4]
++	_ = x[ConditionFlagIsWildcardBind-8]
++	_ = x[ConditionFlagIsRawEndpoint-16]
++	_ = x[ConditionFlagIsFragmant-32]
++	_ = x[ConditionFlagIsFragmantGroup-64]
++	_ = x[ConditionFlagIsIPSecNATTReclassify-128]
++	_ = x[ConditionFlagIsRequiresALEClassify-256]
++	_ = x[ConditionFlagIsImplicitBind-512]
++	_ = x[ConditionFlagIsReassembled-1024]
++	_ = x[ConditionFlagIsNameAppSpecified-16384]
++	_ = x[ConditionFlagIsPromiscuous-32768]
++	_ = x[ConditionFlagIsAuthFW-65536]
++	_ = x[ConditionFlagIsReclassify-131072]
++	_ = x[ConditionFlagIsOutboundPassThru-262144]
++	_ = x[ConditionFlagIsInboundPassThru-524288]
++	_ = x[ConditionFlagIsConnectionRedirected-1048576]
++}
++
++const _ConditionFlag_name = "IsLoopbackIsIPSecSecuredIsReauthorizeIsWildcardBindIsRawEndpointIsFragmantIsFragmantGroupIsIPSecNATTReclassifyIsRequiresALEClassifyIsImplicitBindIsReassembledIsNameAppSpecifiedIsPromiscuousIsAuthFWIsReclassifyIsOutboundPassThruIsInboundPassThruIsConnectionRedirected"
++
++var _ConditionFlag_map = map[ConditionFlag]string{
++	1:       _ConditionFlag_name[0:10],
++	2:       _ConditionFlag_name[10:24],
++	4:       _ConditionFlag_name[24:37],
++	8:       _ConditionFlag_name[37:51],
++	16:      _ConditionFlag_name[51:64],
++	32:      _ConditionFlag_name[64:74],
++	64:      _ConditionFlag_name[74:89],
++	128:     _ConditionFlag_name[89:110],
++	256:     _ConditionFlag_name[110:131],
++	512:     _ConditionFlag_name[131:145],
++	1024:    _ConditionFlag_name[145:158],
++	16384:   _ConditionFlag_name[158:176],
++	32768:   _ConditionFlag_name[176:189],
++	65536:   _ConditionFlag_name[189:197],
++	131072:  _ConditionFlag_name[197:209],
++	262144:  _ConditionFlag_name[209:227],
++	524288:  _ConditionFlag_name[227:244],
++	1048576: _ConditionFlag_name[244:266],
++}
++
++func (i ConditionFlag) String() string {
++	if str, ok := _ConditionFlag_map[i]; ok {
++		return str
++	}
++	return "ConditionFlag(" + strconv.FormatInt(int64(i), 10) + ")"
++}
+--- /dev/null
++++ b/third_party/wf/zdatatype_strings.go
+@@ -0,0 +1,59 @@
++// Code generated by "stringer -output=zdatatype_strings.go -type=dataType -trimprefix=dataType"; DO NOT EDIT.
++
++package wf
++
++import "strconv"
++
++func _() {
++	// An "invalid array index" compiler error signifies that the constant values have changed.
++	// Re-run the stringer command to generate them again.
++	var x [1]struct{}
++	_ = x[dataTypeEmpty-0]
++	_ = x[dataTypeUint8-1]
++	_ = x[dataTypeUint16-2]
++	_ = x[dataTypeUint32-3]
++	_ = x[dataTypeUint64-4]
++	_ = x[dataTypeByteArray16-11]
++	_ = x[dataTypeByteBlob-12]
++	_ = x[dataTypeSID-13]
++	_ = x[dataTypeSecurityDescriptor-14]
++	_ = x[dataTypeTokenInformation-15]
++	_ = x[dataTypeTokenAccessInformation-16]
++	_ = x[dataTypeArray6-18]
++	_ = x[dataTypeBitmapIndex-19]
++	_ = x[dataTypeV4AddrMask-256]
++	_ = x[dataTypeV6AddrMask-257]
++	_ = x[dataTypeRange-258]
++}
++
++const (
++	_dataType_name_0 = "EmptyUint8Uint16Uint32Uint64"
++	_dataType_name_1 = "ByteArray16ByteBlobSIDSecurityDescriptorTokenInformationTokenAccessInformation"
++	_dataType_name_2 = "Array6BitmapIndex"
++	_dataType_name_3 = "V4AddrMaskV6AddrMaskRange"
++)
++
++var (
++	_dataType_index_0 = [...]uint8{0, 5, 10, 16, 22, 28}
++	_dataType_index_1 = [...]uint8{0, 11, 19, 22, 40, 56, 78}
++	_dataType_index_2 = [...]uint8{0, 6, 17}
++	_dataType_index_3 = [...]uint8{0, 10, 20, 25}
++)
++
++func (i dataType) String() string {
++	switch {
++	case i <= 4:
++		return _dataType_name_0[_dataType_index_0[i]:_dataType_index_0[i+1]]
++	case 11 <= i && i <= 16:
++		i -= 11
++		return _dataType_name_1[_dataType_index_1[i]:_dataType_index_1[i+1]]
++	case 18 <= i && i <= 19:
++		i -= 18
++		return _dataType_name_2[_dataType_index_2[i]:_dataType_index_2[i+1]]
++	case 256 <= i && i <= 258:
++		i -= 256
++		return _dataType_name_3[_dataType_index_3[i]:_dataType_index_3[i+1]]
++	default:
++		return "dataType(" + strconv.FormatInt(int64(i), 10) + ")"
++	}
++}
+--- /dev/null
++++ b/third_party/wf/zfieldtype_strings.go
+@@ -0,0 +1,25 @@
++// Code generated by "stringer -output=zfieldtype_strings.go -type=fwpmFieldType -trimprefix=fwpmFieldtype"; DO NOT EDIT.
++
++package wf
++
++import "strconv"
++
++func _() {
++	// An "invalid array index" compiler error signifies that the constant values have changed.
++	// Re-run the stringer command to generate them again.
++	var x [1]struct{}
++	_ = x[fwpmFieldTypeRawData-0]
++	_ = x[fwpmFieldTypeIPAddress-1]
++	_ = x[fwpmFieldTypeFlags-2]
++}
++
++const _fwpmFieldType_name = "fwpmFieldTypeRawDatafwpmFieldTypeIPAddressfwpmFieldTypeFlags"
++
++var _fwpmFieldType_index = [...]uint8{0, 20, 42, 60}
++
++func (i fwpmFieldType) String() string {
++	if i >= fwpmFieldType(len(_fwpmFieldType_index)-1) {
++		return "fwpmFieldType(" + strconv.FormatInt(int64(i), 10) + ")"
++	}
++	return _fwpmFieldType_name[_fwpmFieldType_index[i]:_fwpmFieldType_index[i+1]]
++}
+--- /dev/null
++++ b/third_party/wf/zfilterenumflags_strings.go
+@@ -0,0 +1,28 @@
++// Code generated by "stringer -output=zfilterenumflags_strings.go -type=filterEnumFlags -trimprefix=filterEnumFlags"; DO NOT EDIT.
++
++package wf
++
++import "strconv"
++
++func _() {
++	// An "invalid array index" compiler error signifies that the constant values have changed.
++	// Re-run the stringer command to generate them again.
++	var x [1]struct{}
++	_ = x[filterEnumFlagsBestTerminatingMatch-1]
++	_ = x[filterEnumFlagsSorted-2]
++	_ = x[filterEnumFlagsBootTimeOnly-3]
++	_ = x[filterEnumFlagsIncludeBootTime-4]
++	_ = x[filterEnumFlagsIncludeDisabled-5]
++}
++
++const _filterEnumFlags_name = "BestTerminatingMatchSortedBootTimeOnlyIncludeBootTimeIncludeDisabled"
++
++var _filterEnumFlags_index = [...]uint8{0, 20, 26, 38, 53, 68}
++
++func (i filterEnumFlags) String() string {
++	i -= 1
++	if i >= filterEnumFlags(len(_filterEnumFlags_index)-1) {
++		return "filterEnumFlags(" + strconv.FormatInt(int64(i+1), 10) + ")"
++	}
++	return _filterEnumFlags_name[_filterEnumFlags_index[i]:_filterEnumFlags_index[i+1]]
++}
+--- /dev/null
++++ b/third_party/wf/zfilterenumtype_strings.go
+@@ -0,0 +1,24 @@
++// Code generated by "stringer -output=zfilterenumtype_strings.go -type=filterEnumType -trimprefix=filterEnumType"; DO NOT EDIT.
++
++package wf
++
++import "strconv"
++
++func _() {
++	// An "invalid array index" compiler error signifies that the constant values have changed.
++	// Re-run the stringer command to generate them again.
++	var x [1]struct{}
++	_ = x[filterEnumTypeFullyContained-0]
++	_ = x[filterEnumTypeOverlapping-1]
++}
++
++const _filterEnumType_name = "FullyContainedOverlapping"
++
++var _filterEnumType_index = [...]uint8{0, 14, 25}
++
++func (i filterEnumType) String() string {
++	if i >= filterEnumType(len(_filterEnumType_index)-1) {
++		return "filterEnumType(" + strconv.FormatInt(int64(i), 10) + ")"
++	}
++	return _filterEnumType_name[_filterEnumType_index[i]:_filterEnumType_index[i+1]]
++}
+--- /dev/null
++++ b/third_party/wf/zfilterflags_strings.go
+@@ -0,0 +1,51 @@
++// Code generated by "stringer -output=zfilterflags_strings.go -type=fwpmFilterFlags -trimprefix=fwpmFilterFlags"; DO NOT EDIT.
++
++package wf
++
++import "strconv"
++
++func _() {
++	// An "invalid array index" compiler error signifies that the constant values have changed.
++	// Re-run the stringer command to generate them again.
++	var x [1]struct{}
++	_ = x[fwpmFilterFlagsPersistent-1]
++	_ = x[fwpmFilterFlagsBootTime-2]
++	_ = x[fwpmFilterFlagsHasProviderContext-4]
++	_ = x[fwpmFilterFlagsClearActionRight-8]
++	_ = x[fwpmFilterFlagsPermitIfCalloutUnregistered-16]
++	_ = x[fwpmFilterFlagsDisabled-32]
++	_ = x[fwpmFilterFlagsIndexed-64]
++}
++
++const (
++	_fwpmFilterFlags_name_0 = "PersistentBootTime"
++	_fwpmFilterFlags_name_1 = "HasProviderContext"
++	_fwpmFilterFlags_name_2 = "ClearActionRight"
++	_fwpmFilterFlags_name_3 = "PermitIfCalloutUnregistered"
++	_fwpmFilterFlags_name_4 = "Disabled"
++	_fwpmFilterFlags_name_5 = "Indexed"
++)
++
++var (
++	_fwpmFilterFlags_index_0 = [...]uint8{0, 10, 18}
++)
++
++func (i fwpmFilterFlags) String() string {
++	switch {
++	case 1 <= i && i <= 2:
++		i -= 1
++		return _fwpmFilterFlags_name_0[_fwpmFilterFlags_index_0[i]:_fwpmFilterFlags_index_0[i+1]]
++	case i == 4:
++		return _fwpmFilterFlags_name_1
++	case i == 8:
++		return _fwpmFilterFlags_name_2
++	case i == 16:
++		return _fwpmFilterFlags_name_3
++	case i == 32:
++		return _fwpmFilterFlags_name_4
++	case i == 64:
++		return _fwpmFilterFlags_name_5
++	default:
++		return "fwpmFilterFlags(" + strconv.FormatInt(int64(i), 10) + ")"
++	}
++}
+--- /dev/null
++++ b/third_party/wf/zguids.go
+@@ -0,0 +1,634 @@
++package wf
++
++import "golang.org/x/sys/windows"
++
++// Well-known callout IDs.
++var (
++	guidCalloutEdgeTraversalALEListenV4              = windows.GUID{0x33486ab5, 0x6d5e, 0x4e65, [8]byte{0xa0, 0x0b, 0xa7, 0xaf, 0xed, 0x0b, 0xa9, 0xa1}}
++	guidCalloutEdgeTraversalALEResourceAssignmentV4  = windows.GUID{0x079b1010, 0xf1c5, 0x4fcd, [8]byte{0xae, 0x05, 0xda, 0x41, 0x10, 0x7a, 0xbd, 0x0b}}
++	guidCalloutHttpTemplateSslHandshake              = windows.GUID{0xb3423249, 0x8d09, 0x4858, [8]byte{0x92, 0x10, 0x95, 0xc7, 0xfd, 0xa8, 0xe3, 0x0f}}
++	guidCalloutIPSecALEConnectV4                     = windows.GUID{0x6ac141fc, 0xf75d, 0x4203, [8]byte{0xb9, 0xc8, 0x48, 0xe6, 0x14, 0x9c, 0x27, 0x12}}
++	guidCalloutIPSecALEConnectV6                     = windows.GUID{0x4c0dda05, 0xe31f, 0x4666, [8]byte{0x90, 0xb0, 0xb3, 0xdf, 0xad, 0x34, 0x12, 0x9a}}
++	guidCalloutIPSecDospForwardV4                    = windows.GUID{0x2fcb56ec, 0xcd37, 0x4b4f, [8]byte{0xb1, 0x08, 0x62, 0xc2, 0xb1, 0x85, 0x0a, 0x0c}}
++	guidCalloutIPSecDospForwardV6                    = windows.GUID{0x6d08a342, 0xdb9e, 0x4fbe, [8]byte{0x9e, 0xd2, 0x57, 0x37, 0x4c, 0xe8, 0x9f, 0x79}}
++	guidCalloutIPSecForwardInboundTunnelV4           = windows.GUID{0x28829633, 0xc4f0, 0x4e66, [8]byte{0x87, 0x3f, 0x84, 0x4d, 0xb2, 0xa8, 0x99, 0xc7}}
++	guidCalloutIPSecForwardInboundTunnelV6           = windows.GUID{0xaf50bec2, 0xc686, 0x429a, [8]byte{0x88, 0x4d, 0xb7, 0x44, 0x43, 0xe7, 0xb0, 0xb4}}
++	guidCalloutIPSecForwardOutboundTunnelV4          = windows.GUID{0xfb532136, 0x15cb, 0x440b, [8]byte{0x93, 0x7c, 0x17, 0x17, 0xca, 0x32, 0x0c, 0x40}}
++	guidCalloutIPSecForwardOutboundTunnelV6          = windows.GUID{0xdae640cc, 0xe021, 0x4bee, [8]byte{0x9e, 0xb6, 0xa4, 0x8b, 0x27, 0x5c, 0x8c, 0x1d}}
++	guidCalloutIPSecInboundInitiateSecureV4          = windows.GUID{0x7dff309b, 0xba7d, 0x4aba, [8]byte{0x91, 0xaa, 0xae, 0x5c, 0x66, 0x40, 0xc9, 0x44}}
++	guidCalloutIPSecInboundInitiateSecureV6          = windows.GUID{0xa9a0d6d9, 0xc58c, 0x474e, [8]byte{0x8a, 0xeb, 0x3c, 0xfe, 0x99, 0xd6, 0xd5, 0x3d}}
++	guidCalloutIPSecInboundTransportV4               = windows.GUID{0x5132900d, 0x5e84, 0x4b5f, [8]byte{0x80, 0xe4, 0x01, 0x74, 0x1e, 0x81, 0xff, 0x10}}
++	guidCalloutIPSecInboundTransportV6               = windows.GUID{0x49d3ac92, 0x2a6c, 0x4dcf, [8]byte{0x95, 0x5f, 0x1c, 0x3b, 0xe0, 0x09, 0xdd, 0x99}}
++	guidCalloutIPSecInboundTunnelALEAcceptV4         = windows.GUID{0x3df6e7de, 0xfd20, 0x48f2, [8]byte{0x9f, 0x26, 0xf8, 0x54, 0x44, 0x4c, 0xba, 0x79}}
++	guidCalloutIPSecInboundTunnelALEAcceptV6         = windows.GUID{0xa1e392d3, 0x72ac, 0x47bb, [8]byte{0x87, 0xa7, 0x01, 0x22, 0xc6, 0x94, 0x34, 0xab}}
++	guidCalloutIPSecInboundTunnelV4                  = windows.GUID{0x191a8a46, 0x0bf8, 0x46cf, [8]byte{0xb0, 0x45, 0x4b, 0x45, 0xdf, 0xa6, 0xa3, 0x24}}
++	guidCalloutIPSecInboundTunnelV6                  = windows.GUID{0x80c342e3, 0x1e53, 0x4d6f, [8]byte{0x9b, 0x44, 0x03, 0xdf, 0x5a, 0xee, 0xe1, 0x54}}
++	guidCalloutIPSecOutboundTransportV4              = windows.GUID{0x4b46bf0a, 0x4523, 0x4e57, [8]byte{0xaa, 0x38, 0xa8, 0x79, 0x87, 0xc9, 0x10, 0xd9}}
++	guidCalloutIPSecOutboundTransportV6              = windows.GUID{0x38d87722, 0xad83, 0x4f11, [8]byte{0xa9, 0x1f, 0xdf, 0x0f, 0xb0, 0x77, 0x22, 0x5b}}
++	guidCalloutIPSecOutboundTunnelV4                 = windows.GUID{0x70a4196c, 0x835b, 0x4fb0, [8]byte{0x98, 0xe8, 0x07, 0x5f, 0x4d, 0x97, 0x7d, 0x46}}
++	guidCalloutIPSecOutboundTunnelV6                 = windows.GUID{0xf1835363, 0xa6a5, 0x4e62, [8]byte{0xb1, 0x80, 0x23, 0xdb, 0x78, 0x9d, 0x8d, 0xa6}}
++	guidCalloutPolicySilentModeAuthConnectLayerV4    = windows.GUID{0x5fbfc31d, 0xa51c, 0x44dc, [8]byte{0xac, 0xb6, 0x6, 0x24, 0xa0, 0x30, 0xa7, 0x00}}
++	guidCalloutPolicySilentModeAuthConnectLayerV6    = windows.GUID{0x5fbfc31d, 0xa51c, 0x44dc, [8]byte{0xac, 0xb6, 0x6, 0x24, 0xa0, 0x30, 0xa7, 0x01}}
++	guidCalloutPolicySilentModeAuthRecvAcceptLayerV4 = windows.GUID{0x5fbfc31d, 0xa51c, 0x44dc, [8]byte{0xac, 0xb6, 0x6, 0x24, 0xa0, 0x30, 0xa7, 0x02}}
++	guidCalloutPolicySilentModeAuthRecvAcceptLayerV6 = windows.GUID{0x5fbfc31d, 0xa51c, 0x44dc, [8]byte{0xac, 0xb6, 0x6, 0x24, 0xa0, 0x30, 0xa7, 0x03}}
++	guidCalloutReservedAuthConnectLayerV4            = windows.GUID{0x288b524d, 0x566, 0x4e19, [8]byte{0xb6, 0x12, 0x8f, 0x44, 0x1a, 0x2e, 0x59, 0x49}}
++	guidCalloutReservedAuthConnectLayerV6            = windows.GUID{0xb84b92, 0x2b5e, 0x4b71, [8]byte{0xab, 0xe, 0xaa, 0xca, 0x43, 0xe3, 0x87, 0xe6}}
++	guidCalloutSetOptionsAuthConnectLayerV4          = windows.GUID{0xbc582280, 0x1677, 0x41e9, [8]byte{0x94, 0xab, 0xc2, 0xfc, 0xb1, 0x5c, 0x2e, 0xeb}}
++	guidCalloutSetOptionsAuthConnectLayerV6          = windows.GUID{0x98e5373c, 0xb884, 0x490f, [8]byte{0xb6, 0x5f, 0x2f, 0x6a, 0x4a, 0x57, 0x51, 0x95}}
++	guidCalloutSetOptionsAuthRecvAcceptLayerV4       = windows.GUID{0x2d55f008, 0x0c01, 0x4f92, [8]byte{0xb2, 0x6e, 0xa0, 0x8a, 0x94, 0x56, 0x9b, 0x8d}}
++	guidCalloutSetOptionsAuthRecvAcceptLayerV6       = windows.GUID{0x63018537, 0xf281, 0x4dc4, [8]byte{0x83, 0xd3, 0x8d, 0xec, 0x18, 0xb7, 0xad, 0xe2}}
++	guidCalloutTCPChimneyAcceptLayerV4               = windows.GUID{0xe183ecb2, 0x3a7f, 0x4b54, [8]byte{0x8a, 0xd9, 0x76, 0x05, 0x0e, 0xd8, 0x80, 0xca}}
++	guidCalloutTCPChimneyAcceptLayerV6               = windows.GUID{0x0378cf41, 0xbf98, 0x4603, [8]byte{0x81, 0xf2, 0x7f, 0x12, 0x58, 0x60, 0x79, 0xf6}}
++	guidCalloutTCPChimneyConnectLayerV4              = windows.GUID{0xf3e10ab3, 0x2c25, 0x4279, [8]byte{0xac, 0x36, 0xc3, 0x0f, 0xc1, 0x81, 0xbe, 0xc4}}
++	guidCalloutTCPChimneyConnectLayerV6              = windows.GUID{0x39e22085, 0xa341, 0x42fc, [8]byte{0xa2, 0x79, 0xae, 0xc9, 0x4e, 0x68, 0x9c, 0x56}}
++	guidCalloutTCPTemplatesAcceptLayerV4             = windows.GUID{0x2f23f5d0, 0x40c4, 0x4c41, [8]byte{0xa2, 0x54, 0x46, 0xd8, 0xdb, 0xa8, 0x95, 0x7c}}
++	guidCalloutTCPTemplatesAcceptLayerV6             = windows.GUID{0xb25152f0, 0x991c, 0x4f53, [8]byte{0xbb, 0xe7, 0xd2, 0x4b, 0x45, 0xfe, 0x63, 0x2c}}
++	guidCalloutTCPTemplatesConnectLayerV4            = windows.GUID{0x215a0b39, 0x4b7e, 0x4eda, [8]byte{0x8c, 0xe4, 0x17, 0x96, 0x79, 0xdf, 0x62, 0x24}}
++	guidCalloutTCPTemplatesConnectLayerV6            = windows.GUID{0x838b37a1, 0x5c12, 0x4d34, [8]byte{0x8b, 0x38, 0x07, 0x87, 0x28, 0xb2, 0xd2, 0x5c}}
++	guidCalloutTeredoALEListenV6                     = windows.GUID{0x81a434e7, 0xf60c, 0x4378, [8]byte{0xba, 0xb8, 0xc6, 0x25, 0xa3, 0x0f, 0x01, 0x97}}
++	guidCalloutTeredoALEResourceAssignmentV6         = windows.GUID{0x31b95392, 0x066e, 0x42a2, [8]byte{0xb7, 0xdb, 0x92, 0xf8, 0xac, 0xdd, 0x56, 0xf9}}
++	guidCalloutWFPTransportLayerV4SilentDrop         = windows.GUID{0xeda08606, 0x2494, 0x4d78, [8]byte{0x89, 0xbc, 0x67, 0x83, 0x7c, 0x03, 0xb9, 0x69}}
++	guidCalloutWFPTransportLayerV6SilentDrop         = windows.GUID{0x8693cc74, 0xa075, 0x4156, [8]byte{0xb4, 0x76, 0x92, 0x86, 0xee, 0xce, 0x81, 0x4e}}
++)
++
++// Well-known field IDs.
++var (
++	FieldALEAppID                        = FieldID{0xd78e1e87, 0x8644, 0x4ea5, [8]byte{0x94, 0x37, 0xd8, 0x09, 0xec, 0xef, 0xc9, 0x71}}
++	FieldALEEffectiveName                = FieldID{0xb1277b9a, 0xb781, 0x40fc, [8]byte{0x96, 0x71, 0xe5, 0xf1, 0xb9, 0x89, 0xf3, 0x4e}}
++	FieldALENAPContext                   = FieldID{0x46275a9d, 0xc03f, 0x4d77, [8]byte{0xb7, 0x84, 0x1c, 0x57, 0xf4, 0xd0, 0x27, 0x53}}
++	FieldALEOriginalAppID                = FieldID{0x0e6cd086, 0xe1fb, 0x4212, [8]byte{0x84, 0x2f, 0x8a, 0x9f, 0x99, 0x3f, 0xb3, 0xf6}}
++	FieldALEPackageID                    = FieldID{0x71bc78fa, 0xf17c, 0x4997, [8]byte{0xa6, 0x2, 0x6a, 0xbb, 0x26, 0x1f, 0x35, 0x1c}}
++	FieldALEPromiscuousMode              = FieldID{0x1c974776, 0x7182, 0x46e9, [8]byte{0xaf, 0xd3, 0xb0, 0x29, 0x10, 0xe3, 0x03, 0x34}}
++	FieldALEReauthReason                 = FieldID{0xb482d227, 0x1979, 0x4a98, [8]byte{0x80, 0x44, 0x18, 0xbb, 0xe6, 0x23, 0x75, 0x42}}
++	FieldALERemoteMachineID              = FieldID{0x1aa47f51, 0x7f93, 0x4508, [8]byte{0xa2, 0x71, 0x81, 0xab, 0xb0, 0x0c, 0x9c, 0xab}}
++	FieldALERemoteUserID                 = FieldID{0xf63073b7, 0x0189, 0x4ab0, [8]byte{0x95, 0xa4, 0x61, 0x23, 0xcb, 0xfa, 0xb8, 0x62}}
++	FieldALESecurityAttributeFqbnValue   = FieldID{0x37a57699, 0x5883, 0x4963, [8]byte{0x92, 0xb8, 0x3e, 0x70, 0x46, 0x88, 0xb0, 0xad}}
++	FieldALESioFirewallSystemPort        = FieldID{0xb9f4e088, 0xcb98, 0x4efb, [8]byte{0xa2, 0xc7, 0xad, 0x07, 0x33, 0x26, 0x43, 0xdb}}
++	FieldALEUserID                       = FieldID{0xaf043a0a, 0xb34d, 0x4f86, [8]byte{0x97, 0x9c, 0xc9, 0x03, 0x71, 0xaf, 0x6e, 0x66}}
++	FieldArrivalInterfaceIndex           = FieldID{0xcc088db3, 0x1792, 0x4a71, [8]byte{0xb0, 0xf9, 0x03, 0x7d, 0x21, 0xcd, 0x82, 0x8b}}
++	FieldArrivalInterfaceProfileID       = FieldID{0xcdfe6aab, 0xc083, 0x4142, [8]byte{0x86, 0x79, 0xc0, 0x8f, 0x95, 0x32, 0x9c, 0x61}}
++	FieldArrivalInterfaceType            = FieldID{0x89f990de, 0xe798, 0x4e6d, [8]byte{0xab, 0x76, 0x7c, 0x95, 0x58, 0x29, 0x2e, 0x6f}}
++	FieldArrivalTunnelType               = FieldID{0x511166dc, 0x7a8c, 0x4aa7, [8]byte{0xb5, 0x33, 0x95, 0xab, 0x59, 0xfb, 0x03, 0x40}}
++	FieldAuthenticationType              = FieldID{0xeb458cd5, 0xda7b, 0x4ef9, [8]byte{0x8d, 0x43, 0x7b, 0x0a, 0x84, 0x03, 0x32, 0xf2}}
++	FieldBitmapIPLocalAddress            = FieldID{0x16ebc3df, 0x957a, 0x452e, [8]byte{0xa1, 0xfc, 0x3d, 0x2f, 0xf6, 0xa7, 0x30, 0xba}}
++	FieldBitmapIPLocalPort               = FieldID{0x9f90a920, 0xc3b5, 0x4569, [8]byte{0xba, 0x31, 0x8b, 0xd3, 0x91, 0xd, 0xc6, 0x56}}
++	FieldBitmapIPRemoteAddress           = FieldID{0x33f00e25, 0x8eec, 0x4531, [8]byte{0xa0, 0x5, 0x41, 0xb9, 0x11, 0xf6, 0x24, 0x52}}
++	FieldBitmapIPRemotePort              = FieldID{0x2663d549, 0xaaf2, 0x46a2, [8]byte{0x86, 0x66, 0x1e, 0x76, 0x67, 0xf8, 0x69, 0x85}}
++	FieldBitmapIndexKey                  = FieldID{0xf36514c, 0x3226, 0x4a81, [8]byte{0xa2, 0x14, 0x2d, 0x51, 0x8b, 0x4, 0xd0, 0x8a}}
++	FieldClientCertKeyLength             = FieldID{0xa3ec00c7, 0x05f4, 0x4df7, [8]byte{0x91, 0xf2, 0x5f, 0x60, 0xd9, 0x1f, 0xf4, 0x43}}
++	FieldClientCertOid                   = FieldID{0xc491ad5e, 0xf882, 0x4283, [8]byte{0xb9, 0x16, 0x43, 0x6b, 0x10, 0x3f, 0xf4, 0xad}}
++	FieldClientToken                     = FieldID{0xc228fc1e, 0x403a, 0x4478, [8]byte{0xbe, 0x05, 0xc9, 0xba, 0xa4, 0xc0, 0x5a, 0xce}}
++	FieldCompartmentID                   = FieldID{0x35a791ab, 0x4ac, 0x4ff2, [8]byte{0xa6, 0xbb, 0xda, 0x6c, 0xfa, 0xc7, 0x18, 0x6}}
++	FieldCurrentProfileID                = FieldID{0xab3033c9, 0xc0e3, 0x4759, [8]byte{0x93, 0x7d, 0x57, 0x58, 0xc6, 0x5d, 0x4a, 0xe3}}
++	FieldDCOMAppID                       = FieldID{0xff2e7b4d, 0x3112, 0x4770, [8]byte{0xb6, 0x36, 0x4d, 0x24, 0xae, 0x3a, 0x6a, 0xf2}}
++	FieldDestinationInterfaceIndex       = FieldID{0x35cf6522, 0x4139, 0x45ee, [8]byte{0xa0, 0xd5, 0x67, 0xb8, 0x09, 0x49, 0xd8, 0x79}}
++	FieldDestinationSubInterfaceIndex    = FieldID{0x2b7d4399, 0xd4c7, 0x4738, [8]byte{0xa2, 0xf5, 0xe9, 0x94, 0xb4, 0x3d, 0xa3, 0x88}}
++	FieldDirection                       = FieldID{0x8784c146, 0xca97, 0x44d6, [8]byte{0x9f, 0xd1, 0x19, 0xfb, 0x18, 0x40, 0xcb, 0xf7}}
++	FieldEmbeddedLocalAddressType        = FieldID{0x4672a468, 0x8a0a, 0x4202, [8]byte{0xab, 0xb4, 0x84, 0x9e, 0x92, 0xe6, 0x68, 0x09}}
++	FieldEmbeddedLocalPort               = FieldID{0xbfca394d, 0xacdb, 0x484e, [8]byte{0xb8, 0xe6, 0x2a, 0xff, 0x79, 0x75, 0x73, 0x45}}
++	FieldEmbeddedProtocol                = FieldID{0x07784107, 0xa29e, 0x4c7b, [8]byte{0x9e, 0xc7, 0x29, 0xc4, 0x4a, 0xfa, 0xfd, 0xbc}}
++	FieldEmbeddedRemoteAddress           = FieldID{0x77ee4b39, 0x3273, 0x4671, [8]byte{0xb6, 0x3b, 0xab, 0x6f, 0xeb, 0x66, 0xee, 0xb6}}
++	FieldEmbeddedRemotePort              = FieldID{0xcae4d6a1, 0x2968, 0x40ed, [8]byte{0xa4, 0xce, 0x54, 0x71, 0x60, 0xdd, 0xa8, 0x8d}}
++	FieldEtherType                       = FieldID{0xfd08948d, 0xa219, 0x4d52, [8]byte{0xbb, 0x98, 0x1a, 0x55, 0x40, 0xee, 0x7b, 0x4e}}
++	FieldFlags                           = FieldID{0x632ce23b, 0x5167, 0x435c, [8]byte{0x86, 0xd7, 0xe9, 0x03, 0x68, 0x4a, 0xa8, 0x0c}}
++	FieldIPArrivalInterface              = FieldID{0x618a9b6d, 0x386b, 0x4136, [8]byte{0xad, 0x6e, 0xb5, 0x15, 0x87, 0xcf, 0xb1, 0xcd}}
++	FieldIPDestinationAddress            = FieldID{0x2d79133b, 0xb390, 0x45c6, [8]byte{0x86, 0x99, 0xac, 0xac, 0xea, 0xaf, 0xed, 0x33}}
++	FieldIPDestinationAddressType        = FieldID{0x1ec1b7c9, 0x4eea, 0x4f5e, [8]byte{0xb9, 0xef, 0x76, 0xbe, 0xaa, 0xaf, 0x17, 0xee}}
++	FieldIPDestinationPort               = FieldID{0xce6def45, 0x60fb, 0x4a7b, [8]byte{0xa3, 0x04, 0xaf, 0x30, 0xa1, 0x17, 0x00, 0x0e}}
++	FieldIPForwardInterface              = FieldID{0x1076b8a5, 0x6323, 0x4c5e, [8]byte{0x98, 0x10, 0xe8, 0xd3, 0xfc, 0x9e, 0x61, 0x36}}
++	FieldIPLocalAddress                  = FieldID{0xd9ee00de, 0xc1ef, 0x4617, [8]byte{0xbf, 0xe3, 0xff, 0xd8, 0xf5, 0xa0, 0x89, 0x57}}
++	FieldIPLocalAddressType              = FieldID{0x6ec7f6c4, 0x376b, 0x45d7, [8]byte{0x9e, 0x9c, 0xd3, 0x37, 0xce, 0xdc, 0xd2, 0x37}}
++	FieldIPLocalAddressV4                = FieldID{0x03a629cb, 0x6e52, 0x49f8, [8]byte{0x9c, 0x41, 0x57, 0x09, 0x63, 0x3c, 0x09, 0xcf}}
++	FieldIPLocalAddressV6                = FieldID{0x2381be84, 0x7524, 0x45b3, [8]byte{0xa0, 0x5b, 0x1e, 0x63, 0x7d, 0x9c, 0x7a, 0x6a}}
++	FieldIPLocalInterface                = FieldID{0x4cd62a49, 0x59c3, 0x4969, [8]byte{0xb7, 0xf3, 0xbd, 0xa5, 0xd3, 0x28, 0x90, 0xa4}}
++	FieldIPLocalPort                     = FieldID{0x0c1ba1af, 0x5765, 0x453f, [8]byte{0xaf, 0x22, 0xa8, 0xf7, 0x91, 0xac, 0x77, 0x5b}}
++	FieldIPNexthopAddress                = FieldID{0xeabe448a, 0xa711, 0x4d64, [8]byte{0x85, 0xb7, 0x3f, 0x76, 0xb6, 0x52, 0x99, 0xc7}}
++	FieldIPNexthopInterface              = FieldID{0x93ae8f5b, 0x7f6f, 0x4719, [8]byte{0x98, 0xc8, 0x14, 0xe9, 0x74, 0x29, 0xef, 0x04}}
++	FieldIPPhysicalArrivalInterface      = FieldID{0xda50d5c8, 0xfa0d, 0x4c89, [8]byte{0xb0, 0x32, 0x6e, 0x62, 0x13, 0x6d, 0x1e, 0x96}}
++	FieldIPPhysicalNexthopInterface      = FieldID{0xf09bd5ce, 0x5150, 0x48be, [8]byte{0xb0, 0x98, 0xc2, 0x51, 0x52, 0xfb, 0x1f, 0x92}}
++	FieldIPProtocol                      = FieldID{0x3971ef2b, 0x623e, 0x4f9a, [8]byte{0x8c, 0xb1, 0x6e, 0x79, 0xb8, 0x06, 0xb9, 0xa7}}
++	FieldIPRemoteAddress                 = FieldID{0xb235ae9a, 0x1d64, 0x49b8, [8]byte{0xa4, 0x4c, 0x5f, 0xf3, 0xd9, 0x09, 0x50, 0x45}}
++	FieldIPRemoteAddressV4               = FieldID{0x1febb610, 0x3bcc, 0x45e1, [8]byte{0xbc, 0x36, 0x2e, 0x06, 0x7e, 0x2c, 0xb1, 0x86}}
++	FieldIPRemoteAddressV6               = FieldID{0x246e1d8c, 0x8bee, 0x4018, [8]byte{0x9b, 0x98, 0x31, 0xd4, 0x58, 0x2f, 0x33, 0x61}}
++	FieldIPRemotePort                    = FieldID{0xc35a604d, 0xd22b, 0x4e1a, [8]byte{0x91, 0xb4, 0x68, 0xf6, 0x74, 0xee, 0x67, 0x4b}}
++	FieldIPSecPolicyKey                  = FieldID{0xad37dee3, 0x722f, 0x45cc, [8]byte{0xa4, 0xe3, 0x06, 0x80, 0x48, 0x12, 0x44, 0x52}}
++	FieldIPSecSecurityRealmID            = FieldID{0x37a57700, 0x5884, 0x4964, [8]byte{0x92, 0xb8, 0x3e, 0x70, 0x46, 0x88, 0xb0, 0xad}}
++	FieldIPSourceAddress                 = FieldID{0xae96897e, 0x2e94, 0x4bc9, [8]byte{0xb3, 0x13, 0xb2, 0x7e, 0xe8, 0x0e, 0x57, 0x4d}}
++	FieldIPSourcePort                    = FieldID{0xa6afef91, 0x3df4, 0x4730, [8]byte{0xa2, 0x14, 0xf5, 0x42, 0x6a, 0xeb, 0xf8, 0x21}}
++	FieldImageName                       = FieldID{0xd024de4d, 0xdeaa, 0x4317, [8]byte{0x9c, 0x85, 0xe4, 0x0e, 0xf6, 0xe1, 0x40, 0xc3}}
++	FieldInterfaceIndex                  = FieldID{0x667fd755, 0xd695, 0x434a, [8]byte{0x8a, 0xf5, 0xd3, 0x83, 0x5a, 0x12, 0x59, 0xbc}}
++	FieldInterfaceMACAddress             = FieldID{0xf6e63dce, 0x1f4b, 0x4c6b, [8]byte{0xb6, 0xef, 0x11, 0x65, 0xe7, 0x1f, 0x8e, 0xe7}}
++	FieldInterfaceQuarantineEpoch        = FieldID{0xcce68d5e, 0x053b, 0x43a8, [8]byte{0x9a, 0x6f, 0x33, 0x38, 0x4c, 0x28, 0xe4, 0xf6}}
++	FieldInterfaceType                   = FieldID{0xdaf8cd14, 0xe09e, 0x4c93, [8]byte{0xa5, 0xae, 0xc5, 0xc1, 0x3b, 0x73, 0xff, 0xca}}
++	FieldKMAuthNAPContext                = FieldID{0x35d0ea0e, 0x15ca, 0x492b, [8]byte{0x90, 0x0e, 0x97, 0xfd, 0x46, 0x35, 0x2c, 0xce}}
++	FieldKMMode                          = FieldID{0xfeef4582, 0xef8f, 0x4f7b, [8]byte{0x85, 0x8b, 0x90, 0x77, 0xd1, 0x22, 0xde, 0x47}}
++	FieldKMType                          = FieldID{0xff0f5f49, 0x0ceb, 0x481b, [8]byte{0x86, 0x38, 0x14, 0x79, 0x79, 0x1f, 0x3f, 0x2c}}
++	FieldL2Flags                         = FieldID{0x7bc43cbf, 0x37ba, 0x45f1, [8]byte{0xb7, 0x4a, 0x82, 0xff, 0x51, 0x8e, 0xeb, 0x10}}
++	FieldLocalInterfaceProfileID         = FieldID{0x4ebf7562, 0x9f18, 0x4d06, [8]byte{0x99, 0x41, 0xa7, 0xa6, 0x25, 0x74, 0x4d, 0x71}}
++	FieldMACDestinationAddress           = FieldID{0x04ea2a93, 0x858c, 0x4027, [8]byte{0xb6, 0x13, 0xb4, 0x31, 0x80, 0xc7, 0x85, 0x9e}}
++	FieldMACDestinationAddressType       = FieldID{0xae052932, 0xef42, 0x4e99, [8]byte{0xb1, 0x29, 0xf3, 0xb3, 0x13, 0x9e, 0x34, 0xf7}}
++	FieldMACLocalAddress                 = FieldID{0xd999e981, 0x7948, 0x4c83, [8]byte{0xb7, 0x42, 0xc8, 0x4e, 0x3b, 0x67, 0x8f, 0x8f}}
++	FieldMACLocalAddressType             = FieldID{0xcc31355c, 0x3073, 0x4ffb, [8]byte{0xa1, 0x4f, 0x79, 0x41, 0x5c, 0xb1, 0xea, 0xd1}}
++	FieldMACRemoteAddress                = FieldID{0x408f2ed4, 0x3a70, 0x4b4d, [8]byte{0x92, 0xa6, 0x41, 0x5a, 0xc2, 0x0e, 0x2f, 0x12}}
++	FieldMACRemoteAddressType            = FieldID{0x027fedb4, 0xf1c1, 0x4030, [8]byte{0xb5, 0x64, 0xee, 0x77, 0x7f, 0xd8, 0x67, 0xea}}
++	FieldMACSourceAddress                = FieldID{0x7b795451, 0xf1f6, 0x4d05, [8]byte{0xb7, 0xcb, 0x21, 0x77, 0x9d, 0x80, 0x23, 0x36}}
++	FieldMACSourceAddressType            = FieldID{0x5c1b72e4, 0x299e, 0x4437, [8]byte{0xa2, 0x98, 0xbc, 0x3f, 0x01, 0x4b, 0x3d, 0xc2}}
++	FieldNdisMediaType                   = FieldID{0xcb31cef1, 0x791d, 0x473b, [8]byte{0x89, 0xd1, 0x61, 0xc5, 0x98, 0x43, 0x04, 0xa0}}
++	FieldNdisPhysicalMediaType           = FieldID{0x34c79823, 0xc229, 0x44f2, [8]byte{0xb8, 0x3c, 0x74, 0x02, 0x08, 0x82, 0xae, 0x77}}
++	FieldNdisPort                        = FieldID{0xdb7bb42b, 0x2dac, 0x4cd4, [8]byte{0xa5, 0x9a, 0xe0, 0xbd, 0xce, 0x1e, 0x68, 0x34}}
++	FieldNetEventType                    = FieldID{0x206e9996, 0x490e, 0x40cf, [8]byte{0xb8, 0x31, 0xb3, 0x86, 0x41, 0xeb, 0x6f, 0xcb}}
++	FieldNexthopInterfaceIndex           = FieldID{0x138e6888, 0x7ab8, 0x4d65, [8]byte{0x9e, 0xe8, 0x05, 0x91, 0xbc, 0xf6, 0xa4, 0x94}}
++	FieldNexthopInterfaceProfileID       = FieldID{0xd7ff9a56, 0xcdaa, 0x472b, [8]byte{0x84, 0xdb, 0xd2, 0x39, 0x63, 0xc1, 0xd1, 0xbf}}
++	FieldNexthopInterfaceType            = FieldID{0x97537c6c, 0xd9a3, 0x4767, [8]byte{0xa3, 0x81, 0xe9, 0x42, 0x67, 0x5c, 0xd9, 0x20}}
++	FieldNexthopSubInterfaceIndex        = FieldID{0xef8a6122, 0x0577, 0x45a7, [8]byte{0x9a, 0xaf, 0x82, 0x5f, 0xbe, 0xb4, 0xfb, 0x95}}
++	FieldNexthopTunnelType               = FieldID{0x72b1a111, 0x987b, 0x4720, [8]byte{0x99, 0xdd, 0xc7, 0xc5, 0x76, 0xfa, 0x2d, 0x4c}}
++	FieldOriginalICMPType                = FieldID{0x076dfdbe, 0xc56c, 0x4f72, [8]byte{0xae, 0x8a, 0x2c, 0xfe, 0x7e, 0x5c, 0x82, 0x86}}
++	FieldOriginalProfileID               = FieldID{0x46ea1551, 0x2255, 0x492b, [8]byte{0x80, 0x19, 0xaa, 0xbe, 0xee, 0x34, 0x9f, 0x40}}
++	FieldPeerName                        = FieldID{0x9b539082, 0xeb90, 0x4186, [8]byte{0xa6, 0xcc, 0xde, 0x5b, 0x63, 0x23, 0x50, 0x16}}
++	FieldPipe                            = FieldID{0x1bd0741d, 0xe3df, 0x4e24, [8]byte{0x86, 0x34, 0x76, 0x20, 0x46, 0xee, 0xf6, 0xeb}}
++	FieldProcessWithRPCIfUUID            = FieldID{0xe31180a8, 0xbbbd, 0x4d14, [8]byte{0xa6, 0x5e, 0x71, 0x57, 0xb0, 0x62, 0x33, 0xbb}}
++	FieldQMMode                          = FieldID{0xf64fc6d1, 0xf9cb, 0x43d2, [8]byte{0x8a, 0x5f, 0xe1, 0x3b, 0xc8, 0x94, 0xf2, 0x65}}
++	FieldRPCAuthLevel                    = FieldID{0xe5a0aed5, 0x59ac, 0x46ea, [8]byte{0xbe, 0x05, 0xa5, 0xf0, 0x5e, 0xcf, 0x44, 0x6e}}
++	FieldRPCAuthType                     = FieldID{0xdaba74ab, 0x0d67, 0x43e7, [8]byte{0x98, 0x6e, 0x75, 0xb8, 0x4f, 0x82, 0xf5, 0x94}}
++	FieldRPCEPFlags                      = FieldID{0x218b814a, 0x0a39, 0x49b8, [8]byte{0x8e, 0x71, 0xc2, 0x0c, 0x39, 0xc7, 0xdd, 0x2e}}
++	FieldRPCEPValue                      = FieldID{0xdccea0b9, 0x0886, 0x4360, [8]byte{0x9c, 0x6a, 0xab, 0x04, 0x3a, 0x24, 0xfb, 0xa9}}
++	FieldRPCIfFlag                       = FieldID{0x238a8a32, 0x3199, 0x467d, [8]byte{0x87, 0x1c, 0x27, 0x26, 0x21, 0xab, 0x38, 0x96}}
++	FieldRPCIfUUID                       = FieldID{0x7c9c7d9f, 0x0075, 0x4d35, [8]byte{0xa0, 0xd1, 0x83, 0x11, 0xc4, 0xcf, 0x6a, 0xf1}}
++	FieldRPCIfVersion                    = FieldID{0xeabfd9b7, 0x1262, 0x4a2e, [8]byte{0xad, 0xaa, 0x5f, 0x96, 0xf6, 0xfe, 0x32, 0x6d}}
++	FieldRPCProtocol                     = FieldID{0x2717bc74, 0x3a35, 0x4ce7, [8]byte{0xb7, 0xef, 0xc8, 0x38, 0xfa, 0xbd, 0xec, 0x45}}
++	FieldRPCProxyAuthType                = FieldID{0x40953fe2, 0x8565, 0x4759, [8]byte{0x84, 0x88, 0x17, 0x71, 0xb4, 0xb4, 0xb5, 0xdb}}
++	FieldRPCServerName                   = FieldID{0xb605a225, 0xc3b3, 0x48c7, [8]byte{0x98, 0x33, 0x7a, 0xef, 0xa9, 0x52, 0x75, 0x46}}
++	FieldRPCServerPort                   = FieldID{0x8090f645, 0x9ad5, 0x4e3b, [8]byte{0x9f, 0x9f, 0x80, 0x23, 0xca, 0x09, 0x79, 0x09}}
++	FieldReauthorizeReason               = FieldID{0x11205e8c, 0x11ae, 0x457a, [8]byte{0x8a, 0x44, 0x47, 0x70, 0x26, 0xdd, 0x76, 0x4a}}
++	FieldRemoteID                        = FieldID{0xf68166fd, 0x0682, 0x4c89, [8]byte{0xb8, 0xf5, 0x86, 0x43, 0x6c, 0x7e, 0xf9, 0xb7}}
++	FieldRemoteUserToken                 = FieldID{0x9bf0ee66, 0x06c9, 0x41b9, [8]byte{0x84, 0xda, 0x28, 0x8c, 0xb4, 0x3a, 0xf5, 0x1f}}
++	FieldReserved0                       = FieldID{0x678f4deb, 0x45af, 0x4882, [8]byte{0x93, 0xfe, 0x19, 0xd4, 0x72, 0x9d, 0x98, 0x34}}
++	FieldReserved1                       = FieldID{0xd818f827, 0x5c69, 0x48eb, [8]byte{0xbf, 0x80, 0xd8, 0x6b, 0x17, 0x75, 0x5f, 0x97}}
++	FieldReserved10                      = FieldID{0xb979e282, 0xd621, 0x4c8c, [8]byte{0xb1, 0x84, 0xb1, 0x05, 0xa6, 0x1c, 0x36, 0xce}}
++	FieldReserved11                      = FieldID{0x2d62ee4d, 0x023d, 0x411f, [8]byte{0x95, 0x82, 0x43, 0xac, 0xbb, 0x79, 0x59, 0x75}}
++	FieldReserved12                      = FieldID{0xa3677c32, 0x7e35, 0x4ddc, [8]byte{0x93, 0xda, 0xe8, 0xc3, 0x3f, 0xc9, 0x23, 0xc7}}
++	FieldReserved13                      = FieldID{0x335a3e90, 0x84aa, 0x42f5, [8]byte{0x9e, 0x6f, 0x59, 0x30, 0x95, 0x36, 0xa4, 0x4c}}
++	FieldReserved14                      = FieldID{0x30e44da2, 0x2f1a, 0x4116, [8]byte{0xa5, 0x59, 0xf9, 0x07, 0xde, 0x83, 0x60, 0x4a}}
++	FieldReserved15                      = FieldID{0xbab8340f, 0xafe0, 0x43d1, [8]byte{0x80, 0xd8, 0x5c, 0xa4, 0x56, 0x96, 0x2d, 0xe3}}
++	FieldReserved2                       = FieldID{0x53d4123d, 0xe15b, 0x4e84, [8]byte{0xb7, 0xa8, 0xdc, 0xe1, 0x6f, 0x7b, 0x62, 0xd9}}
++	FieldReserved3                       = FieldID{0x7f6e8ca3, 0x6606, 0x4932, [8]byte{0x97, 0xc7, 0xe1, 0xf2, 0x07, 0x10, 0xaf, 0x3b}}
++	FieldReserved4                       = FieldID{0x5f58e642, 0xb937, 0x495e, [8]byte{0xa9, 0x4b, 0xf6, 0xb0, 0x51, 0xa4, 0x92, 0x50}}
++	FieldReserved5                       = FieldID{0x9ba8f6cd, 0xf77c, 0x43e6, [8]byte{0x88, 0x47, 0x11, 0x93, 0x9d, 0xc5, 0xdb, 0x5a}}
++	FieldReserved6                       = FieldID{0xf13d84bd, 0x59d5, 0x44c4, [8]byte{0x88, 0x17, 0x5e, 0xcd, 0xae, 0x18, 0x05, 0xbd}}
++	FieldReserved7                       = FieldID{0x65a0f930, 0x45dd, 0x4983, [8]byte{0xaa, 0x33, 0xef, 0xc7, 0xb6, 0x11, 0xaf, 0x08}}
++	FieldReserved8                       = FieldID{0x4f424974, 0x0c12, 0x4816, [8]byte{0x9b, 0x47, 0x9a, 0x54, 0x7d, 0xb3, 0x9a, 0x32}}
++	FieldReserved9                       = FieldID{0xce78e10f, 0x13ff, 0x4c70, [8]byte{0x86, 0x43, 0x36, 0xad, 0x18, 0x79, 0xaf, 0xa3}}
++	FieldSecEncryptAlgorithm             = FieldID{0x0d306ef0, 0xe974, 0x4f74, [8]byte{0xb5, 0xc7, 0x59, 0x1b, 0x0d, 0xa7, 0xd5, 0x62}}
++	FieldSecKeySize                      = FieldID{0x4772183b, 0xccf8, 0x4aeb, [8]byte{0xbc, 0xe1, 0xc6, 0xc6, 0x16, 0x1c, 0x8f, 0xe4}}
++	FieldSourceInterfaceIndex            = FieldID{0x2311334d, 0xc92d, 0x45bf, [8]byte{0x94, 0x96, 0xed, 0xf4, 0x47, 0x82, 0x0e, 0x2d}}
++	FieldSourceSubInterfaceIndex         = FieldID{0x055edd9d, 0xacd2, 0x4361, [8]byte{0x8d, 0xab, 0xf9, 0x52, 0x5d, 0x97, 0x66, 0x2f}}
++	FieldSubInterfaceIndex               = FieldID{0x0cd42473, 0xd621, 0x4be3, [8]byte{0xae, 0x8c, 0x72, 0xa3, 0x48, 0xd2, 0x83, 0xe1}}
++	FieldTunnelType                      = FieldID{0x77a40437, 0x8779, 0x4868, [8]byte{0xa2, 0x61, 0xf5, 0xa9, 0x02, 0xf1, 0xc0, 0xcd}}
++	FieldVLANID                          = FieldID{0x938eab21, 0x3618, 0x4e64, [8]byte{0x9c, 0xa5, 0x21, 0x41, 0xeb, 0xda, 0x1c, 0xa2}}
++	FieldVSwitchDestinationInterfaceID   = FieldID{0x8ed48be4, 0xc926, 0x49f6, [8]byte{0xa4, 0xf6, 0xef, 0x30, 0x30, 0xe3, 0xfc, 0x16}}
++	FieldVSwitchDestinationInterfaceType = FieldID{0xfa9b3f06, 0x2f1a, 0x4c57, [8]byte{0x9e, 0x68, 0xa7, 0x09, 0x8b, 0x28, 0xdb, 0xfe}}
++	FieldVSwitchDestinationVmID          = FieldID{0x6106aace, 0x4de1, 0x4c84, [8]byte{0x96, 0x71, 0x36, 0x37, 0xf8, 0xbc, 0xf7, 0x31}}
++	FieldVSwitchID                       = FieldID{0xc4a414ba, 0x437b, 0x4de6, [8]byte{0x99, 0x46, 0xd9, 0x9c, 0x1b, 0x95, 0xb3, 0x12}}
++	FieldVSwitchNetworkType              = FieldID{0x11d48b4b, 0xe77a, 0x40b4, [8]byte{0x91, 0x55, 0x39, 0x2c, 0x90, 0x6c, 0x26, 0x08}}
++	FieldVSwitchSourceInterfaceID        = FieldID{0x7f4ef24b, 0xb2c1, 0x4938, [8]byte{0xba, 0x33, 0xa1, 0xec, 0xbe, 0xd5, 0x12, 0xba}}
++	FieldVSwitchSourceInterfaceType      = FieldID{0xe6b040a2, 0xedaf, 0x4c36, [8]byte{0x90, 0x8b, 0xf2, 0xf5, 0x8a, 0xe4, 0x38, 0x07}}
++	FieldVSwitchSourceVmID               = FieldID{0x9c2a9ec2, 0x9fc6, 0x42bc, [8]byte{0xbd, 0xd8, 0x40, 0x6d, 0x4d, 0xa0, 0xbe, 0x64}}
++	FieldVSwitchTenantNetworkID          = FieldID{0xdc04843c, 0x79e6, 0x4e44, [8]byte{0xa0, 0x25, 0x65, 0xb9, 0xbb, 0x0f, 0x9f, 0x94}}
++)
++
++// Well-known keying IDs.
++var (
++	guidKeyingModuleAuthIP = windows.GUID{0x11e3dae0, 0xdd26, 0x4590, [8]byte{0x85, 0x7d, 0xab, 0x4b, 0x28, 0xd1, 0xa0, 0x95}}
++	guidKeyingModuleIKE    = windows.GUID{0xa9bbf787, 0x82a8, 0x45bb, [8]byte{0xa4, 0x00, 0x5d, 0x7e, 0x59, 0x52, 0xc7, 0xa9}}
++	guidKeyingModuleIKEv2  = windows.GUID{0x041792cc, 0x8f07, 0x419d, [8]byte{0xa3, 0x94, 0x71, 0x69, 0x68, 0xcb, 0x16, 0x47}}
++)
++
++// Well-known layer IDs.
++var (
++	LayerALEAuthConnectV4               = LayerID{0xc38d57d1, 0x05a7, 0x4c33, [8]byte{0x90, 0x4f, 0x7f, 0xbc, 0xee, 0xe6, 0x0e, 0x82}}
++	LayerALEAuthConnectV4Discard        = LayerID{0xd632a801, 0xf5ba, 0x4ad6, [8]byte{0x96, 0xe3, 0x60, 0x70, 0x17, 0xd9, 0x83, 0x6a}}
++	LayerALEAuthConnectV6               = LayerID{0x4a72393b, 0x319f, 0x44bc, [8]byte{0x84, 0xc3, 0xba, 0x54, 0xdc, 0xb3, 0xb6, 0xb4}}
++	LayerALEAuthConnectV6Discard        = LayerID{0xc97bc3b8, 0xc9a3, 0x4e33, [8]byte{0x86, 0x95, 0x8e, 0x17, 0xaa, 0xd4, 0xde, 0x09}}
++	LayerALEAuthListenV4                = LayerID{0x88bb5dad, 0x76d7, 0x4227, [8]byte{0x9c, 0x71, 0xdf, 0x0a, 0x3e, 0xd7, 0xbe, 0x7e}}
++	LayerALEAuthListenV4Discard         = LayerID{0x371dfada, 0x9f26, 0x45fd, [8]byte{0xb4, 0xeb, 0xc2, 0x9e, 0xb2, 0x12, 0x89, 0x3f}}
++	LayerALEAuthListenV6                = LayerID{0x7ac9de24, 0x17dd, 0x4814, [8]byte{0xb4, 0xbd, 0xa9, 0xfb, 0xc9, 0x5a, 0x32, 0x1b}}
++	LayerALEAuthListenV6Discard         = LayerID{0x60703b07, 0x63c8, 0x48e9, [8]byte{0xad, 0xa3, 0x12, 0xb1, 0xaf, 0x40, 0xa6, 0x17}}
++	LayerALEAuthRecvAcceptV4            = LayerID{0xe1cd9fe7, 0xf4b5, 0x4273, [8]byte{0x96, 0xc0, 0x59, 0x2e, 0x48, 0x7b, 0x86, 0x50}}
++	LayerALEAuthRecvAcceptV4Discard     = LayerID{0x9eeaa99b, 0xbd22, 0x4227, [8]byte{0x91, 0x9f, 0x00, 0x73, 0xc6, 0x33, 0x57, 0xb1}}
++	LayerALEAuthRecvAcceptV6            = LayerID{0xa3b42c97, 0x9f04, 0x4672, [8]byte{0xb8, 0x7e, 0xce, 0xe9, 0xc4, 0x83, 0x25, 0x7f}}
++	LayerALEAuthRecvAcceptV6Discard     = LayerID{0x89455b97, 0xdbe1, 0x453f, [8]byte{0xa2, 0x24, 0x13, 0xda, 0x89, 0x5a, 0xf3, 0x96}}
++	LayerALEBindRedirectV4              = LayerID{0x66978cad, 0xc704, 0x42ac, [8]byte{0x86, 0xac, 0x7c, 0x1a, 0x23, 0x1b, 0xd2, 0x53}}
++	LayerALEBindRedirectV6              = LayerID{0xbef02c9c, 0x606b, 0x4536, [8]byte{0x8c, 0x26, 0x1c, 0x2f, 0xc7, 0xb6, 0x31, 0xd4}}
++	LayerALEConnectRedirectV4           = LayerID{0xc6e63c8c, 0xb784, 0x4562, [8]byte{0xaa, 0x7d, 0x0a, 0x67, 0xcf, 0xca, 0xf9, 0xa3}}
++	LayerALEConnectRedirectV6           = LayerID{0x587e54a7, 0x8046, 0x42ba, [8]byte{0xa0, 0xaa, 0xb7, 0x16, 0x25, 0x0f, 0xc7, 0xfd}}
++	LayerALEEndpointClosureV4           = LayerID{0xb4766427, 0xe2a2, 0x467a, [8]byte{0xbd, 0x7e, 0xdb, 0xcd, 0x1b, 0xd8, 0x5a, 0x09}}
++	LayerALEEndpointClosureV6           = LayerID{0xbb536ccd, 0x4755, 0x4ba9, [8]byte{0x9f, 0xf7, 0xf9, 0xed, 0xf8, 0x69, 0x9c, 0x7b}}
++	LayerALEFlowEstablishedV4           = LayerID{0xaf80470a, 0x5596, 0x4c13, [8]byte{0x99, 0x92, 0x53, 0x9e, 0x6f, 0xe5, 0x79, 0x67}}
++	LayerALEFlowEstablishedV4Discard    = LayerID{0x146ae4a9, 0xa1d2, 0x4d43, [8]byte{0xa3, 0x1a, 0x4c, 0x42, 0x68, 0x2b, 0x8e, 0x4f}}
++	LayerALEFlowEstablishedV6           = LayerID{0x7021d2b3, 0xdfa4, 0x406e, [8]byte{0xaf, 0xeb, 0x6a, 0xfa, 0xf7, 0xe7, 0x0e, 0xfd}}
++	LayerALEFlowEstablishedV6Discard    = LayerID{0x46928636, 0xbbca, 0x4b76, [8]byte{0x94, 0x1d, 0x0f, 0xa7, 0xf5, 0xd7, 0xd3, 0x72}}
++	LayerALEResourceAssignmentV4        = LayerID{0x1247d66d, 0x0b60, 0x4a15, [8]byte{0x8d, 0x44, 0x71, 0x55, 0xd0, 0xf5, 0x3a, 0x0c}}
++	LayerALEResourceAssignmentV4Discard = LayerID{0x0b5812a2, 0xc3ff, 0x4eca, [8]byte{0xb8, 0x8d, 0xc7, 0x9e, 0x20, 0xac, 0x63, 0x22}}
++	LayerALEResourceAssignmentV6        = LayerID{0x55a650e1, 0x5f0a, 0x4eca, [8]byte{0xa6, 0x53, 0x88, 0xf5, 0x3b, 0x26, 0xaa, 0x8c}}
++	LayerALEResourceAssignmentV6Discard = LayerID{0xcbc998bb, 0xc51f, 0x4c1a, [8]byte{0xbb, 0x4f, 0x97, 0x75, 0xfc, 0xac, 0xab, 0x2f}}
++	LayerALEResourceReleaseV4           = LayerID{0x74365cce, 0xccb0, 0x401a, [8]byte{0xbf, 0xc1, 0xb8, 0x99, 0x34, 0xad, 0x7e, 0x15}}
++	LayerALEResourceReleaseV6           = LayerID{0xf4e5ce80, 0xedcc, 0x4e13, [8]byte{0x8a, 0x2f, 0xb9, 0x14, 0x54, 0xbb, 0x05, 0x7b}}
++	LayerDatagramDataV4                 = LayerID{0x3d08bf4e, 0x45f6, 0x4930, [8]byte{0xa9, 0x22, 0x41, 0x70, 0x98, 0xe2, 0x00, 0x27}}
++	LayerDatagramDataV4Discard          = LayerID{0x18e330c6, 0x7248, 0x4e52, [8]byte{0xaa, 0xab, 0x47, 0x2e, 0xd6, 0x77, 0x04, 0xfd}}
++	LayerDatagramDataV6                 = LayerID{0xfa45fe2f, 0x3cba, 0x4427, [8]byte{0x87, 0xfc, 0x57, 0xb9, 0xa4, 0xb1, 0x0d, 0x00}}
++	LayerDatagramDataV6Discard          = LayerID{0x09d1dfe1, 0x9b86, 0x4a42, [8]byte{0xbe, 0x9d, 0x8c, 0x31, 0x5b, 0x92, 0xa5, 0xd0}}
++	LayerEgressVSwitchEthernet          = LayerID{0x86c872b0, 0x76fa, 0x4b79, [8]byte{0x93, 0xa4, 0x07, 0x50, 0x53, 0x0a, 0xe2, 0x92}}
++	LayerEgressVSwitchTransportV4       = LayerID{0xb92350b6, 0x91f0, 0x46b6, [8]byte{0xbd, 0xc4, 0x87, 0x1d, 0xfd, 0x4a, 0x7c, 0x98}}
++	LayerEgressVSwitchTransportV6       = LayerID{0x1b2def23, 0x1881, 0x40bd, [8]byte{0x82, 0xf4, 0x42, 0x54, 0xe6, 0x31, 0x41, 0xcb}}
++	LayerIKEExtV4                       = LayerID{0xb14b7bdb, 0xdbbd, 0x473e, [8]byte{0xbe, 0xd4, 0x8b, 0x47, 0x08, 0xd4, 0xf2, 0x70}}
++	LayerIKEExtV6                       = LayerID{0xb64786b3, 0xf687, 0x4eb9, [8]byte{0x89, 0xd2, 0x8e, 0xf3, 0x2a, 0xcd, 0xab, 0xe2}}
++	LayerIPForwardV4                    = LayerID{0xa82acc24, 0x4ee1, 0x4ee1, [8]byte{0xb4, 0x65, 0xfd, 0x1d, 0x25, 0xcb, 0x10, 0xa4}}
++	LayerIPForwardV4Discard             = LayerID{0x9e9ea773, 0x2fae, 0x4210, [8]byte{0x8f, 0x17, 0x34, 0x12, 0x9e, 0xf3, 0x69, 0xeb}}
++	LayerIPForwardV6                    = LayerID{0x7b964818, 0x19c7, 0x493a, [8]byte{0xb7, 0x1f, 0x83, 0x2c, 0x36, 0x84, 0xd2, 0x8c}}
++	LayerIPForwardV6Discard             = LayerID{0x31524a5d, 0x1dfe, 0x472f, [8]byte{0xbb, 0x93, 0x51, 0x8e, 0xe9, 0x45, 0xd8, 0xa2}}
++	LayerIPSecKMDemuxV4                 = LayerID{0xf02b1526, 0xa459, 0x4a51, [8]byte{0xb9, 0xe3, 0x75, 0x9d, 0xe5, 0x2b, 0x9d, 0x2c}}
++	LayerIPSecKMDemuxV6                 = LayerID{0x2f755cf6, 0x2fd4, 0x4e88, [8]byte{0xb3, 0xe4, 0xa9, 0x1b, 0xca, 0x49, 0x52, 0x35}}
++	LayerIPSecV4                        = LayerID{0xeda65c74, 0x610d, 0x4bc5, [8]byte{0x94, 0x8f, 0x3c, 0x4f, 0x89, 0x55, 0x68, 0x67}}
++	LayerIPSecV6                        = LayerID{0x13c48442, 0x8d87, 0x4261, [8]byte{0x9a, 0x29, 0x59, 0xd2, 0xab, 0xc3, 0x48, 0xb4}}
++	LayerInboundICMPErrorV4             = LayerID{0x61499990, 0x3cb6, 0x4e84, [8]byte{0xb9, 0x50, 0x53, 0xb9, 0x4b, 0x69, 0x64, 0xf3}}
++	LayerInboundICMPErrorV4Discard      = LayerID{0xa6b17075, 0xebaf, 0x4053, [8]byte{0xa4, 0xe7, 0x21, 0x3c, 0x81, 0x21, 0xed, 0xe5}}
++	LayerInboundICMPErrorV6             = LayerID{0x65f9bdff, 0x3b2d, 0x4e5d, [8]byte{0xb8, 0xc6, 0xc7, 0x20, 0x65, 0x1f, 0xe8, 0x98}}
++	LayerInboundICMPErrorV6Discard      = LayerID{0xa6e7ccc0, 0x08fb, 0x468d, [8]byte{0xa4, 0x72, 0x97, 0x71, 0xd5, 0x59, 0x5e, 0x09}}
++	LayerInboundIPPacketV4              = LayerID{0xc86fd1bf, 0x21cd, 0x497e, [8]byte{0xa0, 0xbb, 0x17, 0x42, 0x5c, 0x88, 0x5c, 0x58}}
++	LayerInboundIPPacketV4Discard       = LayerID{0xb5a230d0, 0xa8c0, 0x44f2, [8]byte{0x91, 0x6e, 0x99, 0x1b, 0x53, 0xde, 0xd1, 0xf7}}
++	LayerInboundIPPacketV6              = LayerID{0xf52032cb, 0x991c, 0x46e7, [8]byte{0x97, 0x1d, 0x26, 0x01, 0x45, 0x9a, 0x91, 0xca}}
++	LayerInboundIPPacketV6Discard       = LayerID{0xbb24c279, 0x93b4, 0x47a2, [8]byte{0x83, 0xad, 0xae, 0x16, 0x98, 0xb5, 0x08, 0x85}}
++	LayerInboundMACFrameEthernet        = LayerID{0xeffb7edb, 0x0055, 0x4f9a, [8]byte{0xa2, 0x31, 0x4f, 0xf8, 0x13, 0x1a, 0xd1, 0x91}}
++	LayerInboundMACFrameNative          = LayerID{0xd4220bd3, 0x62ce, 0x4f08, [8]byte{0xae, 0x88, 0xb5, 0x6e, 0x85, 0x26, 0xdf, 0x50}}
++	LayerInboundMACFrameNativeFast      = LayerID{0x853aaa8e, 0x2b78, 0x4d24, [8]byte{0xa8, 0x04, 0x36, 0xdb, 0x08, 0xb2, 0x97, 0x11}}
++	LayerInboundReserved2               = LayerID{0xf4fb8d55, 0xc076, 0x46d8, [8]byte{0xa2, 0xc7, 0x6a, 0x4c, 0x72, 0x2c, 0xa4, 0xed}}
++	LayerInboundTransportFast           = LayerID{0xe41d2719, 0x05c7, 0x40f0, [8]byte{0x89, 0x83, 0xea, 0x8d, 0x17, 0xbb, 0xc2, 0xf6}}
++	LayerInboundTransportV4             = LayerID{0x5926dfc8, 0xe3cf, 0x4426, [8]byte{0xa2, 0x83, 0xdc, 0x39, 0x3f, 0x5d, 0x0f, 0x9d}}
++	LayerInboundTransportV4Discard      = LayerID{0xac4a9833, 0xf69d, 0x4648, [8]byte{0xb2, 0x61, 0x6d, 0xc8, 0x48, 0x35, 0xef, 0x39}}
++	LayerInboundTransportV6             = LayerID{0x634a869f, 0xfc23, 0x4b90, [8]byte{0xb0, 0xc1, 0xbf, 0x62, 0x0a, 0x36, 0xae, 0x6f}}
++	LayerInboundTransportV6Discard      = LayerID{0x2a6ff955, 0x3b2b, 0x49d2, [8]byte{0x98, 0x48, 0xad, 0x9d, 0x72, 0xdc, 0xaa, 0xb7}}
++	LayerIngressVSwitchEthernet         = LayerID{0x7d98577a, 0x9a87, 0x41ec, [8]byte{0x97, 0x18, 0x7c, 0xf5, 0x89, 0xc9, 0xf3, 0x2d}}
++	LayerIngressVSwitchTransportV4      = LayerID{0xb2696ff6, 0x774f, 0x4554, [8]byte{0x9f, 0x7d, 0x3d, 0xa3, 0x94, 0x5f, 0x8e, 0x85}}
++	LayerIngressVSwitchTransportV6      = LayerID{0x5ee314fc, 0x7d8a, 0x47f4, [8]byte{0xb7, 0xe3, 0x29, 0x1a, 0x36, 0xda, 0x4e, 0x12}}
++	LayerKMAuthorization                = LayerID{0x4aa226e9, 0x9020, 0x45fb, [8]byte{0x95, 0x6a, 0xc0, 0x24, 0x9d, 0x84, 0x11, 0x95}}
++	LayerNameResolutionCacheV4          = LayerID{0x0c2aa681, 0x905b, 0x4ccd, [8]byte{0xa4, 0x67, 0x4d, 0xd8, 0x11, 0xd0, 0x7b, 0x7b}}
++	LayerNameResolutionCacheV6          = LayerID{0x92d592fa, 0x6b01, 0x434a, [8]byte{0x9d, 0xea, 0xd1, 0xe9, 0x6e, 0xa9, 0x7d, 0xa9}}
++	LayerOutboundICMPErrorV4            = LayerID{0x41390100, 0x564c, 0x4b32, [8]byte{0xbc, 0x1d, 0x71, 0x80, 0x48, 0x35, 0x4d, 0x7c}}
++	LayerOutboundICMPErrorV4Discard     = LayerID{0xb3598d36, 0x0561, 0x4588, [8]byte{0xa6, 0xbf, 0xe9, 0x55, 0xe3, 0xf6, 0x26, 0x4b}}
++	LayerOutboundICMPErrorV6            = LayerID{0x7fb03b60, 0x7b8d, 0x4dfa, [8]byte{0xba, 0xdd, 0x98, 0x01, 0x76, 0xfc, 0x4e, 0x12}}
++	LayerOutboundICMPErrorV6Discard     = LayerID{0x65f2e647, 0x8d0c, 0x4f47, [8]byte{0xb1, 0x9b, 0x33, 0xa4, 0xd3, 0xf1, 0x35, 0x7c}}
++	LayerOutboundIPPacketV4             = LayerID{0x1e5c9fae, 0x8a84, 0x4135, [8]byte{0xa3, 0x31, 0x95, 0x0b, 0x54, 0x22, 0x9e, 0xcd}}
++	LayerOutboundIPPacketV4Discard      = LayerID{0x08e4bcb5, 0xb647, 0x48f3, [8]byte{0x95, 0x3c, 0xe5, 0xdd, 0xbd, 0x03, 0x93, 0x7e}}
++	LayerOutboundIPPacketV6             = LayerID{0xa3b3ab6b, 0x3564, 0x488c, [8]byte{0x91, 0x17, 0xf3, 0x4e, 0x82, 0x14, 0x27, 0x63}}
++	LayerOutboundIPPacketV6Discard      = LayerID{0x9513d7c4, 0xa934, 0x49dc, [8]byte{0x91, 0xa7, 0x6c, 0xcb, 0x80, 0xcc, 0x02, 0xe3}}
++	LayerOutboundMACFrameEthernet       = LayerID{0x694673bc, 0xd6db, 0x4870, [8]byte{0xad, 0xee, 0x0a, 0xcd, 0xbd, 0xb7, 0xf4, 0xb2}}
++	LayerOutboundMACFrameNative         = LayerID{0x94c44912, 0x9d6f, 0x4ebf, [8]byte{0xb9, 0x95, 0x05, 0xab, 0x8a, 0x08, 0x8d, 0x1b}}
++	LayerOutboundMACFrameNativeFast     = LayerID{0x470df946, 0xc962, 0x486f, [8]byte{0x94, 0x46, 0x82, 0x93, 0xcb, 0xc7, 0x5e, 0xb8}}
++	LayerOutboundTransportFast          = LayerID{0x13ed4388, 0xa070, 0x4815, [8]byte{0x99, 0x35, 0x7a, 0x9b, 0xe6, 0x40, 0x8b, 0x78}}
++	LayerOutboundTransportV4            = LayerID{0x09e61aea, 0xd214, 0x46e2, [8]byte{0x9b, 0x21, 0xb2, 0x6b, 0x0b, 0x2f, 0x28, 0xc8}}
++	LayerOutboundTransportV4Discard     = LayerID{0xc5f10551, 0xbdb0, 0x43d7, [8]byte{0xa3, 0x13, 0x50, 0xe2, 0x11, 0xf4, 0xd6, 0x8a}}
++	LayerOutboundTransportV6            = LayerID{0xe1735bde, 0x013f, 0x4655, [8]byte{0xb3, 0x51, 0xa4, 0x9e, 0x15, 0x76, 0x2d, 0xf0}}
++	LayerOutboundTransportV6Discard     = LayerID{0xf433df69, 0xccbd, 0x482e, [8]byte{0xb9, 0xb2, 0x57, 0x16, 0x56, 0x58, 0xc3, 0xb3}}
++	LayerRPCEPAdd                       = LayerID{0x618dffc7, 0xc450, 0x4943, [8]byte{0x95, 0xdb, 0x99, 0xb4, 0xc1, 0x6a, 0x55, 0xd4}}
++	LayerRPCEPMap                       = LayerID{0x9247bc61, 0xeb07, 0x47ee, [8]byte{0x87, 0x2c, 0xbf, 0xd7, 0x8b, 0xfd, 0x16, 0x16}}
++	LayerRPCProxyConn                   = LayerID{0x94a4b50b, 0xba5c, 0x4f27, [8]byte{0x90, 0x7a, 0x22, 0x9f, 0xac, 0x0c, 0x2a, 0x7a}}
++	LayerRPCProxyIf                     = LayerID{0xf8a38615, 0xe12c, 0x41ac, [8]byte{0x98, 0xdf, 0x12, 0x1a, 0xd9, 0x81, 0xaa, 0xde}}
++	LayerRPCUM                          = LayerID{0x75a89dda, 0x95e4, 0x40f3, [8]byte{0xad, 0xc7, 0x76, 0x88, 0xa9, 0xc8, 0x47, 0xe1}}
++	LayerStreamPacketV4                 = LayerID{0xaf52d8ec, 0xcb2d, 0x44e5, [8]byte{0xad, 0x92, 0xf8, 0xdc, 0x38, 0xd2, 0xeb, 0x29}}
++	LayerStreamPacketV6                 = LayerID{0x779a8ca3, 0xf099, 0x468f, [8]byte{0xb5, 0xd4, 0x83, 0x53, 0x5c, 0x46, 0x1c, 0x02}}
++	LayerStreamV4                       = LayerID{0x3b89653c, 0xc170, 0x49e4, [8]byte{0xb1, 0xcd, 0xe0, 0xee, 0xee, 0xe1, 0x9a, 0x3e}}
++	LayerStreamV4Discard                = LayerID{0x25c4c2c2, 0x25ff, 0x4352, [8]byte{0x82, 0xf9, 0xc5, 0x4a, 0x4a, 0x47, 0x26, 0xdc}}
++	LayerStreamV6                       = LayerID{0x47c9137a, 0x7ec4, 0x46b3, [8]byte{0xb6, 0xe4, 0x48, 0xe9, 0x26, 0xb1, 0xed, 0xa4}}
++	LayerStreamV6Discard                = LayerID{0x10a59fc7, 0xb628, 0x4c41, [8]byte{0x9e, 0xb8, 0xcf, 0x37, 0xd5, 0x51, 0x03, 0xcf}}
++)
++
++// Well-known provider IDs.
++var (
++	guidProviderContextSecureSocketAuthIP = windows.GUID{0xb25ea800, 0x0d02, 0x46ed, [8]byte{0x92, 0xbd, 0x7f, 0xa8, 0x4b, 0xb7, 0x3e, 0x9d}}
++	guidProviderContextSecureSocketIPSec  = windows.GUID{0x8c2d4144, 0xf8e0, 0x42c0, [8]byte{0x94, 0xce, 0x7c, 0xcf, 0xc6, 0x3b, 0x2f, 0x9b}}
++	guidProviderIKEExt                    = windows.GUID{0x10ad9216, 0xccde, 0x456c, [8]byte{0x8b, 0x16, 0xe9, 0xf0, 0x4e, 0x60, 0xa9, 0x0b}}
++	guidProviderIPSecDospConfig           = windows.GUID{0x3c6c05a9, 0xc05c, 0x4bb9, [8]byte{0x83, 0x38, 0x23, 0x27, 0x81, 0x4c, 0xe8, 0xbf}}
++	guidProviderTCPChimneyOffload         = windows.GUID{0x896aa19e, 0x9a34, 0x4bcb, [8]byte{0xae, 0x79, 0xbe, 0xb9, 0x12, 0x7c, 0x84, 0xb9}}
++	guidProviderTCPTemplates              = windows.GUID{0x76cfcd30, 0x3394, 0x432d, [8]byte{0xbe, 0xd3, 0x44, 0x1a, 0xe5, 0x0e, 0x63, 0xc3}}
++)
++
++// Well-known sublayer IDs.
++var (
++	guidSublayerIPSecDosp                  = SublayerID{0xe076d572, 0x5d3d, 0x48ef, [8]byte{0x80, 0x2b, 0x90, 0x9e, 0xdd, 0xb0, 0x98, 0xbd}}
++	guidSublayerIPSecForwardOutboundTunnel = SublayerID{0xa5082e73, 0x8f71, 0x4559, [8]byte{0x8a, 0x9a, 0x10, 0x1c, 0xea, 0x04, 0xef, 0x87}}
++	guidSublayerIPSecSecurityRealm         = SublayerID{0x37a57701, 0x5884, 0x4964, [8]byte{0x92, 0xb8, 0x3e, 0x70, 0x46, 0x88, 0xb0, 0xad}}
++	guidSublayerIPSecTunnel                = SublayerID{0x83f299ed, 0x9ff4, 0x4967, [8]byte{0xaf, 0xf4, 0xc3, 0x09, 0xf4, 0xda, 0xb8, 0x27}}
++	guidSublayerInspection                 = SublayerID{0x877519e1, 0xe6a9, 0x41a5, [8]byte{0x81, 0xb4, 0x8c, 0x4f, 0x11, 0x8e, 0x4a, 0x60}}
++	guidSublayerLIPS                       = SublayerID{0x1b75c0ce, 0xff60, 0x4711, [8]byte{0xa7, 0x0f, 0xb4, 0x95, 0x8c, 0xc3, 0xb2, 0xd0}}
++	guidSublayerRPCAudit                   = SublayerID{0x758c84f4, 0xfb48, 0x4de9, [8]byte{0x9a, 0xeb, 0x3e, 0xd9, 0x55, 0x1a, 0xb1, 0xfd}}
++	guidSublayerSecureSocket               = SublayerID{0x15a66e17, 0x3f3c, 0x4f7b, [8]byte{0xaa, 0x6c, 0x81, 0x2a, 0xa6, 0x13, 0xdd, 0x82}}
++	guidSublayerTCPChimneyOffload          = SublayerID{0x337608b9, 0xb7d5, 0x4d5f, [8]byte{0x82, 0xf9, 0x36, 0x18, 0x61, 0x8b, 0xc0, 0x58}}
++	guidSublayerTCPTemplates               = SublayerID{0x24421dcf, 0x0ac5, 0x4caa, [8]byte{0x9e, 0x14, 0x50, 0xf6, 0xe3, 0x63, 0x6a, 0xf0}}
++	guidSublayerTeredo                     = SublayerID{0xba69dc66, 0x5176, 0x4979, [8]byte{0x9c, 0x89, 0x26, 0xa7, 0xb4, 0x6a, 0x83, 0x27}}
++	guidSublayerUniversal                  = SublayerID{0xeebecc03, 0xced4, 0x4380, [8]byte{0x81, 0x9a, 0x27, 0x34, 0x39, 0x7b, 0x2b, 0x74}}
++)
++
++var guidNames = map[windows.GUID]string{
++	guidCalloutEdgeTraversalALEListenV4:                  "CALLOUT_EDGE_TRAVERSAL_ALE_LISTEN_V4",
++	guidCalloutEdgeTraversalALEResourceAssignmentV4:      "CALLOUT_EDGE_TRAVERSAL_ALE_RESOURCE_ASSIGNMENT_V4",
++	guidCalloutHttpTemplateSslHandshake:                  "CALLOUT_HTTP_TEMPLATE_SSL_HANDSHAKE",
++	guidCalloutIPSecALEConnectV4:                         "CALLOUT_IPSEC_ALE_CONNECT_V4",
++	guidCalloutIPSecALEConnectV6:                         "CALLOUT_IPSEC_ALE_CONNECT_V6",
++	guidCalloutIPSecDospForwardV4:                        "CALLOUT_IPSEC_DOSP_FORWARD_V4",
++	guidCalloutIPSecDospForwardV6:                        "CALLOUT_IPSEC_DOSP_FORWARD_V6",
++	guidCalloutIPSecForwardInboundTunnelV4:               "CALLOUT_IPSEC_FORWARD_INBOUND_TUNNEL_V4",
++	guidCalloutIPSecForwardInboundTunnelV6:               "CALLOUT_IPSEC_FORWARD_INBOUND_TUNNEL_V6",
++	guidCalloutIPSecForwardOutboundTunnelV4:              "CALLOUT_IPSEC_FORWARD_OUTBOUND_TUNNEL_V4",
++	guidCalloutIPSecForwardOutboundTunnelV6:              "CALLOUT_IPSEC_FORWARD_OUTBOUND_TUNNEL_V6",
++	guidCalloutIPSecInboundInitiateSecureV4:              "CALLOUT_IPSEC_INBOUND_INITIATE_SECURE_V4",
++	guidCalloutIPSecInboundInitiateSecureV6:              "CALLOUT_IPSEC_INBOUND_INITIATE_SECURE_V6",
++	guidCalloutIPSecInboundTransportV4:                   "CALLOUT_IPSEC_INBOUND_TRANSPORT_V4",
++	guidCalloutIPSecInboundTransportV6:                   "CALLOUT_IPSEC_INBOUND_TRANSPORT_V6",
++	guidCalloutIPSecInboundTunnelALEAcceptV4:             "CALLOUT_IPSEC_INBOUND_TUNNEL_ALE_ACCEPT_V4",
++	guidCalloutIPSecInboundTunnelALEAcceptV6:             "CALLOUT_IPSEC_INBOUND_TUNNEL_ALE_ACCEPT_V6",
++	guidCalloutIPSecInboundTunnelV4:                      "CALLOUT_IPSEC_INBOUND_TUNNEL_V4",
++	guidCalloutIPSecInboundTunnelV6:                      "CALLOUT_IPSEC_INBOUND_TUNNEL_V6",
++	guidCalloutIPSecOutboundTransportV4:                  "CALLOUT_IPSEC_OUTBOUND_TRANSPORT_V4",
++	guidCalloutIPSecOutboundTransportV6:                  "CALLOUT_IPSEC_OUTBOUND_TRANSPORT_V6",
++	guidCalloutIPSecOutboundTunnelV4:                     "CALLOUT_IPSEC_OUTBOUND_TUNNEL_V4",
++	guidCalloutIPSecOutboundTunnelV6:                     "CALLOUT_IPSEC_OUTBOUND_TUNNEL_V6",
++	guidCalloutPolicySilentModeAuthConnectLayerV4:        "CALLOUT_POLICY_SILENT_MODE_AUTH_CONNECT_LAYER_V4",
++	guidCalloutPolicySilentModeAuthConnectLayerV6:        "CALLOUT_POLICY_SILENT_MODE_AUTH_CONNECT_LAYER_V6",
++	guidCalloutPolicySilentModeAuthRecvAcceptLayerV4:     "CALLOUT_POLICY_SILENT_MODE_AUTH_RECV_ACCEPT_LAYER_V4",
++	guidCalloutPolicySilentModeAuthRecvAcceptLayerV6:     "CALLOUT_POLICY_SILENT_MODE_AUTH_RECV_ACCEPT_LAYER_V6",
++	guidCalloutReservedAuthConnectLayerV4:                "CALLOUT_RESERVED_AUTH_CONNECT_LAYER_V4",
++	guidCalloutReservedAuthConnectLayerV6:                "CALLOUT_RESERVED_AUTH_CONNECT_LAYER_V6",
++	guidCalloutSetOptionsAuthConnectLayerV4:              "CALLOUT_SET_OPTIONS_AUTH_CONNECT_LAYER_V4",
++	guidCalloutSetOptionsAuthConnectLayerV6:              "CALLOUT_SET_OPTIONS_AUTH_CONNECT_LAYER_V6",
++	guidCalloutSetOptionsAuthRecvAcceptLayerV4:           "CALLOUT_SET_OPTIONS_AUTH_RECV_ACCEPT_LAYER_V4",
++	guidCalloutSetOptionsAuthRecvAcceptLayerV6:           "CALLOUT_SET_OPTIONS_AUTH_RECV_ACCEPT_LAYER_V6",
++	guidCalloutTCPChimneyAcceptLayerV4:                   "CALLOUT_TCP_CHIMNEY_ACCEPT_LAYER_V4",
++	guidCalloutTCPChimneyAcceptLayerV6:                   "CALLOUT_TCP_CHIMNEY_ACCEPT_LAYER_V6",
++	guidCalloutTCPChimneyConnectLayerV4:                  "CALLOUT_TCP_CHIMNEY_CONNECT_LAYER_V4",
++	guidCalloutTCPChimneyConnectLayerV6:                  "CALLOUT_TCP_CHIMNEY_CONNECT_LAYER_V6",
++	guidCalloutTCPTemplatesAcceptLayerV4:                 "CALLOUT_TCP_TEMPLATES_ACCEPT_LAYER_V4",
++	guidCalloutTCPTemplatesAcceptLayerV6:                 "CALLOUT_TCP_TEMPLATES_ACCEPT_LAYER_V6",
++	guidCalloutTCPTemplatesConnectLayerV4:                "CALLOUT_TCP_TEMPLATES_CONNECT_LAYER_V4",
++	guidCalloutTCPTemplatesConnectLayerV6:                "CALLOUT_TCP_TEMPLATES_CONNECT_LAYER_V6",
++	guidCalloutTeredoALEListenV6:                         "CALLOUT_TEREDO_ALE_LISTEN_V6",
++	guidCalloutTeredoALEResourceAssignmentV6:             "CALLOUT_TEREDO_ALE_RESOURCE_ASSIGNMENT_V6",
++	guidCalloutWFPTransportLayerV4SilentDrop:             "CALLOUT_WFP_TRANSPORT_LAYER_V4_SILENT_DROP",
++	guidCalloutWFPTransportLayerV6SilentDrop:             "CALLOUT_WFP_TRANSPORT_LAYER_V6_SILENT_DROP",
++	windows.GUID(FieldALEAppID):                          "ALE_APP_ID",
++	windows.GUID(FieldALEEffectiveName):                  "ALE_EFFECTIVE_NAME",
++	windows.GUID(FieldALENAPContext):                     "ALE_NAP_CONTEXT",
++	windows.GUID(FieldALEOriginalAppID):                  "ALE_ORIGINAL_APP_ID",
++	windows.GUID(FieldALEPackageID):                      "ALE_PACKAGE_ID",
++	windows.GUID(FieldALEPromiscuousMode):                "ALE_PROMISCUOUS_MODE",
++	windows.GUID(FieldALEReauthReason):                   "ALE_REAUTH_REASON",
++	windows.GUID(FieldALERemoteMachineID):                "ALE_REMOTE_MACHINE_ID",
++	windows.GUID(FieldALERemoteUserID):                   "ALE_REMOTE_USER_ID",
++	windows.GUID(FieldALESecurityAttributeFqbnValue):     "ALE_SECURITY_ATTRIBUTE_FQBN_VALUE",
++	windows.GUID(FieldALESioFirewallSystemPort):          "ALE_SIO_FIREWALL_SYSTEM_PORT",
++	windows.GUID(FieldALEUserID):                         "ALE_USER_ID",
++	windows.GUID(FieldArrivalInterfaceIndex):             "ARRIVAL_INTERFACE_INDEX",
++	windows.GUID(FieldArrivalInterfaceProfileID):         "ARRIVAL_INTERFACE_PROFILE_ID",
++	windows.GUID(FieldArrivalInterfaceType):              "ARRIVAL_INTERFACE_TYPE",
++	windows.GUID(FieldArrivalTunnelType):                 "ARRIVAL_TUNNEL_TYPE",
++	windows.GUID(FieldAuthenticationType):                "AUTHENTICATION_TYPE",
++	windows.GUID(FieldBitmapIndexKey):                    "BITMAP_INDEX_KEY",
++	windows.GUID(FieldBitmapIPLocalAddress):              "BITMAP_IP_LOCAL_ADDRESS",
++	windows.GUID(FieldBitmapIPLocalPort):                 "BITMAP_IP_LOCAL_PORT",
++	windows.GUID(FieldBitmapIPRemoteAddress):             "BITMAP_IP_REMOTE_ADDRESS",
++	windows.GUID(FieldBitmapIPRemotePort):                "BITMAP_IP_REMOTE_PORT",
++	windows.GUID(FieldClientCertKeyLength):               "CLIENT_CERT_KEY_LENGTH",
++	windows.GUID(FieldClientCertOid):                     "CLIENT_CERT_OID",
++	windows.GUID(FieldClientToken):                       "CLIENT_TOKEN",
++	windows.GUID(FieldCompartmentID):                     "COMPARTMENT_ID",
++	windows.GUID(FieldCurrentProfileID):                  "CURRENT_PROFILE_ID",
++	windows.GUID(FieldDCOMAppID):                         "DCOM_APP_ID",
++	windows.GUID(FieldDestinationInterfaceIndex):         "DESTINATION_INTERFACE_INDEX",
++	windows.GUID(FieldDestinationSubInterfaceIndex):      "DESTINATION_SUB_INTERFACE_INDEX",
++	windows.GUID(FieldDirection):                         "DIRECTION",
++	windows.GUID(FieldEmbeddedLocalAddressType):          "EMBEDDED_LOCAL_ADDRESS_TYPE",
++	windows.GUID(FieldEmbeddedLocalPort):                 "EMBEDDED_LOCAL_PORT",
++	windows.GUID(FieldEmbeddedProtocol):                  "EMBEDDED_PROTOCOL",
++	windows.GUID(FieldEmbeddedRemoteAddress):             "EMBEDDED_REMOTE_ADDRESS",
++	windows.GUID(FieldEmbeddedRemotePort):                "EMBEDDED_REMOTE_PORT",
++	windows.GUID(FieldEtherType):                         "ETHER_TYPE",
++	windows.GUID(FieldFlags):                             "FLAGS",
++	windows.GUID(FieldImageName):                         "IMAGE_NAME",
++	windows.GUID(FieldInterfaceIndex):                    "INTERFACE_INDEX",
++	windows.GUID(FieldInterfaceMACAddress):               "INTERFACE_MAC_ADDRESS",
++	windows.GUID(FieldInterfaceQuarantineEpoch):          "INTERFACE_QUARANTINE_EPOCH",
++	windows.GUID(FieldInterfaceType):                     "INTERFACE_TYPE",
++	windows.GUID(FieldIPSecPolicyKey):                    "IPSEC_POLICY_KEY",
++	windows.GUID(FieldIPSecSecurityRealmID):              "IPSEC_SECURITY_REALM_ID",
++	windows.GUID(FieldIPArrivalInterface):                "IP_ARRIVAL_INTERFACE",
++	windows.GUID(FieldIPDestinationAddress):              "IP_DESTINATION_ADDRESS",
++	windows.GUID(FieldIPDestinationAddressType):          "IP_DESTINATION_ADDRESS_TYPE",
++	windows.GUID(FieldIPDestinationPort):                 "IP_DESTINATION_PORT",
++	windows.GUID(FieldIPForwardInterface):                "IP_FORWARD_INTERFACE",
++	windows.GUID(FieldIPLocalAddress):                    "IP_LOCAL_ADDRESS",
++	windows.GUID(FieldIPLocalAddressType):                "IP_LOCAL_ADDRESS_TYPE",
++	windows.GUID(FieldIPLocalAddressV4):                  "IP_LOCAL_ADDRESS_V4",
++	windows.GUID(FieldIPLocalAddressV6):                  "IP_LOCAL_ADDRESS_V6",
++	windows.GUID(FieldIPLocalInterface):                  "IP_LOCAL_INTERFACE",
++	windows.GUID(FieldIPLocalPort):                       "IP_LOCAL_PORT",
++	windows.GUID(FieldIPNexthopAddress):                  "IP_NEXTHOP_ADDRESS",
++	windows.GUID(FieldIPNexthopInterface):                "IP_NEXTHOP_INTERFACE",
++	windows.GUID(FieldIPPhysicalArrivalInterface):        "IP_PHYSICAL_ARRIVAL_INTERFACE",
++	windows.GUID(FieldIPPhysicalNexthopInterface):        "IP_PHYSICAL_NEXTHOP_INTERFACE",
++	windows.GUID(FieldIPProtocol):                        "IP_PROTOCOL",
++	windows.GUID(FieldIPRemoteAddress):                   "IP_REMOTE_ADDRESS",
++	windows.GUID(FieldIPRemoteAddressV4):                 "IP_REMOTE_ADDRESS_V4",
++	windows.GUID(FieldIPRemoteAddressV6):                 "IP_REMOTE_ADDRESS_V6",
++	windows.GUID(FieldIPRemotePort):                      "IP_REMOTE_PORT",
++	windows.GUID(FieldIPSourceAddress):                   "IP_SOURCE_ADDRESS",
++	windows.GUID(FieldIPSourcePort):                      "IP_SOURCE_PORT",
++	windows.GUID(FieldKMAuthNAPContext):                  "KM_AUTH_NAP_CONTEXT",
++	windows.GUID(FieldKMMode):                            "KM_MODE",
++	windows.GUID(FieldKMType):                            "KM_TYPE",
++	windows.GUID(FieldL2Flags):                           "L2_FLAGS",
++	windows.GUID(FieldLocalInterfaceProfileID):           "LOCAL_INTERFACE_PROFILE_ID",
++	windows.GUID(FieldMACDestinationAddress):             "MAC_DESTINATION_ADDRESS",
++	windows.GUID(FieldMACDestinationAddressType):         "MAC_DESTINATION_ADDRESS_TYPE",
++	windows.GUID(FieldMACLocalAddress):                   "MAC_LOCAL_ADDRESS",
++	windows.GUID(FieldMACLocalAddressType):               "MAC_LOCAL_ADDRESS_TYPE",
++	windows.GUID(FieldMACRemoteAddress):                  "MAC_REMOTE_ADDRESS",
++	windows.GUID(FieldMACRemoteAddressType):              "MAC_REMOTE_ADDRESS_TYPE",
++	windows.GUID(FieldMACSourceAddress):                  "MAC_SOURCE_ADDRESS",
++	windows.GUID(FieldMACSourceAddressType):              "MAC_SOURCE_ADDRESS_TYPE",
++	windows.GUID(FieldNdisMediaType):                     "NDIS_MEDIA_TYPE",
++	windows.GUID(FieldNdisPhysicalMediaType):             "NDIS_PHYSICAL_MEDIA_TYPE",
++	windows.GUID(FieldNdisPort):                          "NDIS_PORT",
++	windows.GUID(FieldNetEventType):                      "NET_EVENT_TYPE",
++	windows.GUID(FieldNexthopInterfaceIndex):             "NEXTHOP_INTERFACE_INDEX",
++	windows.GUID(FieldNexthopInterfaceProfileID):         "NEXTHOP_INTERFACE_PROFILE_ID",
++	windows.GUID(FieldNexthopInterfaceType):              "NEXTHOP_INTERFACE_TYPE",
++	windows.GUID(FieldNexthopSubInterfaceIndex):          "NEXTHOP_SUB_INTERFACE_INDEX",
++	windows.GUID(FieldNexthopTunnelType):                 "NEXTHOP_TUNNEL_TYPE",
++	windows.GUID(FieldOriginalICMPType):                  "ORIGINAL_ICMP_TYPE",
++	windows.GUID(FieldOriginalProfileID):                 "ORIGINAL_PROFILE_ID",
++	windows.GUID(FieldPeerName):                          "PEER_NAME",
++	windows.GUID(FieldPipe):                              "PIPE",
++	windows.GUID(FieldProcessWithRPCIfUUID):              "PROCESS_WITH_RPC_IF_UUID",
++	windows.GUID(FieldQMMode):                            "QM_MODE",
++	windows.GUID(FieldReauthorizeReason):                 "REAUTHORIZE_REASON",
++	windows.GUID(FieldRemoteID):                          "REMOTE_ID",
++	windows.GUID(FieldRemoteUserToken):                   "REMOTE_USER_TOKEN",
++	windows.GUID(FieldReserved0):                         "RESERVED0",
++	windows.GUID(FieldReserved1):                         "RESERVED1",
++	windows.GUID(FieldReserved10):                        "RESERVED10",
++	windows.GUID(FieldReserved11):                        "RESERVED11",
++	windows.GUID(FieldReserved12):                        "RESERVED12",
++	windows.GUID(FieldReserved13):                        "RESERVED13",
++	windows.GUID(FieldReserved14):                        "RESERVED14",
++	windows.GUID(FieldReserved15):                        "RESERVED15",
++	windows.GUID(FieldReserved2):                         "RESERVED2",
++	windows.GUID(FieldReserved3):                         "RESERVED3",
++	windows.GUID(FieldReserved4):                         "RESERVED4",
++	windows.GUID(FieldReserved5):                         "RESERVED5",
++	windows.GUID(FieldReserved6):                         "RESERVED6",
++	windows.GUID(FieldReserved7):                         "RESERVED7",
++	windows.GUID(FieldReserved8):                         "RESERVED8",
++	windows.GUID(FieldReserved9):                         "RESERVED9",
++	windows.GUID(FieldRPCAuthLevel):                      "RPC_AUTH_LEVEL",
++	windows.GUID(FieldRPCAuthType):                       "RPC_AUTH_TYPE",
++	windows.GUID(FieldRPCEPFlags):                        "RPC_EP_FLAGS",
++	windows.GUID(FieldRPCEPValue):                        "RPC_EP_VALUE",
++	windows.GUID(FieldRPCIfFlag):                         "RPC_IF_FLAG",
++	windows.GUID(FieldRPCIfUUID):                         "RPC_IF_UUID",
++	windows.GUID(FieldRPCIfVersion):                      "RPC_IF_VERSION",
++	windows.GUID(FieldRPCProtocol):                       "RPC_PROTOCOL",
++	windows.GUID(FieldRPCProxyAuthType):                  "RPC_PROXY_AUTH_TYPE",
++	windows.GUID(FieldRPCServerName):                     "RPC_SERVER_NAME",
++	windows.GUID(FieldRPCServerPort):                     "RPC_SERVER_PORT",
++	windows.GUID(FieldSecEncryptAlgorithm):               "SEC_ENCRYPT_ALGORITHM",
++	windows.GUID(FieldSecKeySize):                        "SEC_KEY_SIZE",
++	windows.GUID(FieldSourceInterfaceIndex):              "SOURCE_INTERFACE_INDEX",
++	windows.GUID(FieldSourceSubInterfaceIndex):           "SOURCE_SUB_INTERFACE_INDEX",
++	windows.GUID(FieldSubInterfaceIndex):                 "SUB_INTERFACE_INDEX",
++	windows.GUID(FieldTunnelType):                        "TUNNEL_TYPE",
++	windows.GUID(FieldVLANID):                            "VLAN_ID",
++	windows.GUID(FieldVSwitchDestinationInterfaceID):     "VSWITCH_DESTINATION_INTERFACE_ID",
++	windows.GUID(FieldVSwitchDestinationInterfaceType):   "VSWITCH_DESTINATION_INTERFACE_TYPE",
++	windows.GUID(FieldVSwitchDestinationVmID):            "VSWITCH_DESTINATION_VM_ID",
++	windows.GUID(FieldVSwitchID):                         "VSWITCH_ID",
++	windows.GUID(FieldVSwitchNetworkType):                "VSWITCH_NETWORK_TYPE",
++	windows.GUID(FieldVSwitchSourceInterfaceID):          "VSWITCH_SOURCE_INTERFACE_ID",
++	windows.GUID(FieldVSwitchSourceInterfaceType):        "VSWITCH_SOURCE_INTERFACE_TYPE",
++	windows.GUID(FieldVSwitchSourceVmID):                 "VSWITCH_SOURCE_VM_ID",
++	windows.GUID(FieldVSwitchTenantNetworkID):            "VSWITCH_TENANT_NETWORK_ID",
++	guidKeyingModuleAuthIP:                               "KEYING_MODULE_AUTHIP",
++	guidKeyingModuleIKE:                                  "KEYING_MODULE_IKE",
++	guidKeyingModuleIKEv2:                                "KEYING_MODULE_IKEV2",
++	windows.GUID(LayerALEAuthConnectV4):                  "ALE_AUTH_CONNECT_V4",
++	windows.GUID(LayerALEAuthConnectV4Discard):           "ALE_AUTH_CONNECT_V4_DISCARD",
++	windows.GUID(LayerALEAuthConnectV6):                  "ALE_AUTH_CONNECT_V6",
++	windows.GUID(LayerALEAuthConnectV6Discard):           "ALE_AUTH_CONNECT_V6_DISCARD",
++	windows.GUID(LayerALEAuthListenV4):                   "ALE_AUTH_LISTEN_V4",
++	windows.GUID(LayerALEAuthListenV4Discard):            "ALE_AUTH_LISTEN_V4_DISCARD",
++	windows.GUID(LayerALEAuthListenV6):                   "ALE_AUTH_LISTEN_V6",
++	windows.GUID(LayerALEAuthListenV6Discard):            "ALE_AUTH_LISTEN_V6_DISCARD",
++	windows.GUID(LayerALEAuthRecvAcceptV4):               "ALE_AUTH_RECV_ACCEPT_V4",
++	windows.GUID(LayerALEAuthRecvAcceptV4Discard):        "ALE_AUTH_RECV_ACCEPT_V4_DISCARD",
++	windows.GUID(LayerALEAuthRecvAcceptV6):               "ALE_AUTH_RECV_ACCEPT_V6",
++	windows.GUID(LayerALEAuthRecvAcceptV6Discard):        "ALE_AUTH_RECV_ACCEPT_V6_DISCARD",
++	windows.GUID(LayerALEBindRedirectV4):                 "ALE_BIND_REDIRECT_V4",
++	windows.GUID(LayerALEBindRedirectV6):                 "ALE_BIND_REDIRECT_V6",
++	windows.GUID(LayerALEConnectRedirectV4):              "ALE_CONNECT_REDIRECT_V4",
++	windows.GUID(LayerALEConnectRedirectV6):              "ALE_CONNECT_REDIRECT_V6",
++	windows.GUID(LayerALEEndpointClosureV4):              "ALE_ENDPOINT_CLOSURE_V4",
++	windows.GUID(LayerALEEndpointClosureV6):              "ALE_ENDPOINT_CLOSURE_V6",
++	windows.GUID(LayerALEFlowEstablishedV4):              "ALE_FLOW_ESTABLISHED_V4",
++	windows.GUID(LayerALEFlowEstablishedV4Discard):       "ALE_FLOW_ESTABLISHED_V4_DISCARD",
++	windows.GUID(LayerALEFlowEstablishedV6):              "ALE_FLOW_ESTABLISHED_V6",
++	windows.GUID(LayerALEFlowEstablishedV6Discard):       "ALE_FLOW_ESTABLISHED_V6_DISCARD",
++	windows.GUID(LayerALEResourceAssignmentV4):           "ALE_RESOURCE_ASSIGNMENT_V4",
++	windows.GUID(LayerALEResourceAssignmentV4Discard):    "ALE_RESOURCE_ASSIGNMENT_V4_DISCARD",
++	windows.GUID(LayerALEResourceAssignmentV6):           "ALE_RESOURCE_ASSIGNMENT_V6",
++	windows.GUID(LayerALEResourceAssignmentV6Discard):    "ALE_RESOURCE_ASSIGNMENT_V6_DISCARD",
++	windows.GUID(LayerALEResourceReleaseV4):              "ALE_RESOURCE_RELEASE_V4",
++	windows.GUID(LayerALEResourceReleaseV6):              "ALE_RESOURCE_RELEASE_V6",
++	windows.GUID(LayerDatagramDataV4):                    "DATAGRAM_DATA_V4",
++	windows.GUID(LayerDatagramDataV4Discard):             "DATAGRAM_DATA_V4_DISCARD",
++	windows.GUID(LayerDatagramDataV6):                    "DATAGRAM_DATA_V6",
++	windows.GUID(LayerDatagramDataV6Discard):             "DATAGRAM_DATA_V6_DISCARD",
++	windows.GUID(LayerEgressVSwitchEthernet):             "EGRESS_VSWITCH_ETHERNET",
++	windows.GUID(LayerEgressVSwitchTransportV4):          "EGRESS_VSWITCH_TRANSPORT_V4",
++	windows.GUID(LayerEgressVSwitchTransportV6):          "EGRESS_VSWITCH_TRANSPORT_V6",
++	windows.GUID(LayerIKEExtV4):                          "IKEEXT_V4",
++	windows.GUID(LayerIKEExtV6):                          "IKEEXT_V6",
++	windows.GUID(LayerInboundICMPErrorV4):                "INBOUND_ICMP_ERROR_V4",
++	windows.GUID(LayerInboundICMPErrorV4Discard):         "INBOUND_ICMP_ERROR_V4_DISCARD",
++	windows.GUID(LayerInboundICMPErrorV6):                "INBOUND_ICMP_ERROR_V6",
++	windows.GUID(LayerInboundICMPErrorV6Discard):         "INBOUND_ICMP_ERROR_V6_DISCARD",
++	windows.GUID(LayerInboundIPPacketV4):                 "INBOUND_IPPACKET_V4",
++	windows.GUID(LayerInboundIPPacketV4Discard):          "INBOUND_IPPACKET_V4_DISCARD",
++	windows.GUID(LayerInboundIPPacketV6):                 "INBOUND_IPPACKET_V6",
++	windows.GUID(LayerInboundIPPacketV6Discard):          "INBOUND_IPPACKET_V6_DISCARD",
++	windows.GUID(LayerInboundMACFrameEthernet):           "INBOUND_MAC_FRAME_ETHERNET",
++	windows.GUID(LayerInboundMACFrameNative):             "INBOUND_MAC_FRAME_NATIVE",
++	windows.GUID(LayerInboundMACFrameNativeFast):         "INBOUND_MAC_FRAME_NATIVE_FAST",
++	windows.GUID(LayerInboundReserved2):                  "INBOUND_RESERVED2",
++	windows.GUID(LayerInboundTransportFast):              "INBOUND_TRANSPORT_FAST",
++	windows.GUID(LayerInboundTransportV4):                "INBOUND_TRANSPORT_V4",
++	windows.GUID(LayerInboundTransportV4Discard):         "INBOUND_TRANSPORT_V4_DISCARD",
++	windows.GUID(LayerInboundTransportV6):                "INBOUND_TRANSPORT_V6",
++	windows.GUID(LayerInboundTransportV6Discard):         "INBOUND_TRANSPORT_V6_DISCARD",
++	windows.GUID(LayerIngressVSwitchEthernet):            "INGRESS_VSWITCH_ETHERNET",
++	windows.GUID(LayerIngressVSwitchTransportV4):         "INGRESS_VSWITCH_TRANSPORT_V4",
++	windows.GUID(LayerIngressVSwitchTransportV6):         "INGRESS_VSWITCH_TRANSPORT_V6",
++	windows.GUID(LayerIPForwardV4):                       "IPFORWARD_V4",
++	windows.GUID(LayerIPForwardV4Discard):                "IPFORWARD_V4_DISCARD",
++	windows.GUID(LayerIPForwardV6):                       "IPFORWARD_V6",
++	windows.GUID(LayerIPForwardV6Discard):                "IPFORWARD_V6_DISCARD",
++	windows.GUID(LayerIPSecKMDemuxV4):                    "IPSEC_KM_DEMUX_V4",
++	windows.GUID(LayerIPSecKMDemuxV6):                    "IPSEC_KM_DEMUX_V6",
++	windows.GUID(LayerIPSecV4):                           "IPSEC_V4",
++	windows.GUID(LayerIPSecV6):                           "IPSEC_V6",
++	windows.GUID(LayerKMAuthorization):                   "KM_AUTHORIZATION",
++	windows.GUID(LayerNameResolutionCacheV4):             "NAME_RESOLUTION_CACHE_V4",
++	windows.GUID(LayerNameResolutionCacheV6):             "NAME_RESOLUTION_CACHE_V6",
++	windows.GUID(LayerOutboundICMPErrorV4):               "OUTBOUND_ICMP_ERROR_V4",
++	windows.GUID(LayerOutboundICMPErrorV4Discard):        "OUTBOUND_ICMP_ERROR_V4_DISCARD",
++	windows.GUID(LayerOutboundICMPErrorV6):               "OUTBOUND_ICMP_ERROR_V6",
++	windows.GUID(LayerOutboundICMPErrorV6Discard):        "OUTBOUND_ICMP_ERROR_V6_DISCARD",
++	windows.GUID(LayerOutboundIPPacketV4):                "OUTBOUND_IPPACKET_V4",
++	windows.GUID(LayerOutboundIPPacketV4Discard):         "OUTBOUND_IPPACKET_V4_DISCARD",
++	windows.GUID(LayerOutboundIPPacketV6):                "OUTBOUND_IPPACKET_V6",
++	windows.GUID(LayerOutboundIPPacketV6Discard):         "OUTBOUND_IPPACKET_V6_DISCARD",
++	windows.GUID(LayerOutboundMACFrameEthernet):          "OUTBOUND_MAC_FRAME_ETHERNET",
++	windows.GUID(LayerOutboundMACFrameNative):            "OUTBOUND_MAC_FRAME_NATIVE",
++	windows.GUID(LayerOutboundMACFrameNativeFast):        "OUTBOUND_MAC_FRAME_NATIVE_FAST",
++	windows.GUID(LayerOutboundTransportFast):             "OUTBOUND_TRANSPORT_FAST",
++	windows.GUID(LayerOutboundTransportV4):               "OUTBOUND_TRANSPORT_V4",
++	windows.GUID(LayerOutboundTransportV4Discard):        "OUTBOUND_TRANSPORT_V4_DISCARD",
++	windows.GUID(LayerOutboundTransportV6):               "OUTBOUND_TRANSPORT_V6",
++	windows.GUID(LayerOutboundTransportV6Discard):        "OUTBOUND_TRANSPORT_V6_DISCARD",
++	windows.GUID(LayerRPCEPMap):                          "RPC_EPMAP",
++	windows.GUID(LayerRPCEPAdd):                          "RPC_EP_ADD",
++	windows.GUID(LayerRPCProxyConn):                      "RPC_PROXY_CONN",
++	windows.GUID(LayerRPCProxyIf):                        "RPC_PROXY_IF",
++	windows.GUID(LayerRPCUM):                             "RPC_UM",
++	windows.GUID(LayerStreamPacketV4):                    "STREAM_PACKET_V4",
++	windows.GUID(LayerStreamPacketV6):                    "STREAM_PACKET_V6",
++	windows.GUID(LayerStreamV4):                          "STREAM_V4",
++	windows.GUID(LayerStreamV4Discard):                   "STREAM_V4_DISCARD",
++	windows.GUID(LayerStreamV6):                          "STREAM_V6",
++	windows.GUID(LayerStreamV6Discard):                   "STREAM_V6_DISCARD",
++	guidProviderContextSecureSocketAuthIP:                "PROVIDER_CONTEXT_SECURE_SOCKET_AUTHIP",
++	guidProviderContextSecureSocketIPSec:                 "PROVIDER_CONTEXT_SECURE_SOCKET_IPSEC",
++	guidProviderIKEExt:                                   "PROVIDER_IKEEXT",
++	guidProviderIPSecDospConfig:                          "PROVIDER_IPSEC_DOSP_CONFIG",
++	guidProviderTCPChimneyOffload:                        "PROVIDER_TCP_CHIMNEY_OFFLOAD",
++	guidProviderTCPTemplates:                             "PROVIDER_TCP_TEMPLATES",
++	windows.GUID(guidSublayerInspection):                 "SUBLAYER_INSPECTION",
++	windows.GUID(guidSublayerIPSecDosp):                  "SUBLAYER_IPSEC_DOSP",
++	windows.GUID(guidSublayerIPSecForwardOutboundTunnel): "SUBLAYER_IPSEC_FORWARD_OUTBOUND_TUNNEL",
++	windows.GUID(guidSublayerIPSecSecurityRealm):         "SUBLAYER_IPSEC_SECURITY_REALM",
++	windows.GUID(guidSublayerIPSecTunnel):                "SUBLAYER_IPSEC_TUNNEL",
++	windows.GUID(guidSublayerLIPS):                       "SUBLAYER_LIPS",
++	windows.GUID(guidSublayerRPCAudit):                   "SUBLAYER_RPC_AUDIT",
++	windows.GUID(guidSublayerSecureSocket):               "SUBLAYER_SECURE_SOCKET",
++	windows.GUID(guidSublayerTCPChimneyOffload):          "SUBLAYER_TCP_CHIMNEY_OFFLOAD",
++	windows.GUID(guidSublayerTCPTemplates):               "SUBLAYER_TCP_TEMPLATES",
++	windows.GUID(guidSublayerTeredo):                     "SUBLAYER_TEREDO",
++	windows.GUID(guidSublayerUniversal):                  "SUBLAYER_UNIVERSAL",
++}
+--- /dev/null
++++ b/third_party/wf/zipproto_strings.go
+@@ -0,0 +1,37 @@
++// Code generated by "stringer -output=zipproto_strings.go -type=IPProto -trimprefix=IPProto"; DO NOT EDIT.
++
++package wf
++
++import "strconv"
++
++func _() {
++	// An "invalid array index" compiler error signifies that the constant values have changed.
++	// Re-run the stringer command to generate them again.
++	var x [1]struct{}
++	_ = x[IPProtoICMP-1]
++	_ = x[IPProtoICMPV6-58]
++	_ = x[IPProtoTCP-6]
++	_ = x[IPProtoUDP-17]
++}
++
++const (
++	_IPProto_name_0 = "ICMP"
++	_IPProto_name_1 = "TCP"
++	_IPProto_name_2 = "UDP"
++	_IPProto_name_3 = "ICMPV6"
++)
++
++func (i IPProto) String() string {
++	switch {
++	case i == 1:
++		return _IPProto_name_0
++	case i == 6:
++		return _IPProto_name_1
++	case i == 17:
++		return _IPProto_name_2
++	case i == 58:
++		return _IPProto_name_3
++	default:
++		return "IPProto(" + strconv.FormatInt(int64(i), 10) + ")"
++	}
++}
+--- /dev/null
++++ b/third_party/wf/zproviderflags_strings.go
+@@ -0,0 +1,29 @@
++// Code generated by "stringer -output=zproviderflags_strings.go -type=fwpmProviderFlags -trimprefix=fwpmProviderFlags"; DO NOT EDIT.
++
++package wf
++
++import "strconv"
++
++func _() {
++	// An "invalid array index" compiler error signifies that the constant values have changed.
++	// Re-run the stringer command to generate them again.
++	var x [1]struct{}
++	_ = x[fwpmProviderFlagsPersistent-1]
++	_ = x[fwpmProviderFlagsDisabled-16]
++}
++
++const (
++	_fwpmProviderFlags_name_0 = "Persistent"
++	_fwpmProviderFlags_name_1 = "Disabled"
++)
++
++func (i fwpmProviderFlags) String() string {
++	switch {
++	case i == 1:
++		return _fwpmProviderFlags_name_0
++	case i == 16:
++		return _fwpmProviderFlags_name_1
++	default:
++		return "fwpmProviderFlags(" + strconv.FormatInt(int64(i), 10) + ")"
++	}
++}
+--- /dev/null
++++ b/third_party/wf/zsublayerflags_strings.go
+@@ -0,0 +1,24 @@
++// Code generated by "stringer -output=zsublayerflags_strings.go -type=fwpmSublayerFlags -trimprefix=fwpmSublayerFlags"; DO NOT EDIT.
++
++package wf
++
++import "strconv"
++
++func _() {
++	// An "invalid array index" compiler error signifies that the constant values have changed.
++	// Re-run the stringer command to generate them again.
++	var x [1]struct{}
++	_ = x[fwpmSublayerFlagsPersistent-1]
++}
++
++const _fwpmSublayerFlags_name = "Persistent"
++
++var _fwpmSublayerFlags_index = [...]uint8{0, 10}
++
++func (i fwpmSublayerFlags) String() string {
++	i -= 1
++	if i >= fwpmSublayerFlags(len(_fwpmSublayerFlags_index)-1) {
++		return "fwpmSublayerFlags(" + strconv.FormatInt(int64(i+1), 10) + ")"
++	}
++	return _fwpmSublayerFlags_name[_fwpmSublayerFlags_index[i]:_fwpmSublayerFlags_index[i+1]]
++}
+--- /dev/null
++++ b/third_party/wf/zsyscall_windows.go
+@@ -0,0 +1,292 @@
++// Code generated by 'go generate'; DO NOT EDIT.
++
++package wf
++
++import (
++	"syscall"
++	"unsafe"
++
++	"golang.org/x/sys/windows"
++)
++
++var _ unsafe.Pointer
++
++// Do the interface allocations only once for common
++// Errno values.
++const (
++	errnoERROR_IO_PENDING = 997
++)
++
++var (
++	errERROR_IO_PENDING error = syscall.Errno(errnoERROR_IO_PENDING)
++	errERROR_EINVAL     error = syscall.EINVAL
++)
++
++// errnoErr returns common boxed Errno values, to prevent
++// allocations at runtime.
++func errnoErr(e syscall.Errno) error {
++	switch e {
++	case 0:
++		return errERROR_EINVAL
++	case errnoERROR_IO_PENDING:
++		return errERROR_IO_PENDING
++	}
++	// TODO: add more here, after collecting data on the common
++	// error values see on Windows. (perhaps when running
++	// all.bat?)
++	return e
++}
++
++var (
++	modfwpuclnt = windows.NewLazySystemDLL("fwpuclnt.dll")
++
++	procFwpmEngineClose0               = modfwpuclnt.NewProc("FwpmEngineClose0")
++	procFwpmEngineOpen0                = modfwpuclnt.NewProc("FwpmEngineOpen0")
++	procFwpmFilterAdd0                 = modfwpuclnt.NewProc("FwpmFilterAdd0")
++	procFwpmFilterCreateEnumHandle0    = modfwpuclnt.NewProc("FwpmFilterCreateEnumHandle0")
++	procFwpmFilterDeleteByKey0         = modfwpuclnt.NewProc("FwpmFilterDeleteByKey0")
++	procFwpmFilterDestroyEnumHandle0   = modfwpuclnt.NewProc("FwpmFilterDestroyEnumHandle0")
++	procFwpmFilterEnum0                = modfwpuclnt.NewProc("FwpmFilterEnum0")
++	procFwpmFreeMemory0                = modfwpuclnt.NewProc("FwpmFreeMemory0")
++	procFwpmGetAppIdFromFileName0      = modfwpuclnt.NewProc("FwpmGetAppIdFromFileName0")
++	procFwpmLayerCreateEnumHandle0     = modfwpuclnt.NewProc("FwpmLayerCreateEnumHandle0")
++	procFwpmLayerDestroyEnumHandle0    = modfwpuclnt.NewProc("FwpmLayerDestroyEnumHandle0")
++	procFwpmLayerEnum0                 = modfwpuclnt.NewProc("FwpmLayerEnum0")
++	procFwpmNetEventCreateEnumHandle0  = modfwpuclnt.NewProc("FwpmNetEventCreateEnumHandle0")
++	procFwpmNetEventDestroyEnumHandle0 = modfwpuclnt.NewProc("FwpmNetEventDestroyEnumHandle0")
++	procFwpmNetEventEnum1              = modfwpuclnt.NewProc("FwpmNetEventEnum1")
++	procFwpmProviderAdd0               = modfwpuclnt.NewProc("FwpmProviderAdd0")
++	procFwpmProviderCreateEnumHandle0  = modfwpuclnt.NewProc("FwpmProviderCreateEnumHandle0")
++	procFwpmProviderDeleteByKey0       = modfwpuclnt.NewProc("FwpmProviderDeleteByKey0")
++	procFwpmProviderDestroyEnumHandle0 = modfwpuclnt.NewProc("FwpmProviderDestroyEnumHandle0")
++	procFwpmProviderEnum0              = modfwpuclnt.NewProc("FwpmProviderEnum0")
++	procFwpmSubLayerAdd0               = modfwpuclnt.NewProc("FwpmSubLayerAdd0")
++	procFwpmSubLayerCreateEnumHandle0  = modfwpuclnt.NewProc("FwpmSubLayerCreateEnumHandle0")
++	procFwpmSubLayerDeleteByKey0       = modfwpuclnt.NewProc("FwpmSubLayerDeleteByKey0")
++	procFwpmSubLayerDestroyEnumHandle0 = modfwpuclnt.NewProc("FwpmSubLayerDestroyEnumHandle0")
++	procFwpmSubLayerEnum0              = modfwpuclnt.NewProc("FwpmSubLayerEnum0")
++	procFwpmTransactionAbort0          = modfwpuclnt.NewProc("FwpmTransactionAbort0")
++	procFwpmTransactionBegin0          = modfwpuclnt.NewProc("FwpmTransactionBegin0")
++	procFwpmTransactionCommit0         = modfwpuclnt.NewProc("FwpmTransactionCommit0")
++)
++
++func fwpmEngineClose0(engineHandle windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmEngineClose0.Addr(), 1, uintptr(engineHandle), 0, 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmEngineOpen0(mustBeNil *uint16, authnService authnService, authIdentity *uintptr, session *fwpmSession0, engineHandle *windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall6(procFwpmEngineOpen0.Addr(), 5, uintptr(unsafe.Pointer(mustBeNil)), uintptr(authnService), uintptr(unsafe.Pointer(authIdentity)), uintptr(unsafe.Pointer(session)), uintptr(unsafe.Pointer(engineHandle)), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmFilterAdd0(engineHandle windows.Handle, rule *fwpmFilter0, sd *windows.SECURITY_DESCRIPTOR, id *uint64) (ret error) {
++	r0, _, _ := syscall.Syscall6(procFwpmFilterAdd0.Addr(), 4, uintptr(engineHandle), uintptr(unsafe.Pointer(rule)), uintptr(unsafe.Pointer(sd)), uintptr(unsafe.Pointer(id)), 0, 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmFilterCreateEnumHandle0(engineHandle windows.Handle, enumTemplate *fwpmFilterEnumTemplate0, handle *windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmFilterCreateEnumHandle0.Addr(), 3, uintptr(engineHandle), uintptr(unsafe.Pointer(enumTemplate)), uintptr(unsafe.Pointer(handle)))
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmFilterDeleteByKey0(engineHandle windows.Handle, guid *RuleID) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmFilterDeleteByKey0.Addr(), 2, uintptr(engineHandle), uintptr(unsafe.Pointer(guid)), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmFilterDestroyEnumHandle0(engineHandle windows.Handle, enumHandle windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmFilterDestroyEnumHandle0.Addr(), 2, uintptr(engineHandle), uintptr(enumHandle), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmFilterEnum0(engineHandle windows.Handle, enumHandle windows.Handle, numEntriesRequested uint32, entries ***fwpmFilter0, numEntriesReturned *uint32) (ret error) {
++	r0, _, _ := syscall.Syscall6(procFwpmFilterEnum0.Addr(), 5, uintptr(engineHandle), uintptr(enumHandle), uintptr(numEntriesRequested), uintptr(unsafe.Pointer(entries)), uintptr(unsafe.Pointer(numEntriesReturned)), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmFreeMemory0(p *struct{}) {
++	syscall.Syscall(procFwpmFreeMemory0.Addr(), 1, uintptr(unsafe.Pointer(p)), 0, 0)
++	return
++}
++
++func fwpmGetAppIdFromFileName0(path *byte, appId **fwpByteBlob) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmGetAppIdFromFileName0.Addr(), 2, uintptr(unsafe.Pointer(path)), uintptr(unsafe.Pointer(appId)), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmLayerCreateEnumHandle0(engineHandle windows.Handle, enumTemplate *fwpmLayerEnumTemplate0, handle *windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmLayerCreateEnumHandle0.Addr(), 3, uintptr(engineHandle), uintptr(unsafe.Pointer(enumTemplate)), uintptr(unsafe.Pointer(handle)))
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmLayerDestroyEnumHandle0(engineHandle windows.Handle, enumHandle windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmLayerDestroyEnumHandle0.Addr(), 2, uintptr(engineHandle), uintptr(enumHandle), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmLayerEnum0(engineHandle windows.Handle, enumHandle windows.Handle, numEntriesRequested uint32, entries ***fwpmLayer0, numEntriesReturned *uint32) (ret error) {
++	r0, _, _ := syscall.Syscall6(procFwpmLayerEnum0.Addr(), 5, uintptr(engineHandle), uintptr(enumHandle), uintptr(numEntriesRequested), uintptr(unsafe.Pointer(entries)), uintptr(unsafe.Pointer(numEntriesReturned)), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmNetEventCreateEnumHandle0(engineHandle windows.Handle, enumTemplate *struct{}, handle *windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmNetEventCreateEnumHandle0.Addr(), 3, uintptr(engineHandle), uintptr(unsafe.Pointer(enumTemplate)), uintptr(unsafe.Pointer(handle)))
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmNetEventDestroyEnumHandle0(engineHandle windows.Handle, enumHandle windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmNetEventDestroyEnumHandle0.Addr(), 2, uintptr(engineHandle), uintptr(enumHandle), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmNetEventEnum1(engineHandle windows.Handle, enumHandle windows.Handle, numEntriesRequested uint32, entries ***fwpmNetEvent1, numEntriesReturned *uint32) (ret error) {
++	r0, _, _ := syscall.Syscall6(procFwpmNetEventEnum1.Addr(), 5, uintptr(engineHandle), uintptr(enumHandle), uintptr(numEntriesRequested), uintptr(unsafe.Pointer(entries)), uintptr(unsafe.Pointer(numEntriesReturned)), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmProviderAdd0(engineHandle windows.Handle, provider *fwpmProvider0, nilForNow *uintptr) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmProviderAdd0.Addr(), 3, uintptr(engineHandle), uintptr(unsafe.Pointer(provider)), uintptr(unsafe.Pointer(nilForNow)))
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmProviderCreateEnumHandle0(engineHandle windows.Handle, enumTemplate *struct{}, handle *windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmProviderCreateEnumHandle0.Addr(), 3, uintptr(engineHandle), uintptr(unsafe.Pointer(enumTemplate)), uintptr(unsafe.Pointer(handle)))
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmProviderDeleteByKey0(engineHandle windows.Handle, guid *ProviderID) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmProviderDeleteByKey0.Addr(), 2, uintptr(engineHandle), uintptr(unsafe.Pointer(guid)), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmProviderDestroyEnumHandle0(engineHandle windows.Handle, enumHandle windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmProviderDestroyEnumHandle0.Addr(), 2, uintptr(engineHandle), uintptr(enumHandle), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmProviderEnum0(engineHandle windows.Handle, enumHandle windows.Handle, numEntriesRequested uint32, entries ***fwpmProvider0, numEntriesReturned *uint32) (ret error) {
++	r0, _, _ := syscall.Syscall6(procFwpmProviderEnum0.Addr(), 5, uintptr(engineHandle), uintptr(enumHandle), uintptr(numEntriesRequested), uintptr(unsafe.Pointer(entries)), uintptr(unsafe.Pointer(numEntriesReturned)), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmSubLayerAdd0(engineHandle windows.Handle, sublayer *fwpmSublayer0, nilForNow *uintptr) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmSubLayerAdd0.Addr(), 3, uintptr(engineHandle), uintptr(unsafe.Pointer(sublayer)), uintptr(unsafe.Pointer(nilForNow)))
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmSubLayerCreateEnumHandle0(engineHandle windows.Handle, enumTemplate *fwpmSublayerEnumTemplate0, handle *windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmSubLayerCreateEnumHandle0.Addr(), 3, uintptr(engineHandle), uintptr(unsafe.Pointer(enumTemplate)), uintptr(unsafe.Pointer(handle)))
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmSubLayerDeleteByKey0(engineHandle windows.Handle, guid *SublayerID) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmSubLayerDeleteByKey0.Addr(), 2, uintptr(engineHandle), uintptr(unsafe.Pointer(guid)), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmSubLayerDestroyEnumHandle0(engineHandle windows.Handle, enumHandle windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmSubLayerDestroyEnumHandle0.Addr(), 2, uintptr(engineHandle), uintptr(enumHandle), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmSubLayerEnum0(engineHandle windows.Handle, enumHandle windows.Handle, numEntriesRequested uint32, entries ***fwpmSublayer0, numEntriesReturned *uint32) (ret error) {
++	r0, _, _ := syscall.Syscall6(procFwpmSubLayerEnum0.Addr(), 5, uintptr(engineHandle), uintptr(enumHandle), uintptr(numEntriesRequested), uintptr(unsafe.Pointer(entries)), uintptr(unsafe.Pointer(numEntriesReturned)), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmTransactionAbort0(engineHandle windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmTransactionAbort0.Addr(), 1, uintptr(engineHandle), 0, 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmTransactionBegin0(engineHandle windows.Handle, flags uint32) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmTransactionBegin0.Addr(), 2, uintptr(engineHandle), uintptr(flags), 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}
++
++func fwpmTransactionCommit0(engineHandle windows.Handle) (ret error) {
++	r0, _, _ := syscall.Syscall(procFwpmTransactionCommit0.Addr(), 1, uintptr(engineHandle), 0, 0)
++	if r0 != 0 {
++		ret = syscall.Errno(r0)
++	}
++	return
++}

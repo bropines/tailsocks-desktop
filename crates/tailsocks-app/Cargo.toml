@@ -1,0 +1,110 @@
+[package]
+name = "tailsocks-app"
+description = "TailSocks Desktop: the window and the tray"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "tailsocks-desktop"
+path = "src/main.rs"
+
+# For the icon and the name of the program on Windows, see build.rs.
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
+[dependencies]
+dirs = "7"
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "clipboard", "links", "x11", "wayland"] }
+# Only for features of eframe's egui: its emoji, in names of devices and files,
+# and the styles of its widgets, see design/widgets.rs. Neither needs a crate.
+egui = { version = "0.37", default-features = false, features = ["experimental", "monochrome_emoji_fonts"] }
+fluent-bundle = "0.16"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+pinus-egui-kit = { git = "https://github.com/bropines/pinus-egui-kit", rev = "ac6c889" }
+# On Linux through the portal, without GTK.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# Reads QR codes, see scan/mod.rs.
+rqrr = { version = "0.11", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sys-locale = "0.3"
+tailsocks-backend = { path = "../tailsocks-backend" }
+# On Linux through D-Bus, without GTK.
+tray-icon = { version = "0.27", default-features = false, features = ["ksni"] }
+unic-langid = "0.9"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["bmp"] } # for what Windows reads
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# This one and x11rb are for pictures in the clipboard, see scan/clipboard.rs.
+# They are the versions that arboard has, as clipboard-win is on Windows.
+wl-clipboard-rs = { version = "0.9", default-features = false }
+# eframe's winit. GNOME on Wayland draws no title bar, and without this feature,
+# winit's own one has no title. eframe needs the other one too. With it the
+# window says whether it is on X11, see windowing.rs.
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland-csd-adwaita"] }
+# Its "xkb" is for hotkeys, see hotkeys/x11.rs. It needs no other crate.
+x11rb = { version = "0.13", default-features = false, features = ["xkb"] }
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The reply of LocalAuthentication, see confirm/mac.rs. The version that objc2 has.
+block2 = "0.6"
+image = { version = "0.25", default-features = false, features = ["tiff"] } # as arboard
+libc = "0.2" # getmntinfo and unmount for disks, see disk/mac.rs
+mac-usernotifications = "0.3.1"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSAppleEventManager",
+    "NSArray",
+    "NSData",
+    "NSDictionary", # the options of NetFS, see disk/mac.rs
+    "NSGeometry", # with objc2-core-foundation, which other crates already need
+    "NSObjCRuntime",
+    "NSProcessInfo",
+    "NSRunLoop",
+    "NSString",
+    "NSURL",
+    "NSValue", # NSNumber
+    "objc2-core-foundation",
+] }
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5"
+# The window of the app's own title bar, see design/look/titlebar.rs. The
+# version that eframe has.
+raw-window-handle = "0.6"
+image = { version = "0.25", default-features = false, features = ["bmp"] } # as arboard
+tauri-winrt-notification = "0.8.1"
+# For sharing, see share/win.rs, for shortcuts, see entries/win.rs, and for the
+# Jump List, see quick/jump.rs. The version that tauri-winrt-notification has.
+windows = { version = "0.62.2", features = [
+    "ApplicationModel_DataTransfer",
+    "Foundation", # for IAsyncOperation, see confirm/win.rs
+    "Security_Credentials_UI", # Windows Hello, see confirm/win.rs
+    "Storage_Streams", # for StorageFile
+    "Win32_Storage_FileSystem", # for IShellLinkW
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage", # this and the next one for titles
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging", # for IShellLinkW
+] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinInet",
+    "Win32_Storage_FileSystem", # a new name that replaces nothing
+    "Win32_System_Com",
+    "Win32_System_Registry", # also for Win32_UI_Shell
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility", # whether high contrast is on
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
