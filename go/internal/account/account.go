@@ -357,13 +357,19 @@ func WriteFile(path string, b []byte) error { return writeWith(path, b, renameIn
 // a moment while another program or thread has the old file open (Go opens
 // files without FILE_SHARE_DELETE, and so do virus scanners and indexers), so
 // it is tried again for about a quarter of a second before the error is given.
+// A folder in the way stays in the way, so then the error comes at once.
 func renameInPlace(from, to string) error {
 	err := os.Rename(from, to)
-	for i := 0; err != nil && runtime.GOOS == "windows" && i < 10; i++ {
+	for i := 0; err != nil && runtime.GOOS == "windows" && i < 10 && !isFolder(to); i++ {
 		time.Sleep(25 * time.Millisecond)
 		err = os.Rename(from, to)
 	}
 	return err
+}
+
+func isFolder(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.IsDir()
 }
 
 func writeWith(path string, b []byte, rename func(from, to string) error) error {
