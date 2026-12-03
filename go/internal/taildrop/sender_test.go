@@ -39,12 +39,20 @@ func now() time.Time {
 	return n
 }
 
+// names counts the files in a folder without opening them: on Windows a file
+// that is open for reading cannot be deleted, and the box deletes the ones that
+// this test waits for.
+func names(dir string) int {
+	entries, _ := os.ReadDir(dir)
+	return len(entries)
+}
+
 // saved waits until n files are saved and nothing is left to move.
 func (w *world) saved(n int) {
 	w.t.Helper()
 	w.box.Save()
 	w.until("the files are saved", func(v *protocol.Taildrop) bool {
-		return len(v.Received) == n && len(files(Incoming(w.dir))) == 0
+		return len(v.Received) == n && names(Incoming(w.dir)) == 0
 	})
 }
 
