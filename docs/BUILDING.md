@@ -1,165 +1,267 @@
-# Сборка, проверка и пакеты
+# Building, checking and packaging
 
-Нужны Go и Rust. Для `go test -race` ещё нужен компилятор C, а для проверки Rust под другие
-системы — их цели:
-```bash
-rustup target add x86_64-pc-windows-msvc x86_64-unknown-linux-gnu
-```
-Нужен ещё git-клон Android-репозитория рядом (`../tailsocks`) или путь к нему в `TAILSOCKS_ANDROID`.
-Из него берутся патчи точного коммита из `patches/core.env`, рабочая папка не читается.
-Собрать дерево Tailscale, `tailscaled` и наши программы:
-```bash
-scripts/build-daemon.sh
-```
-Скрипт скачивает официальный архив Tailscale (около 6 МБ), сверяет его SHA-256 и накладывает патчи
-только при точном совпадении. Подробности в [patches/README.md](../patches/README.md). Из git
-worktree его не запускать: дерево общее. Вместо него —
-`scripts/setup-worktree.sh ПУТЬ_К_ОСНОВНОЙ_КОПИИ`. После правок в `go/` запустите
-`scripts/build-layer.sh`.
+[Русская версия](BUILDING_RU.md)
 
-Что изменилось в Android с нашего коммита:
-```bash
+## Quick build
+
+Three steps: install the tools, clone, run one script.
+
+```sh
+git clone https://github.com/bropines/tailsocks-desktop && cd tailsocks-desktop && scripts/build.sh
+```
+
+`scripts/build.sh` checks your tools first. If something is missing it prints the exact command for your system and stops;
+it never installs anything and never runs `sudo` itself. Then it fetches the pinned Android repository (the patches of
+`tailscaled` come from it), builds the patched `tailscaled` and our Go programs, builds the app and makes a package in
+`build/package`. The first build takes several minutes and downloads about 6 MB of Tailscale source plus the Go and Rust
+dependencies.
+
+You need these tools (the versions are the ones the project is tested with):
+
+| Tool | Version |
+|---|---|
+| Go | 1.21 or newer; it downloads the exact toolchain named in `go/go.mod` by itself |
+| Rust (`rustup`) | the version in `.github/workflows/ci.yml` (`RUSTUP_TOOLCHAIN`) or newer |
+| C compiler and linker | any `cc`, `gcc` or `clang` |
+| `git`, `curl`, `tar`, `patch`, `python3` | any |
+| `objdump` (Linux) | from `binutils` |
+
+Install them with one of these lines (the script prints the same for your system):
+
+**Debian, Ubuntu, Mint**
+```sh
+sudo apt update && sudo apt install -y build-essential git curl patch python3 binutils
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust; then open a new shell
+# Go: https://go.dev/dl/ (the Go in apt is often too old)
+```
+
+**Fedora, RHEL**
+```sh
+sudo dnf install -y gcc make git curl patch python3 binutils
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+# Go: sudo dnf install -y golang (if it is 1.21 or newer), or https://go.dev/dl/
+```
+
+**Arch, Manjaro**
+```sh
+sudo pacman -S --needed base-devel git curl patch python binutils go rustup && rustup default stable
+```
+
+**openSUSE**
+```sh
+sudo zypper install -y gcc make git curl patch python3 binutils go
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+**macOS**
+```sh
+xcode-select --install
+brew install go
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+**Windows** (run everything in Git Bash)
+```sh
+git config --global core.autocrlf false   # BEFORE cloning, otherwise the patches stop fitting
+winget install Git.Git Python.Python.3.12 GoLang.Go Rustlang.Rustup
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools"
+# Chocolatey: choco install git python golang rustup.install visualstudio2022buildtools visualstudio2022-workload-vctools
+```
+
+On Linux no GUI development packages are needed to build: X11, Wayland and the tray are opened at run time. To run the
+window you need a normal desktop session (X11 or Wayland). If the window does not open, install your distribution's
+`libxkbcommon`, `libwayland-client` and `libxcb` packages (usually already present); a tray icon on GNOME needs the
+AppIndicator extension. Not verified on every distribution.
+
+After the build the script prints where the package is and how to run it, for example
+`build/package/TailSocks-<version>-<system>/`. To try the window without an account:
+
+```sh
+cargo run -p tailsocks-app -- --demo
+```
+
+Flags of `scripts/build.sh`:
+
+| Flag | What it does |
+|---|---|
+| (none) | quick build: no ByeDPI, no hev (TUN), no macOS widgets (`TAILSOCKS_BYEDPI=no TAILSOCKS_HEV=no TAILSOCKS_WIDGETS=no`) |
+| `--full` | also builds ByeDPI and hev from their pinned sources (downloaded and checked by SHA-256) and, on macOS, the widgets (needs full Xcode) |
+| `--check` | runs `scripts/check.sh` afterwards |
+| `--help` | prints the usage |
+
+Useful environment variables: `TAILSOCKS_ANDROID=PATH` (use your own clone of the Android repository instead of fetching
+the pinned commit), `CARGO_BUILD_JOBS=3 GOFLAGS=-p=2` (lower load), `RUSTC_WRAPPER=sccache` (cache Rust builds),
+`GOFLAGS=-trimpath`. Running the script again is safe: finished steps are skipped.
+
+## What the scripts do
+
+The same steps by hand, if you want them one at a time:
+
+```sh
+scripts/fetch-android.sh     # build/android: a small clone at the pinned commit (skip it if you have ../tailsocks and set TAILSOCKS_ANDROID)
+scripts/build-daemon.sh      # build/ts-src + tailscaled + our Go programs in build/bin/OS-ARCH
+scripts/package.sh           # the package in build/package
+```
+
+The Android repository is needed for the patches of the exact commit named in `patches/core.env`; its working folder is
+never read, only committed files. `build-daemon.sh` downloads the official Tailscale archive (about 6 MB), checks its
+SHA-256 and applies the patches only if they fit exactly. Details: [patches/README.md](../patches/README.md). Do not run it
+from a git worktree: the tree is shared. Use `scripts/setup-worktree.sh PATH_TO_MAIN_CHECKOUT` instead. After edits in
+`go/` run `scripts/build-layer.sh`.
+
+What changed in Android since our commit:
+```sh
 scripts/android-diff.sh
 ```
 
-## Проверить всё
-```bash
+## Check everything
+```sh
 scripts/check.sh
 ```
-Скрипт проверяет форматирование, запускает clippy и `go vet` для трёх систем и все тесты, в том
-числе с настоящим `tailscaled`. Переводы и `schema/v1.json` проверяют обычные тесты. Скрипт
-останавливается на первой ошибке и ничего не пропускает. Если не хватает демона или цели Rust, он
-подскажет нужную команду. Тесты идут только на текущей системе. Чтобы меньше нагружать компьютер:
-```bash
+It checks formatting, runs clippy and `go vet` for three systems and all tests, including those with a real `tailscaled`.
+Translations and `schema/v1.json` are checked by the ordinary tests. The script stops at the first error and skips
+nothing. If the daemon or a Rust target is missing it tells you the command. Tests run only on the current system. To load
+the computer less:
+```sh
 CARGO_BUILD_JOBS=3 GOFLAGS=-p=2 scripts/check.sh
 ```
-`TEST_PARALLEL` — сколько параллельных тестов одного пакета Go идёт сразу, по умолчанию 6. Они в основном ждут
-`tailscaled`, поэтому на мощном компьютере можно больше, например `TEST_PARALLEL=12`. Новые тесты на утечки, порты
-и время параллельными не делайте. Правила и старые исключения описаны в начале `go/internal/server/server_test.go`.
+`TEST_PARALLEL` is how many parallel tests of one Go package run at once, 6 by default. They mostly wait for `tailscaled`,
+so a fast computer can take more, for example `TEST_PARALLEL=12`. Do not make new tests for leaks, ports or timing
+parallel. The rules and old exceptions are at the top of `go/internal/server/server_test.go`.
 
-`go test` вручную запускайте с `-count=1`: кэш Go не замечает изменений в `schema/` и новый
-`tailscaled`.
+Run `go test` by hand with `-count=1`: the Go cache does not notice changes in `schema/` or a new `tailscaled`.
 
-## Быстрая проверка
-```bash
+## Quick check
+```sh
 scripts/quick.sh main
 ```
-Обычная проверка для ежедневной работы и слияния в `main`. Она проверяет форматирование, а clippy, `go vet` и
-тесты запускает только для того, что изменилось после указанного коммита (и ещё не в коммите), и для всего, что от
-этого зависит. Зависимости находит `scripts/affected.py`. Если он не может понять, что затронуто (например, патчи,
-`schema/`, скрипты, условия сборки Go или версии зависимостей), скрипт ничего не тестирует, завершается с ошибкой и
-просит запустить `check.sh`. **Это не полная проверка.** В конце он перечисляет, что пропустил. Перед слиянием
-в `main` и перед выпуском нужен `scripts/check.sh`.
+The everyday check for work and for merging into `main`. It checks formatting, and runs clippy, `go vet` and tests only for
+what changed after the given commit (and what is not yet committed) and for everything that depends on it.
+`scripts/affected.py` finds the dependencies. If it cannot tell what is affected (for example patches, `schema/`, scripts,
+Go build conditions or dependency versions), it tests nothing, fails and asks for `check.sh`. **It is not a full check.**
+At the end it lists what it skipped. Before merging into `main` and before a release you need `scripts/check.sh`.
 
-## Пакет
-```bash
+## Package
+```sh
 scripts/package.sh
 ```
-В `build/package` появятся папка, архив и его SHA-256, а в самой папке — `SHA256SUMS`. Внутри
-приложение, `tailsocksd`, `tailscaled`, CLI `tailscale` и `tailsocks`, `tailsocks-cat` и `ciadpi` (ByeDPI), а также
-лицензии Tailscale, Go, модулей Go, Rust, крейтов, шрифтов и ByeDPI. `ciadpi` собирают до пакета, из архива исходников,
-который проверяется по закреплённому списку:
-```bash
-scripts/build-byedpi.sh byedpi-source.tar.gz
-```
-Для другой цели перед командой нужны `GOOS` и `GOARCH`, для Windows — mingw-w64. Как сделать архив и что нужно на каждой
-системе — в [packaging/byedpi](../packaging/byedpi/README.md). После изменения `pin.env` нужны новый архив и новый
-`ciadpi`: прежние скрипты не примут. **На Linux и Windows ByeDPI ещё не собирали.** Без него пакет
-собирается только с `TAILSOCKS_BYEDPI=no`. Без `ciadpi` тесты с настоящей программой пропускаются как NOT CHECKED. Другую
-программу для них задаёт `TAILSOCKS_CIADPI`, но `check.sh` и `quick.sh` её не берут.
+`build/package` gets a folder, its archive and the archive's SHA-256, and the folder has `SHA256SUMS`. Inside are the app,
+`tailsocksd`, `tailscaled`, the CLIs `tailscale`, `tailsocks` and `tailsocks-cat`, and `ciadpi` (ByeDPI), plus the licences of
+Tailscale, Go, Go modules, Rust, crates, fonts and ByeDPI. If a licence is missing the script stops. You can name a target:
+`darwin-arm64`, `darwin-amd64`, `windows-amd64`, `linux-amd64` or `linux-arm64`. A package is built on its own system and
+processor; only a Mac builds both macOS packages.
 
-Для режима «TUN через hev» в папку `tun` пакета кладётся `hev-socks5-tunnel` (MIT) с лицензией. Его собирают из
-закреплённого архива выпуска (`packaging/hev/pin.env`, версия и SHA-256):
-```bash
-scripts/build-hev.sh --fetch /tmp/hev && scripts/build-hev.sh /tmp/hev/hev-socks5-tunnel-2.20.0.tar.xz
-```
-Подробности — в [packaging/hev](../packaging/hev/README.md). Без него пакет собирается только с `TAILSOCKS_HEV=no`.
-**Ещё ни на одной системе не собирали: NOT CHECKED.**
+### ByeDPI, hev and widgets (optional parts)
+`package.sh` expects them unless you turn them off: `TAILSOCKS_BYEDPI=no`, `TAILSOCKS_HEV=no`, `TAILSOCKS_WIDGETS=no`.
+`scripts/build.sh --full` builds all of them for you; by hand:
 
-Если какой-то лицензии не хватает, скрипт останавливается. Можно указать цель:
-`darwin-arm64`, `darwin-amd64`, `windows-amd64`, `linux-amd64` или `linux-arm64`. Пакет собирается на своей
-системе и своём процессоре, и только Mac собирает оба пакета для macOS.
+- **ByeDPI** (`ciadpi`) is built before packaging from a source archive that is checked against a pinned list:
+  `scripts/build-byedpi.sh byedpi-source.tar.gz`. For another target put `GOOS` and `GOARCH` before the command; for Windows
+  you need mingw-w64. How to make the archive and what each system needs: [packaging/byedpi](../packaging/byedpi/README.md)
+  (in Russian). After a change of `pin.env` you need a new archive and a new `ciadpi`: the old ones are rejected. **ByeDPI was
+  not built on Linux and Windows yet.** Without it the package builds only with `TAILSOCKS_BYEDPI=no`; tests with the real
+  program are then skipped as NOT CHECKED. `TAILSOCKS_CIADPI` names another program for them, but `check.sh` and `quick.sh`
+  ignore it.
+- **hev** ("TUN through hev") puts `hev-socks5-tunnel` (MIT) with its licence into the package's `tun` folder. It is built from
+  the pinned release archive (`packaging/hev/pin.env`, version and SHA-256):
+  ```sh
+  scripts/build-hev.sh --fetch /tmp/hev && scripts/build-hev.sh /tmp/hev/hev-socks5-tunnel-2.20.0.tar.xz
+  ```
+  Details: [packaging/hev](../packaging/hev/README.md) (in Russian). Without it the package builds only with
+  `TAILSOCKS_HEV=no`. **Not built on any system but macOS: NOT CHECKED.** On Linux it needs `gcc` and `make`.
+- **macOS widgets** (F166, `packaging/macos/widgets`) are built by `scripts/build-widgets.sh` through `xcodebuild`; full
+  Xcode is needed, not only the Command Line Tools. The package puts `TailSocksWidgets.appex` into `Contents/PlugIns`,
+  `TailSocksIntents.appex` into `Contents/Extensions` and the helper `tailsocks-widgets` into `Contents/MacOS`, and signs
+  them ad hoc. Edit the texts in `i18n/*/widget.ftl`, then run `scripts/widget-strings.py` (`--check` only checks). **Without
+  a Developer ID** App Groups are unavailable, so the shared folder is
+  `~/Library/Application Support/TailSocks/widget/` through a temporary sandbox exception. Whether macOS shows such widgets
+  and runs their buttons is **not verified.**
 
-- **macOS:** `TailSocks.app` только с подписью ad hoc, без Developer ID и нотаризации. Скачанную
-  копию Gatekeeper сразу не откроет. Нужна macOS 13 или новее. Пункт «Отправить через TailSocks» (Службы) описан в
-  `Info.plist`, его русское имя — в `Resources/ru.lproj/ServicesMenu.strings`. macOS сама находит его в «Программах», сборка ничего
-  не регистрирует. **В Finder не проверено.**
-  Виджеты и действия «Команд» (F166, `packaging/macos/widgets`) собирает `scripts/build-widgets.sh` через `xcodebuild`, нужен
-  полный Xcode (не только Command Line Tools). Пакет кладёт `TailSocksWidgets.appex` в `Contents/PlugIns`, `TailSocksIntents.appex`
-  в `Contents/Extensions` и помощник `tailsocks-widgets` в `Contents/MacOS`, подписывает их ad hoc (расширения — с песочницей из
-  `Shared/Sandbox.entitlements`). Без Xcode — `TAILSOCKS_WIDGETS=no`. Тексты меняют в `i18n/*/widget.ftl`, потом
-  `scripts/widget-strings.py` (с `--check` только проверяет). macOS находит виджеты, когда приложение лежит в «Программах» и было
-  открыто; сборка ничего не регистрирует. Список расширений только читает `pluginkit -m -v -p com.apple.widgetkit-extension`.
-  **Без Developer ID:** App Group недоступна, поэтому общий каталог — `~/Library/Application Support/TailSocks/widget/` через
-  временное исключение песочницы. Будут ли macOS показывать такие виджеты и выполнять их кнопки — **не проверено.**
-- **Linux:** `4ec148c` собран в Ubuntu 26.04 и открылся в демо в Ubuntu, Fedora 45 и Arch, но ему нужна glibc 2.43. Теперь скрипт
-  печатает нужную версию и останавливается, если она новее 2.35 (Ubuntu 22.04). Другой предел задаёт `TAILSOCKS_GLIBC`, только
-  для пакета, который никому не передают. Нужен `objdump`. **С этой проверкой скрипт ещё не запускали.** `./menu.sh add` из папки пакета добавляет
-  приложение в меню пользователя (`.desktop` и значок, без прав администратора), `./menu.sh remove` убирает. После переноса
-  папки надо снова запустить `add`. Запись с теми же путями проверена только на Mac. Для каждого установленного Nautilus, Nemo,
-  Caja, Dolphin и Thunar `add` добавляет ещё один файл, «Отправить через TailSocks», а `remove` убирает все такие файлы. Если файл
-  с тем же именем создан не скриптом, `add` ничего не меняет и называет его, `remove` его оставляет. После установки другого
-  файлового менеджера снова запустите `add`. Тест `linux_menu` запускает скрипт во временной папке, **в самих файловых менеджерах
-  не проверено.**
-- **Windows: скрипт не проверен.** Нужны Git Bash и Rust с MSVC. Сборка дерева там тоже не
-  проверена. Можно собрать `build/ts-src` и `build/bin/windows-amd64` на другом компьютере и
-  скопировать, символические ссылки в `ts-src` тоже. Подписи нет. `wintun.dll` берётся из архива hev (SHA-256 закреплён), лежит в `tun\bin` рядом с hev; hev для Windows собирается только на Windows через clang для MSVC, см. [packaging/hev](../packaging/hev/README.md#windows).
-  Ни сборка, ни первый запуск не добавляют ссылки, пункт меню и ярлык «Отправить»: это делают только переключатели в настройках.
-  Перед удалением папки программы их надо выключить.
+### Per system
+- **macOS:** `TailSocks.app` with only an ad hoc signature, no Developer ID and no notarization. A downloaded copy is not
+  opened by Gatekeeper right away (right click, Open). macOS 13 or newer. The "Send via TailSocks" item (Services) is
+  described in `Info.plist`; macOS finds it in Applications, the build registers nothing. **Not checked in Finder.**
+- **Linux:** `4ec148c` was built on Ubuntu 26.04 and opened in demos on Ubuntu, Fedora 45 and Arch, but needs glibc 2.43.
+  Now the script prints the needed version and stops if it is newer than 2.35 (Ubuntu 22.04). `TAILSOCKS_GLIBC` sets another
+  limit, only for a package that is not given to anyone. It needs `objdump`. **The script has not been run with this check
+  yet.** `./menu.sh add` in the package folder adds the app to the user's menu (`.desktop` and icon, no admin rights),
+  `./menu.sh remove` removes it. After moving the folder run `add` again. An entry with the same paths is verified only on
+  a Mac. For each installed Nautilus, Nemo, Caja, Dolphin and Thunar `add` adds one more file, "Send via TailSocks", and
+  `remove` removes all such files. If a file of the same name was not made by the script, `add` changes nothing and names
+  it, and `remove` leaves it. After installing another file manager run `add` again. The `linux_menu` test runs the script
+  in a temporary folder; **it is not checked in the file managers themselves.**
+- **Windows: the script is not verified.** You need Git Bash and Rust with MSVC, and `git config --global core.autocrlf false`
+  before cloning (otherwise Git changes the line ends of the patches). Building the tree there is not verified either. You
+  can build `build/ts-src` and `build/bin/windows-amd64` on another computer and copy them, symbolic links in `ts-src`
+  too. No signature. `wintun.dll` comes from the hev archive (pinned SHA-256) and lies in `tun\bin` next to hev; hev for
+  Windows is built only on Windows with clang for MSVC, see [packaging/hev](../packaging/hev/README.md#windows) (in
+  Russian). Neither the build nor the first start adds links, a menu item or a "Send" shortcut: only the switches in the
+  settings do. Turn them off before deleting the folder.
 
-**«Подключить как диск» в Windows** — отдельная программа `tailsocks-mount.exe` (`go/cmd/tailsocks-mount`, Go и
-[cgofuse](https://github.com/winfsp/cgofuse) в варианте без cgo: DLL WinFsp она загружает сама). Поэтому ей не нужны ни
-mingw, ни SDK WinFsp, и её можно собрать на любой системе. `package.sh` для `windows-amd64` делает это сам, вручную:
-```bash
+**"Mount as a disk" on Windows** is a separate program `tailsocks-mount.exe` (`go/cmd/tailsocks-mount`, Go and
+[cgofuse](https://github.com/winfsp/cgofuse) without cgo: it loads the WinFsp DLL itself). So it needs neither mingw nor the
+WinFsp SDK and can be built on any system. `package.sh` for `windows-amd64` does it by itself; by hand:
+```sh
 cd go && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false \
   -ldflags "-s -w -H=windowsgui" -o ../build/bin/windows-amd64/tailsocks-mount.exe ./cmd/tailsocks-mount
 ```
-`-H=windowsgui` убирает окно консоли; пароль программа читает из стандартного ввода, а отвечает одной строкой в вывод.
-WinFsp в пакет не входит: его ставит пользователь со страницы winfsp.dev (лицензия — в [RELEASE.md](RELEASE.md)).
-Логика файловой системы (`go/internal/davfs`) проверяется тестами на любой системе; **с настоящим WinFsp не проверено.**
+`-H=windowsgui` removes the console window; the program reads the password from standard input and answers with one line
+of output. WinFsp is not in the package: the user installs it from winfsp.dev (its licence is in [RELEASE.md](RELEASE.md)).
+The file-system logic (`go/internal/davfs`) is tested on any system; **not verified with a real WinFsp.**
 
-Значок пакетов лежит в `packaging/icon`, тест сверяет его с рисунком в `icon.rs`. В macOS из него делается `.icns`, а в
-Windows его и имя программы добавляет `build.rs`, там это **ещё не собирали**.
+The package icon is in `packaging/icon`; a test compares it with the drawing in `icon.rs`. On macOS an `.icns` is made from
+it, on Windows `build.rs` adds it with the program name, which has **not been built yet.**
 
-Это переносимые папки в архивах, установщиков нет. Лицензия проекта лежит в пакете как `LICENSE.txt` и вместе с
-другими лицензиями. Настоящих подписей нет. Как выпускать версию — в [RELEASE.md](RELEASE.md).
+Packages are portable folders in archives, there are no installers. The project licence is in the package as `LICENSE.txt`
+and with the other licences. There are no real signatures. How to release a version: [RELEASE.md](RELEASE.md).
 
 ## CI
-Ни `ci.yml`, ни `release.yml` ещё не запускались: у репозитория нет remote. Поэтому перед слиянием запускайте
-`scripts/check.sh` сами.
+- **`.github/workflows/ci.yml`** on three systems fetches the pinned Android commit (`scripts/fetch-android.sh`), builds the
+  tree and the daemon and runs `scripts/check.sh`.
+- **`.github/workflows/release.yml`** checks the tag and the release notes (`scripts/release-notes.sh`), runs `ci.yml` and
+  builds the three beta packages. **Currently unused:** the main file is [RELEASE.md](RELEASE.md), releases are made by
+  hand.
 
-- **`.github/workflows/ci.yml`** на трёх системах скачивает закреплённый коммит Android (`scripts/fetch-android.sh`),
-  собирает дерево и демона и запускает `scripts/check.sh`. Заработает, только когда этот коммит появится
-  в публичном репозитории Android. На Windows дерево ещё ни разу не собирали, там могут понадобиться правки.
-- **`.github/workflows/release.yml`** проверяет тег и описание выпуска (`scripts/release-notes.sh`), запускает `ci.yml`
-  и собирает три пакета беты. **Сейчас не используется:** главный файл — [RELEASE.md](RELEASE.md), по нему выпускают вручную. Если запустить вручную, на этом всё. По тегу `v*` он ещё делает **черновик** выпуска с
-  пакетами и `SHA256SUMS`, а публикует его только человек. Перед первым запуском в файле надо
-  заменить `REPLACE_WITH_…` на коммиты двух действий GitHub. До этого пакеты и черновик не соберутся.
-
-## Тесты Go на Windows
-```bash
+## Go tests on Windows
+```sh
 scripts/windows-kit.sh
 ```
-Скрипт собирает `build/windows-kit` для Windows amd64: тесты Go, `tailscaled.exe`,
-`tailsocksd.exe` и `run.cmd`. Набор только для одноразовой VM: без файла-метки `run.cmd` не
-запустит тесты. Подробности — в его `README.txt`.
+The script builds `build/windows-kit` for Windows amd64: the Go tests, `tailscaled.exe`, `tailsocksd.exe` and `run.cmd`.
+The kit is only for a disposable VM: without the marker file `run.cmd` does not run the tests. Details are in its
+`README.txt`.
 
-## Клиент на Rust под Linux
-`tests/real.rs` прошёл в Debian 13 (arm64) три раза подряд, под обычным пользователем. Тесту можно указать папку с `tailsocksd` и `tailscaled`
-через `TAILSOCKS_BIN`, поэтому репозиторий на той машине не нужен. Для arm64 тест собирается на Mac
-статически, без компилятора C. Нужна цель Rust `aarch64-unknown-linux-musl` (31 МБ с
+## Rust client on Linux
+`tests/real.rs` passed on Debian 13 (arm64) three times in a row, as an ordinary user. The test can be pointed at a folder
+with `tailsocksd` and `tailscaled` through `TAILSOCKS_BIN`, so the repository is not needed on that machine. For arm64 the
+test is built on a Mac statically, without a C compiler. You need the Rust target `aarch64-unknown-linux-musl` (31 MB from
 static.rust-lang.org):
-```bash
+```sh
 rustup target add aarch64-unknown-linux-musl
 ```
-```bash
+```sh
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo test --no-run -p tailsocks-backend --test real --target aarch64-unknown-linux-musl
 ```
-```bash
+```sh
 GOOS=linux GOARCH=arm64 scripts/build-layer.sh
 ```
-Скопируйте на Linux-машину тест, `tailsocksd` и `tailscaled`. Нужна и команда `pkill` (пакет
-`procps`). Запуск из папки с этими файлами:
-```bash
-TAILSOCKS_BIN="$PWD" ./real-ХЕШ
+Copy the test, `tailsocksd` and `tailscaled` to the Linux machine. The `pkill` command (package `procps`) is needed too.
+Run from the folder with these files:
+```sh
+TAILSOCKS_BIN="$PWD" ./real-HASH
 ```
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `build.sh: something is missing` | Run the printed command, open a new shell (so `PATH` has `~/.cargo/bin`) and run `scripts/build.sh` again. |
+| `the commit ... could not be fetched` | No network or no access to github.com (check your proxy settings), or the pinned commit is not public. Or set `TAILSOCKS_ANDROID` to your own clone that has it. |
+| `build/android is there but does not have ...` | An old `build/android` from another version: `rm -rf build/android` and run again. |
+| `the patch ... does not fit` on Windows | Git changed the line ends. `git config --global core.autocrlf false`, then clone again. |
+| `Go ... is older than ... GOTOOLCHAIN=local` | Install the Go of `go/go.mod` or newer, or unset `GOTOOLCHAIN`. |
+| `The Rust target ... is missing` | Run the `rustup target add ...` line it prints. |
+| `objdump is needed` (Linux) | `sudo apt install binutils` (or the same package of your distribution). |
+| `... needs glibc N` (Linux) | The package would not run on older systems. Build on an older distribution, or for your own use only `TAILSOCKS_GLIBC=N`. |
+| Out of memory while linking | Lower the load: `CARGO_BUILD_JOBS=1 GOFLAGS=-p=1 scripts/build.sh`, and add swap on a small machine. |
+| `xcodebuild does not work` (macOS) | Only for `--full` or `TAILSOCKS_WIDGETS=yes`: install full Xcode and `sudo xcode-select -s /Applications/Xcode.app`, or leave the widgets off. |
+| macOS refuses to open the app | The signature is ad hoc: right click, Open (or `xattr -dr com.apple.quarantine TailSocks.app` for your own build). |

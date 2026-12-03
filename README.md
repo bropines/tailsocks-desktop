@@ -238,16 +238,18 @@ deleted separately.
 
 ## Building from source
 
-You need Rust, Go and a C toolchain. The short version:
+Install Go, Rust and a C compiler (the exact lines per system are in [docs/BUILDING.md](docs/BUILDING.md#quick-build)), then:
 
 ```sh
-scripts/check.sh        # lint and tests
-scripts/package.sh      # a package in build/package
-cargo run -p tailsocks-app -- --demo   # the window with invented accounts
+git clone https://github.com/bropines/tailsocks-desktop && cd tailsocks-desktop
+scripts/build.sh            # checks your tools, builds everything, makes a package in build/package
+cargo run -p tailsocks-app -- --demo   # optional: the window with invented accounts
 ```
 
+`scripts/build.sh --check` also runs the lint and tests; `--full` also builds ByeDPI, hev and the macOS widgets.
+
 Everything else, including packaging per system and the pinned Tailscale patches, is in
-[docs/BUILDING.md](docs/BUILDING.md) (in Russian). Release steps: [docs/RELEASE.md](docs/RELEASE.md). What is done:
+[docs/BUILDING.md](docs/BUILDING.md) ([in Russian](docs/BUILDING_RU.md)). Release steps: [docs/RELEASE.md](docs/RELEASE.md). What is done:
 [docs/PARITY.md](docs/PARITY.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 All documents: [docs/README.md](docs/README.md) (most are in Russian). Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).

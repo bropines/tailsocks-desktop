@@ -5,7 +5,7 @@ CONTRIBUTING and SECURITY files in the repository root are in English (`README_R
 
 | Document | Language | What it is |
 |---|---|---|
-| [BUILDING.md](BUILDING.md) | Russian | How to build, check and package; the pinned Tailscale patches |
+| [BUILDING.md](BUILDING.md) | English ([Russian](BUILDING_RU.md)) | How to build, check and package; the pinned Tailscale patches |
 | [RELEASE.md](RELEASE.md) | Russian | How a release is made by the workflow, step by step |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Russian | The architecture in force: options, the chosen scheme and why |
 | [PARITY.md](PARITY.md) | Russian | What matches Android and what differs, feature by feature, with the check status |

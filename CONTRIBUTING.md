@@ -9,10 +9,12 @@ comments, commit messages, issues and pull requests are in English (Russian is f
 
 ## Build and check
 
-You need Rust, Go and a C toolchain. See [docs/BUILDING.md](docs/BUILDING.md) (in Russian) for the full steps.
+You need Rust, Go and a C toolchain. [docs/BUILDING.md](docs/BUILDING.md) has the install line for each system and the
+full steps (also [in Russian](docs/BUILDING_RU.md)).
 
 ```sh
-scripts/build-daemon.sh                  # the patched tailscaled (needs a clone of the Android repo next to this one)
+scripts/build.sh                         # first time: checks tools, fetches the Android repo, builds everything
+scripts/build-daemon.sh                  # later: only the patched tailscaled and the Go programs
 scripts/check.sh                         # format, clippy, go vet, all tests
 cargo run -p tailsocks-app -- --demo     # the window with invented accounts
 ```

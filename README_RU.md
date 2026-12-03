@@ -237,15 +237,17 @@ TailSocks, а без них он работает иначе.
 
 ## Сборка из исходников
 
-Нужны Rust, Go и компилятор C. Коротко:
+Поставьте Go, Rust и компилятор C (точные команды для каждой системы — в [docs/BUILDING_RU.md](docs/BUILDING_RU.md#быстрая-сборка)), затем:
 
 ```sh
-scripts/check.sh        # проверки и тесты
-scripts/package.sh      # пакет в build/package
-cargo run -p tailsocks-app -- --demo   # окно с выдуманными аккаунтами
+git clone https://github.com/bropines/tailsocks-desktop && cd tailsocks-desktop
+scripts/build.sh            # проверяет инструменты, собирает всё, пакет в build/package
+cargo run -p tailsocks-app -- --demo   # по желанию: окно с выдуманными аккаунтами
 ```
 
-Остальное, в том числе пакеты для каждой системы и закреплённые патчи Tailscale, — в [docs/BUILDING.md](docs/BUILDING.md).
+`scripts/build.sh --check` ещё запускает проверки и тесты; `--full` ещё собирает ByeDPI, hev и виджеты macOS.
+
+Остальное, в том числе пакеты для каждой системы и закреплённые патчи Tailscale, — в [docs/BUILDING_RU.md](docs/BUILDING_RU.md).
 Выпуск: [docs/RELEASE.md](docs/RELEASE.md). Что готово: [docs/PARITY.md](docs/PARITY.md). Изменения:
 [CHANGELOG_RU.md](CHANGELOG_RU.md).
 
