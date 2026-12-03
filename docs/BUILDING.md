@@ -215,12 +215,45 @@ it, on Windows `build.rs` adds it with the program name, which has **not been bu
 Packages are portable folders in archives, there are no installers. The project licence is in the package as `LICENSE.txt`
 and with the other licences. There are no real signatures. How to release a version: [RELEASE.md](RELEASE.md).
 
-## CI
-- **`.github/workflows/ci.yml`** on three systems fetches the pinned Android commit (`scripts/fetch-android.sh`), builds the
-  tree and the daemon and runs `scripts/check.sh`.
-- **`.github/workflows/release.yml`** checks the tag and the release notes (`scripts/release-notes.sh`), runs `ci.yml` and
-  builds the three beta packages. **Currently unused:** the main file is [RELEASE.md](RELEASE.md), releases are made by
-  hand.
+## Checks and CI
+The development pipeline (what to run when, and what is pushed) is in
+[CONTRIBUTING.md](../CONTRIBUTING.md#development-pipeline).
+
+| Script | What it does |
+|---|---|
+| `scripts/pre-push.sh` | The fast gate, a few minutes: `cargo fmt`, `gofmt`, clippy for all three systems, `go vet` for all three, `cargo test`, `go test -short`. Fails with the `rustup target add ...` line if a target is missing; `--no-cross` skips the other systems' clippy and says `NOT CHECKED`. `--install` / `--uninstall` add or remove it as the git pre-push hook. |
+| `scripts/check.sh` | The full check: the same without `-short` (also with the real `tailscaled`, and `-race` except on Windows). It runs on macOS, Linux and Windows (Git Bash). |
+| `scripts/vm-check.sh` | `check.sh` on every system this computer can reach (here and in the tart VM `lin`; settings in its header) and the exact steps for the rest. `--host`, `--lin`, `--steps`, `--pre-push`. Run it before a tag. |
+
+New tests: a test that needs a real daemon, the network, many ports or long timing calls `integ.Need(t)`
+(`go/internal/integ`). It is skipped under `-short` and runs in `check.sh`.
+
+On GitHub:
+- **`.github/workflows/ci.yml`** runs only for pull requests and by hand. On three systems it fetches the pinned Android
+  commit, builds the daemon (kept in a cache) and runs `scripts/pre-push.sh`.
+- **`.github/workflows/release.yml`** runs for `v*` tags (and by hand, as a build test). It builds the five packages and
+  drafts the pre-release. It runs no tests: the full local check before the tag is the gate
+  ([RELEASE.md](RELEASE.md)).
+
+## Checks on the Windows PC
+In Git Bash, with Git for Windows, Go, Rust (MSVC) and Visual Studio Build Tools installed. Once:
+```sh
+git -c core.autocrlf=false clone https://github.com/bropines/tailsocks-desktop.git && cd tailsocks-desktop
+rustup target add aarch64-apple-darwin x86_64-unknown-linux-gnu
+scripts/fetch-android.sh
+export TAILSOCKS_ANDROID="$PWD/build/android"
+scripts/build-daemon.sh
+```
+Before a push that touches Windows: `scripts/pre-push.sh`.
+Before a tag, on the release commit:
+```sh
+export TAILSOCKS_ANDROID="$PWD/build/android"   # rerun fetch-android.sh and build-daemon.sh if patches/core.env changed
+scripts/check.sh
+scripts/package.sh windows-amd64
+```
+and in the Ubuntu VM the same (`rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc` once), with
+`scripts/package.sh linux-amd64`. `scripts/vm-check.sh --steps` prints these lines for the current commit.
+One package's tests: `cd go && go test -count=1 ./internal/<pkg>/...`.
 
 ## Go tests on Windows
 ```sh

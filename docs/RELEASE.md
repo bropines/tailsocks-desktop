@@ -39,7 +39,7 @@ The author still decides the public commit name and email. A signed-out person m
 
 ## 4. Checks and packages
 
-1. Run `scripts/check.sh` successfully on the release commit and verify `git status --short` is empty.
+1. Run `scripts/check.sh` and `scripts/vm-check.sh` successfully on the release commit and verify `git status --short` is empty. The tag builds the five packages and drafts the pre-release with **no test gate**, so this local full check is the gate. `vm-check.sh` runs what it can reach (here and the Linux VM) and prints the steps for the Windows PC and its Ubuntu VM; run those too. Anything left out is **NOT CHECKED**.
 2. Build all five packages with `scripts/package.sh` on their respective systems, from the **same commit**, including any transferred tree or core:
 
    | Platform | Package |

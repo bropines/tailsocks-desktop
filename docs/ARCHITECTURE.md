@@ -774,7 +774,7 @@ MCP-клиент сам запускает `tailsocks mcp` от имени по�
 ## 8. CI, сборка, подпись
 
 **Что уже есть** (команды — в [BUILDING.md](BUILDING.md)):
-- `ci.yml` запускает весь `scripts/check.sh` с настоящим `tailscaled` на `ubuntu-24.04`, `macos-15` и `windows-2025`.
+- `ci.yml` запускает `scripts/pre-push.sh` (лёгкая проверка, тесты с `-short`) на `ubuntu-24.04`, `macos-15` и `windows-2025` только для pull request и вручную; полный `scripts/check.sh` идёт локально (`scripts/vm-check.sh`).
   Дерево каждая система собирает сама из закреплённого коммита Android. Общей подготовки на одном раннере и кэша нет.
 - Версии выпускают вручную по [RELEASE.md](RELEASE.md). `release.yml` собирает те же три архива беты, каждый на
   своей системе: `macos-15`, `windows-2025` и `ubuntu-22.04` (для Linux нужна glibc 2.35). По тегу он делает

@@ -230,17 +230,45 @@ Windows его и имя программы добавляет `build.rs`, та�
 Это переносимые папки в архивах, установщиков нет. Лицензия проекта лежит в пакете как `LICENSE.txt` и вместе с
 другими лицензиями. Настоящих подписей нет. Как выпускать версию — в [RELEASE.md](RELEASE.md).
 
-## CI
-Ни `ci.yml`, ни `release.yml` ещё не запускались: у репозитория нет remote. Поэтому перед слиянием запускайте
-`scripts/check.sh` сами.
+## Проверки и CI
+Порядок работы (что и когда запускать, что пушить) описан в
+[CONTRIBUTING.md](../CONTRIBUTING.md#development-pipeline) (на английском).
 
-- **`.github/workflows/ci.yml`** на трёх системах скачивает закреплённый коммит Android (`scripts/fetch-android.sh`),
-  собирает дерево и демона и запускает `scripts/check.sh`. Заработает, только когда этот коммит появится
-  в публичном репозитории Android. На Windows дерево ещё ни разу не собирали, там могут понадобиться правки.
-- **`.github/workflows/release.yml`** проверяет тег и описание выпуска (`scripts/release-notes.sh`), запускает `ci.yml`
-  и собирает три пакета беты. **Сейчас не используется:** главный файл — [RELEASE.md](RELEASE.md), по нему выпускают вручную. Если запустить вручную, на этом всё. По тегу `v*` он ещё делает **черновик** выпуска с
-  пакетами и `SHA256SUMS`, а публикует его только человек. Перед первым запуском в файле надо
-  заменить `REPLACE_WITH_…` на коммиты двух действий GitHub. До этого пакеты и черновик не соберутся.
+| Скрипт | Что делает |
+|---|---|
+| `scripts/pre-push.sh` | Быстрая проверка, несколько минут: `cargo fmt`, `gofmt`, clippy для трёх систем, `go vet` для трёх, `cargo test`, `go test -short`. Если нет Rust-цели, останавливается со строкой `rustup target add ...`; `--no-cross` пропускает clippy других систем и пишет `NOT CHECKED`. `--install` / `--uninstall` ставят и убирают её как git-хук pre-push. |
+| `scripts/check.sh` | Полная проверка: то же без `-short` (в том числе с настоящим `tailscaled` и `-race`, кроме Windows). Работает на macOS, Linux и Windows (Git Bash). |
+| `scripts/vm-check.sh` | `check.sh` на всех системах, до которых дотягивается этот компьютер (здесь и в VM tart `lin`; настройки в заголовке), и точные шаги для остальных. `--host`, `--lin`, `--steps`, `--pre-push`. Запускайте перед тегом. |
+
+Новые тесты: тест, которому нужен настоящий демон, сеть, много портов или долгое время, вызывает `integ.Need(t)`
+(`go/internal/integ`). Под `-short` он пропускается, в `check.sh` идёт.
+
+На GitHub:
+- **`.github/workflows/ci.yml`** запускается только для pull request и вручную. На трёх системах берёт закреплённый
+  коммит Android, собирает демона (он лежит в кэше) и запускает `scripts/pre-push.sh`.
+- **`.github/workflows/release.yml`** запускается по тегам `v*` (и вручную, как проверка сборки). Собирает пять пакетов
+  и делает черновик пред-выпуска. Тестов в нём нет: воротами служит полная локальная проверка перед тегом
+  ([RELEASE.md](RELEASE.md)).
+
+## Проверки на Windows-ПК
+В Git Bash; установлены Git for Windows, Go, Rust (MSVC) и Visual Studio Build Tools. Один раз:
+```sh
+git -c core.autocrlf=false clone https://github.com/bropines/tailsocks-desktop.git && cd tailsocks-desktop
+rustup target add aarch64-apple-darwin x86_64-unknown-linux-gnu
+scripts/fetch-android.sh
+export TAILSOCKS_ANDROID="$PWD/build/android"
+scripts/build-daemon.sh
+```
+Перед пушем, затрагивающим Windows: `scripts/pre-push.sh`.
+Перед тегом, на коммите выпуска:
+```sh
+export TAILSOCKS_ANDROID="$PWD/build/android"   # если изменился patches/core.env, заново fetch-android.sh и build-daemon.sh
+scripts/check.sh
+scripts/package.sh windows-amd64
+```
+и то же в VM с Ubuntu (один раз `rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc`), с
+`scripts/package.sh linux-amd64`. `scripts/vm-check.sh --steps` печатает эти строки для текущего коммита.
+Тесты одного пакета: `cd go && go test -count=1 ./internal/<пакет>/...`.
 
 ## Тесты Go на Windows
 ```bash

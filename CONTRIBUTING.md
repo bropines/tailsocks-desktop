@@ -15,13 +15,34 @@ full steps (also [in Russian](docs/BUILDING_RU.md)).
 ```sh
 scripts/build.sh                         # first time: checks tools, fetches the Android repo, builds everything
 scripts/build-daemon.sh                  # later: only the patched tailscaled and the Go programs
-scripts/check.sh                         # format, clippy, go vet, all tests
+scripts/pre-push.sh                      # the fast gate: format, clippy, go vet, unit tests (a few minutes)
+scripts/check.sh                         # everything, also the tests with a real tailscaled
 cargo run -p tailsocks-app -- --demo     # the window with invented accounts
 ```
 
-`scripts/check.sh` must pass before a change is merged. If something did not run, say "NOT CHECKED" in the pull request
-instead of leaving it out. Tests use temporary folders and local control servers only: never use a real account, and do
+If something did not run, say "NOT CHECKED" in the pull request instead of leaving it out. Tests use temporary folders and local control servers only: never use a real account, and do
 not start TUN or change proxy or system settings on your own computer from a test.
+
+## Development pipeline
+
+CI is kept light on purpose: every check runs first on a computer of the maintainers, and only a clean result is pushed.
+
+1. Make the change in a branch.
+2. Check it on the machine that has the affected system: `scripts/pre-push.sh` on macOS (`scripts/pre-push.sh --install`
+   makes it the git pre-push hook); the Windows PC for a change that touches Windows; a Linux VM for Linux-only code.
+3. Run the integration, leak and TUN tests (`scripts/check.sh`, the leak tests in
+   [docs/TEST-PHASE.md](docs/TEST-PHASE.md)) only when the change can affect them: core patches, the layer, proxies, TUN,
+   the guard. Docs, UI text and drawing do not need them.
+4. Push once. CI does not run on a push; pull requests (also from forks) get the light check, the same
+   `scripts/pre-push.sh` on three systems, and a manual run is available (Actions, "ci", Run workflow).
+5. Release: the full check on the three systems (`scripts/vm-check.sh` runs what it can and lists the steps for the rest),
+   then a tag. GitHub builds the five packages and drafts the pre-release. Check the assets, then publish
+   ([docs/RELEASE.md](docs/RELEASE.md)).
+6. A failure only on a hosted runner: read the log once (`gh run view <id> --log-failed`), reproduce it locally, fix, push
+   once.
+
+A new test that needs a real daemon, the network, many ports or long timing starts with `integ.Need(t)`
+(`go/internal/integ`): it is skipped under `go test -short` (the pre-push gate) and runs in `scripts/check.sh`.
 
 ## Code style
 
