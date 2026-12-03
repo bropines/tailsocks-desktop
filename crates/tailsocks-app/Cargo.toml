@@ -21,7 +21,7 @@ eframe = { version = "0.37", default-features = false, features = ["glow", "defa
 egui = { version = "0.37", default-features = false, features = ["experimental", "monochrome_emoji_fonts"] }
 fluent-bundle = "0.16"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-pinus-egui-kit = { git = "https://github.com/bropines/pinus-egui-kit", rev = "ac6c889" }
+pinus-egui-kit = { git = "https://github.com/bropines/pinus-egui-kit", rev = "8abf5a41e524ae904d8e02d3cfa84b612b2eb527" }
 # On Linux through the portal, without GTK.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 # Reads QR codes, see scan/mod.rs.

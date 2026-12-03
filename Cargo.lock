@@ -666,7 +666,7 @@ dependencies = [
 [[package]]
 name = "eframe"
 version = "0.37.0"
-source = "git+https://github.com/bropines/pinus-egui-kit?rev=ac6c889#ac6c8892b16b0543914ec705dee3979d595a2d7c"
+source = "git+https://github.com/bropines/pinus-egui-kit?rev=8abf5a41e524ae904d8e02d3cfa84b612b2eb527#8abf5a41e524ae904d8e02d3cfa84b612b2eb527"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -2391,7 +2391,7 @@ checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 [[package]]
 name = "pinus-egui-kit"
 version = "0.1.0"
-source = "git+https://github.com/bropines/pinus-egui-kit?rev=ac6c889#ac6c8892b16b0543914ec705dee3979d595a2d7c"
+source = "git+https://github.com/bropines/pinus-egui-kit?rev=8abf5a41e524ae904d8e02d3cfa84b612b2eb527#8abf5a41e524ae904d8e02d3cfa84b612b2eb527"
 dependencies = [
  "egui",
  "pinus-egui-kit-platform",
@@ -2401,7 +2401,7 @@ dependencies = [
 [[package]]
 name = "pinus-egui-kit-platform"
 version = "0.1.0"
-source = "git+https://github.com/bropines/pinus-egui-kit?rev=ac6c889#ac6c8892b16b0543914ec705dee3979d595a2d7c"
+source = "git+https://github.com/bropines/pinus-egui-kit?rev=8abf5a41e524ae904d8e02d3cfa84b612b2eb527#8abf5a41e524ae904d8e02d3cfa84b612b2eb527"
 dependencies = [
  "dirs",
  "libloading 0.9.1",
@@ -2420,7 +2420,7 @@ dependencies = [
 [[package]]
 name = "pinus-egui-kit-theme"
 version = "0.1.0"
-source = "git+https://github.com/bropines/pinus-egui-kit?rev=ac6c889#ac6c8892b16b0543914ec705dee3979d595a2d7c"
+source = "git+https://github.com/bropines/pinus-egui-kit?rev=8abf5a41e524ae904d8e02d3cfa84b612b2eb527#8abf5a41e524ae904d8e02d3cfa84b612b2eb527"
 
 [[package]]
 name = "piper"

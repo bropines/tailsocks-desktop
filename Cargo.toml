@@ -9,7 +9,7 @@ publish = false
 
 # The same revision as pinus-egui-kit in crates/tailsocks-app.
 [patch.crates-io]
-eframe = { git = "https://github.com/bropines/pinus-egui-kit", rev = "ac6c889" }
+eframe = { git = "https://github.com/bropines/pinus-egui-kit", rev = "8abf5a41e524ae904d8e02d3cfa84b612b2eb527" }
 
 [profile.dev]
 debug = "line-tables-only"
