@@ -233,16 +233,22 @@ func TestOff(t *testing.T) {
 	waitLayersEnd(t, c.o.Root)
 }
 
-// waitLayersEnd waits until no layer holds the lock of root, longer than a
-// waiting layer polls for it.
+// waitLayersEnd waits until the lock of root has stayed free for longer than
+// a waiting layer polls for it: such a layer does not hold the lock while it
+// polls, so it either takes it, sees the user's stop and ends, or gives up.
 func waitLayersEnd(t *testing.T, root string) {
 	t.Helper()
-	for end := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+	free := time.Now()
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 		f, err := lock.Take(filepath.Join(root, "lock"))
 		if err == nil {
 			f.Close()
-			return
+			if time.Since(free) > 4*time.Second {
+				return
+			}
+			continue
 		}
+		free = time.Now()
 		if time.Now().After(end) {
 			t.Fatalf("a layer still holds the lock of %s: %v", root, err)
 		}
