@@ -131,7 +131,10 @@ mod tests {
         let exit = |node: &str| Some(Action::ExitNode(Command::ExitNode(A.into(), node.into())));
         assert_eq!(parse(r#"{"exit":{"account":"0123456789ab","node":"nABC123CNTRL"}}"#), exit("nABC123CNTRL"));
         assert_eq!(parse(r#"{"exit":{"account":"0123456789ab","node":""}}"#), exit(""));
-        assert_eq!(parse(r#"{"send":["/a b/c.txt"]}"#), Some(Action::Send(vec!["/a b/c.txt".into()])));
+        // Absolute on this system: /a b/c.txt is not on Windows.
+        let file = if cfg!(windows) { r"C:\a b\c.txt" } else { "/a b/c.txt" };
+        let send = format!(r#"{{"send":[{}]}}"#, serde_json::to_string(file).unwrap());
+        assert_eq!(parse(&send), Some(Action::Send(vec![file.into()])));
     }
 
     #[test]

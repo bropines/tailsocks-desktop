@@ -186,7 +186,15 @@ impl Window {
     /// Clicks what has this name for a screen reader, such as an icon.
     pub fn click_named(&mut self, name: &str, draw: Draw) {
         self.settle(draw);
-        let found = self.heard.iter().find(|node| node.label() == Some(name) && node.bounds().is_some());
+        // The topmost of several: the order of `heard` follows egui's hashes of
+        // the ids, which differ between processors (x86_64 and arm64).
+        let found = self
+            .heard
+            .iter()
+            .filter(|node| node.label() == Some(name))
+            .filter_map(|node| node.bounds().map(|b| (node, b)))
+            .min_by(|(_, a), (_, b)| a.y0.total_cmp(&b.y0).then(a.x0.total_cmp(&b.x0)))
+            .map(|(node, _)| node);
         let names = || self.heard.iter().filter_map(|node| node.label()).collect::<Vec<_>>();
         let node = found.unwrap_or_else(|| panic!("nothing is called {name:?}: {:?}", names()));
         let pos = crate::design::parts::testing::middle(node);

@@ -994,7 +994,9 @@ mod tests {
         assert_eq!(ask("3.json", format!(r#"{{"exit":{{"account":"{ID}","node":"n1"}}}}"#)), (vec![], 1));
         assert_eq!(ask("4.json", format!(r#"{{"do":"disconnect:{ID}"}}"#)), (vec![], 2));
         assert_eq!(ask("5.json", r#"{"do":"quit"}"#.into()), (vec![], 2), "no request");
-        assert_eq!(ask("6.json", r#"{"send":["/a/b.txt"]}"#.into()), (vec![Wish::Send], 2));
+        let file = if cfg!(windows) { r"C:\a\b.txt" } else { "/a/b.txt" }; // absolute on this system
+        let send = format!(r#"{{"send":[{}]}}"#, serde_json::to_string(file).unwrap());
+        assert_eq!(ask("6.json", send), (vec![Wish::Send], 2));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
