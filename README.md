@@ -1,145 +1,324 @@
-# TailSocks Desktop
+<p align="center">
+  <img src="packaging/icon/1024.png" alt="TailSocks Desktop icon" width="128" height="128" />
+</p>
 
-[English](README_EN.md)
+<h1 align="center">TailSocks Desktop</h1>
 
-Клиент сетей Tailscale и Headscale для macOS, Windows и Linux. У каждого аккаунта свои прокси SOCKS5 и HTTP на
-`127.0.0.1` (по умолчанию; доступ из локальной сети требует пароля и вашего выбора). Через сеть Tailscale идут
-**только программы, которые используют эти прокси**. Права администратора не нужны. Это отдельная программа, похожая на [TailSocks для Android](https://github.com/bropines/tailsocks).
+<p align="center">
+  <strong>Several Tailscale accounts at once, as local SOCKS5 and HTTP proxies. No administrator rights.</strong>
+</p>
 
-**Это альфа (v0.1.0-alpha.1) режима прокси.** Первая публичная версия: что-то может не работать, ломаться или
-меняться. TUN, через который шёл бы трафик всего компьютера, выключен. Не полагайтесь на неё там, где сбой опасен.
-О найденном сообщайте в issues этого репозитория.
+<p align="center">
+  <strong>English</strong> | <a href="README_RU.md">Русский</a>
+</p>
 
-- **Есть (основное, режим прокси):** несколько аккаунтов сразу, устройства, exit nodes, kill switch для прокси, приём
-  и отправка файлов (Taildrop), вход по ссылке или ключу, Tailscale и Headscale, диагностика, трей (если система его
-  показывает), команда `tailsocks`, PAC-файл и доверенные сети, языки: русский, английский, японский, корейский,
-  китайский (упрощённый и традиционный).
-- **Новое, проверено меньше всего.** Многие функции экспериментальные и **по умолчанию выключены** (включаются в
-  «Настройки → Экспериментальное»; готовые пакеты с ними не проверяли):
-  - [MCP-сервер](docs/MCP.md) для ИИ-агентов: только по токену, четыре уровня (чтение, вопрос о каждом изменении,
-    вопрос об опасном, полный доступ), порт не открывается;
-  - админ-консоль Tailscale и Headscale с редактором политики и шаблонами политики; токен по желанию хранится в
-    системном хранилище (Keychain, диспетчер учётных данных, Secret Service);
-  - управление телефонами и ТВ и (по сопряжению) этим компьютером, вход на ТВ по QR-коду;
-  - TailCat (туннели без аккаунта, в том числе UDP, адрес в виде QR-кода), Serve и Funnel, Tailscale Services,
-    Taildrive и WebDAV, раздача exit node и подсетей, Tailnet Lock, SSH;
-  - Wake-on-LAN через устройство tailnet, прокси в локальной сети, карты сети, пинг, проверка сети и DNS, шифрованные
-    копии настроек без ключей узла, ссылки `tailsocks://` (кроме Windows);
-  - подтверждение изменений защиты через Touch ID, Windows Hello или пароль системы (по желанию);
-  - ByeDPI: только в пакетах для macOS, в Linux и Windows нужна своя программа.
-- **Пока нет:** TUN для обычной работы (он скрыт и выключен), установщиков и установки обновлений из приложения (оно только сообщает о них).
+<p align="center">
+  <a href="https://github.com/bropines/tailsocks-desktop/releases"><img src="https://img.shields.io/badge/release-0.1.0--alpha.1-orange?style=for-the-badge&logo=github&logoColor=white" alt="Release: 0.1.0-alpha.1 (pre-release)" /></a>
+  <img src="https://img.shields.io/badge/platforms-macOS_%C2%B7_Windows_%C2%B7_Linux-blue?style=for-the-badge" alt="Platforms: macOS, Windows, Linux" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD_3--Clause-orange?style=for-the-badge" alt="License: BSD 3-Clause" /></a>
+  <a href="https://github.com/bropines/tailsocks"><img src="https://img.shields.io/badge/also_for-Android-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="TailSocks for Android" /></a>
+</p>
 
-## Где работает
-| Система | Что проверено |
+<p align="center">
+  <a href="https://github.com/bropines/tailsocks-desktop/releases"><img src="https://img.shields.io/badge/%E2%AC%87_Download-Releases-2ea44f?style=for-the-badge&logo=github&logoColor=white" alt="Download from Releases" /></a>
+</p>
+
+> **Alpha.** This is the first public version, and it is a pre-release. Things may break or change.
+> Please do not rely on it where a failure would be dangerous, and report what you find in the
+> [issues](https://github.com/bropines/tailsocks-desktop/issues). [Known limitations](#known-limitations) are listed below.
+
+---
+
+## What is it
+
+TailSocks Desktop is a client for [Tailscale](https://tailscale.com/) and [Headscale](https://headscale.net/) networks on
+macOS, Windows and Linux. It is a separate program from the official client, and a sibling of
+[TailSocks for Android](https://github.com/bropines/tailsocks).
+
+- **Several accounts at the same time.** Each account is its own node, with its own SOCKS5 and HTTP proxy on `127.0.0.1`.
+  Only the programs that you point at a proxy go through that tailnet; everything else is untouched.
+- **No administrator rights.** The proxy mode needs no driver, no VPN permission and no system service.
+- **Optional TUN.** Planned in two flavours, native and through hev, for sending the whole computer through a tailnet.
+  In this alpha it is hidden and off (see [Known limitations](#known-limitations)).
+- **Files.** Taildrop to send and receive. Taildrive with a built-in file browser, and an optional "mount as a disk".
+- **DNS through the proxy.** Names that a program hands to `socks5h://` or to the HTTP proxy are resolved by the
+  account's own Tailscale resolver (MagicDNS, split DNS, the exit node's DoH), not by your system DNS.
+- **Exit node protection.** A kill switch for the proxies: if the exit node you chose vanishes, traffic does not
+  quietly leave the direct way.
+- **Tray and quick toggles.** Turn accounts on and off, connect, choose an exit node, all from the tray menu.
+- **MCP for AI agents.** An optional server with a token and four access levels.
+- **Admin console.** The Tailscale and Headscale admin API in the app, with a policy editor. Experimental.
+- **Widgets on macOS.** WidgetKit widgets and Shortcuts actions. Written, but not yet run on a real Mac.
+
+<!-- TODO(screenshots): add images here (docs/screenshots/*.webp), for example: the home screen with account tiles,
+     the devices list, the Taildrive file browser, the tray menu. Do not add binary files until they are chosen. -->
+
+## Screenshots
+
+*Coming soon.* The look of this alpha is temporary, and a redesign is planned. Until screenshots are added, you can see
+the window with invented accounts by running `cargo run -p tailsocks-app -- --demo` from a source checkout.
+
+---
+
+## Known limitations
+
+This is an honest list, not a polished one.
+
+| Area | What to know |
 |---|---|
-| macOS 13 или новее, Apple silicon | вход по ключу, трафик, файлы, exit node и kill switch с настоящим Headscale. Окно с аккаунтом, сон и смена сети — нет |
-| macOS, Intel | только собрано в workflow выпуска, на настоящем Mac с Intel не запускали |
-| Windows 11 x64 | сборка, автоматические тесты и снимки демо. Настоящие аккаунты, трей и уведомления — нет. Windows 10 не проверяли |
-| Linux x64 | сборка, тесты и демо в Fedora 45 и Ubuntu 26.04 (KDE, GNOME, Sway, XFCE). Окно с аккаунтом, трей, уведомления и файлы — нет. На более ранней сборке режим прокси проверяли на утечки в виртуальной машине |
-| Linux arm64 | только собрано в workflow выпуска, не запускали |
+| Signing | Builds are **not signed**. macOS has an ad hoc signature without Apple notarization; Windows has no signature. Gatekeeper and SmartScreen will warn you. |
+| Real-account testing | The packaged alpha has not yet been tested with a real account. Browser sign-in on Headscale has not been tested either. |
+| Windows 10 | **Not tested.** Windows 11 has had builds, automatic tests and demo snapshots only. |
+| Disks on Windows | "Mount as a disk" needs [WinFsp](https://winfsp.dev), which you install yourself. TailSocks does not ship it. |
+| TUN | Hidden and off. TUN through hev on macOS is only tested in a virtual machine and **has a known leak**: programs that bind themselves to a network interface, your connections to the local network, and UDP flows opened before TUN was turned on go around the tunnel. |
+| Windows package | The Windows package has no hev (so no TUN through hev) and no ByeDPI for now. |
+| Linux and Windows | The window was not checked with a real account there. Linux arm64 and macOS Intel are built in the release workflow but have never been run. |
+| Updates | The app only tells you about a new version. It does not install it. |
 
-**Готовые пакеты этой альфы с настоящим аккаунтом ещё не проверяли.** Вход через браузер на Headscale — тоже.
-Окну нужна OpenGL. Если её нет, Windows должна показать сообщение с причиной, но это ещё не проверяли. Пакеты для Linux собраны в Ubuntu 22.04 и требуют glibc 2.35 или новее.
+The full, current status of every feature is in [docs/PARITY.md](docs/PARITY.md) (in Russian).
 
-**Известные ограничения этой альфы.**
-- Пакеты **не подписаны**: в macOS только подпись ad hoc без нотаризации, в Windows подписи нет, поэтому Gatekeeper и
-  SmartScreen предупредят.
-- **Windows 10 не проверяли**; Windows 11 — только автоматические тесты и снимки демо.
-- Для «Подключить как диск» в Windows нужен **WinFsp**: его ставят сами с [winfsp.dev](https://winfsp.dev).
-- ByeDPI есть только в пакетах для macOS. TUN через hev есть в пакетах для macOS и Linux, в пакете для Windows его нет.
-- TUN через hev на macOS (он скрыт и проверен только в виртуальной машине): ваши программы,
-которые сами привязываются к сетевому интерфейсу, без «LAN» — ваши соединения с локальной сетью и потоки UDP,
-открытые до включения, идут мимо туннеля. Это известная утечка альфы, её закроет запуск `tailscaled` аккаунта от
-отдельного пользователя системы.
+---
 
-## Установка
-Скачайте архив для своей системы (macOS Apple silicon `darwin-arm64`, macOS Intel `darwin-amd64`, Windows
-`windows-amd64`, Linux `linux-amd64` или `linux-arm64`) и `SHA256SUMS` **с одной страницы выпуска** и сравните сумму архива. Она показывает,
-что файл не повреждён, но не доказывает, кто его сделал. **Шаги ниже не проверяли с готовыми пакетами альфы.**
+## Download and install
 
-- **macOS:** распакуйте архив, в Finder перенесите `TailSocks.app` в «Программы» и откройте оттуда. Подпись только
-  ad hoc, нотаризации Apple нет, поэтому Gatekeeper сначала **заблокирует** скачанную копию. Открывать ли её, решаете
-  вы. Что это значит, написано [у Apple](https://support.apple.com/102445).
-- **Windows:** распакуйте весь архив в постоянную папку и запустите `tailsocks-desktop.exe`. Подписи нет, поэтому
-  SmartScreen может показать предупреждение или не дать запустить программу. Для «Подключить как диск» нужен WinFsp:
-  поставьте его сами с [winfsp.dev](https://winfsp.dev), TailSocks его не содержит.
-  [Что такое SmartScreen](https://learn.microsoft.com/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/).
-- **Linux:** распакуйте весь архив в постоянную папку и запустите `./tailsocks-desktop`. `./menu.sh add` добавит
-  TailSocks в меню (только для вас, без прав администратора). После переноса папки повторите `add`.
+Download the archive for your system and `SHA256SUMS` **from the same release page**, and compare the checksum. It shows
+that the file is not damaged, but it does not prove who made it.
 
-**Не выключайте ради TailSocks защиту системы** и не обходите запреты организации. Если система не даёт запустить
-программу, не запускайте её.
+| System | Archive |
+|---|---|
+| macOS, Apple silicon | `darwin-arm64` |
+| macOS, Intel | `darwin-amd64` |
+| Windows, x64 | `windows-amd64` |
+| Linux, x64 / arm64 | `linux-amd64` / `linux-arm64` |
 
-Не запускайте `tailscaled` из пакета сами. Нужные настройки, в том числе режим прокси и запрет отправки логов,
-передаёт ему TailSocks, а без них он работает иначе.
+<details>
+<summary><strong>macOS</strong> (Gatekeeper on first run)</summary>
 
-## Как это работает
-- **Аккаунты работают и после закрытия окна или выхода из приложения.** Чтобы остановить всё, выберите в трее
-  «Остановить все аккаунты и выйти» или введите `tailsocks shutdown --stop-accounts`. В macOS эта команда лежит в
-  `TailSocks.app/Contents/MacOS`, в других системах — в папке программы.
-  Ответ должен быть `TailSocks is off, and so are its accounts.` Если TailSocks уже выключен, аккаунты ещё могут
-  работать. Тогда откройте TailSocks и повторите.
-- **Запуск при входе** по умолчанию выключен. С ним запустятся и аккаунты, которые вы не останавливали отдельно.
-- **Системный прокси** TailSocks меняет только после вашего подтверждения. Через него пойдут программы, которые
-  следуют настройкам системы, в том числе на обычные сайты. Выход и удаление **не** возвращают прежние настройки:
-  сначала нажмите «Вернуть прежние настройки» на странице «Программы».
-- **Данные,** в том числе ключи устройств: в macOS `~/Library/Application Support/TailSocks`, в Windows
-  `%APPDATA%\TailSocks`, в Linux `$XDG_CONFIG_HOME/TailSocks` (обычно `~/.config/TailSocks`). Не показывайте их никому.
-  Принятые файлы обычно лежат в папке загрузок, в `TailSocks/АККАУНТ`.
+1. Unpack the archive and drag `TailSocks.app` to **Applications**. Open it from there.
+2. The app has only an ad hoc signature and no Apple notarization, so Gatekeeper will first **block** the downloaded copy.
+   Whether to open it anyway is your decision. [What this means, from Apple](https://support.apple.com/102445).
+3. If you decide to open it: try to open the app once, then go to **System Settings → Privacy & Security** and use
+   **Open Anyway** for TailSocks. Do not turn off system protection for TailSocks.
 
-## Обновление
-Приложение только сообщает о новой версии. Альфы и беты помечены на GitHub как пред-выпуски. Альфа или бета ищет
-пред-выпуски сама, а стабильная версия находит их, только если включить **Настройки → Обновления → Бета-версии**.
-1. Верните системный прокси, если включали его, и остановите все аккаунты, как выше.
-2. Переименуйте старую папку (в macOS — `TailSocks.app`) и поставьте новую версию на прежнее место. Не смешивайте
-   файлы двух версий. Данные лежат отдельно и останутся. Вернётся ли всё на старую версию, не проверяли.
-3. В Linux снова запустите `./menu.sh add`. Откройте новую версию, затем на странице настроек проверьте «Запуск при
-   входе»: он должен запускать её. Когда всё заработает, старую копию можно удалить.
+macOS 13 or newer. These steps were not tested with the packaged alpha.
+</details>
 
-## Удаление
-Сначала **во всех системах**: верните системный прокси, выключите «Запуск при входе», а если удаляете навсегда,
-выйдите из аккаунтов. **Потом** остановите их все. Запись об устройстве могла остаться в панели вашей сети, там её
-и удаляют. После этого:
-- **macOS:** удалите `TailSocks.app`.
-- **Windows:** удалите папку программы. Если она занята, аккаунты ещё работают.
-- **Linux:** запустите `./menu.sh remove` и **потом** удалите папку программы.
+<details>
+<summary><strong>Windows</strong> (SmartScreen)</summary>
 
-Данные при этом остаются. Чтобы удалить и ключи с настройками, удалите и папку данных. Это не отменить.
-Принятые файлы удаляются отдельно.
+1. Unpack the **whole** archive into a permanent folder and run `tailsocks-desktop.exe`.
+2. There is no signature, so SmartScreen may warn you or refuse to start the program.
+   [What SmartScreen is](https://learn.microsoft.com/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/).
+   If the system does not let you run the program, do not run it.
+3. For "Mount as a disk", install [WinFsp](https://winfsp.dev) yourself.
 
-## Что и куда отправляется
-По умолчанию TailSocks не отправляет Tailscale логи работы ([supervisor.go:687](go/internal/supervisor/supervisor.go#L687)),
-своей статистики и отчётов о сбоях у него нет. **Сети с обязательным журналом трафика (data plane audit logs)
-поэтому не подключатся:** `tailscaled` отключится и посоветует убрать `--no-logs-no-support`, хотя вы его не задавали.
-В этой альфе это не меняется, отправку логов TailSocks не включает.
+The window needs OpenGL. Windows 11 x64 is the target; Windows 10 is not tested.
+</details>
 
-- **Сервер входа** (Tailscale или ваш) получает то, что нужно для работы сети: ключи и адреса, имя устройства (по умолчанию
-  имя компьютера с `-tailsocks`, [nodename.go:12](go/internal/account/nodename.go#L12)), систему, версию, пометку
-  TailSocks ([d0_desktop_app.go.txt:10](patches/d0_desktop_app.go.txt#L10)) и то, что отправка логов выключена. Имя, систему и адреса видят и другие
-  устройства сети. Серверы STUN и DERP из её настроек видят ваш IP-адрес. Через DERP трафик идёт зашифрованным.
-  `tailscaled` может попросить роутер открыть порт.
-- **Если не удаётся узнать адрес сервера входа,** `tailscaled` может спросить его у серверов DERP Tailscale,
-  в том числе для Headscale. Они увидят имя сервера и ваш IP-адрес.
-- **DNS:** свои серверы TailSocks по умолчанию не задаёт. Если включить kill switch и не задать свои, запасными станут
-  `1.1.1.1` и `8.8.8.8` ([options.go:12](go/internal/supervisor/options.go#L12),
-  [controlproxy.go:365](go/internal/supervisor/controlproxy.go#L365)).
-- **Админ-консоль** обращается к `api.tailscale.com` или к вашему Headscale, а если включить фоновые проверки, то и в фоне.
-  **TailCat и вход на ТВ** после вашего подтверждения могут обращаться к `tailcat.dev` и к ретрансляторам.
-- **GitHub** (`api.github.com`) при запуске спрашивают о новых версиях ([update.go:30](go/internal/update/update.go#L30),
-  [updates.rs:54](crates/tailsocks-app/src/general/updates.rs#L54)). Это можно выключить. Он видит ваш IP-адрес или адрес
-  прокси. Запрос обычно не идёт через exit node, поэтому с kill switch при запуске его нет, он только по кнопке.
-- **Шаблоны политики** по щелчку «Скачать новые шаблоны» берутся с `bropines.github.io`
-  ([templates.rs:359](crates/tailsocks-app/src/screens/admin/policy/templates.rs#L359)). Сами по себе они не запрашиваются.
-- **Остальное остаётся на компьютере:** MCP-сервер общается с клиентом через stdin и stdout, порт не открывает, токен
-  хранится в виде хеша. Wake-on-LAN идёт через устройство вашего tailnet. Токены админ-консоли и пароли по умолчанию
-  держатся только в памяти слоя.
+<details>
+<summary><strong>Linux</strong> (archive, tray, menu entry)</summary>
 
-Сайты и устройства, к которым вы подключаетесь через прокси, и ваш exit node видят эти подключения как обычно.
+1. Unpack the **whole** archive into a permanent folder and run `./tailsocks-desktop`.
+2. `./menu.sh add` adds TailSocks to your application menu (for you only, no administrator rights). Repeat `add`
+   after moving the folder. `./menu.sh remove` removes it.
+3. Packages are built on Ubuntu 22.04 and need **glibc 2.35 or newer**, and OpenGL for the window.
+4. The tray icon appears only if your desktop shows tray icons. On GNOME this usually needs an AppIndicator extension.
 
-## Для разработчиков
-Сборка и тесты — в [docs/BUILDING.md](docs/BUILDING.md), выпуск — в [docs/RELEASE.md](docs/RELEASE.md), что готово —
-в [docs/PARITY.md](docs/PARITY.md), проверки — в [docs/TEST-PHASE.md](docs/TEST-PHASE.md).
-Окно с выдуманными аккаунтами: `cargo run -p tailsocks-app -- --demo`.
+Tested (build, tests, demo) on Fedora and Ubuntu with KDE, GNOME, Sway and XFCE.
+</details>
 
-Лицензия — [BSD 3-Clause](LICENSE). Лицензии чужих программ лежат в пакете, в папке `licenses`, и есть в приложении.
-TailSocks не связан с Tailscale Inc. «Tailscale» — торговая марка Tailscale Inc.
+Do not run the `tailscaled` from the package yourself. TailSocks starts it with the settings it needs (proxy mode, no log
+upload), and without them it behaves differently.
+
+---
+
+## Quick start
+
+1. Open TailSocks and **add an account**: sign in with a link in the browser, or with an auth key. Choose Tailscale or
+   your own Headscale server.
+2. Turn the account on. It gets its own proxy ports, shown on its card. By default they listen on `127.0.0.1` only.
+3. Point a program at the proxy, for example:
+
+   ```sh
+   curl --proxy socks5h://127.0.0.1:PORT http://your-device.your-tailnet.ts.net/
+   ```
+
+   Use **`socks5h`** (with the `h`), not `socks5`, so that the program sends the *name* to the proxy and the tailnet
+   resolves it. With plain `socks5` the name would be resolved by your system DNS and would not find tailnet devices.
+   The HTTP proxy works the same way: `--proxy http://127.0.0.1:PORT`.
+4. Add more accounts the same way. Each gets different ports and a separate tailnet.
+
+The ports of an account never change by themselves. Access to the proxy from your local network is off by default and
+needs a password and your explicit choice.
+
+---
+
+## Compared with the official Tailscale client
+
+| | Official client | TailSocks Desktop |
+|---|---|---|
+| Connect to several tailnets **at once** | One active at a time | Yes, one node per account |
+| Local SOCKS5 and HTTP proxy per account | Not in the app | Yes |
+| Works without administrator rights or a system VPN | No, it installs a system service | Yes, in the proxy mode |
+| Only chosen programs use the tailnet | Whole system | Yes, those pointed at a proxy |
+| Taildrop | Yes | Yes |
+| Taildrive | Yes | Yes, with a file browser and "mount as a disk" |
+| Exit nodes | Yes | Yes, with a kill switch for the proxies |
+| Headscale | Yes, with a setting | Yes |
+| Tray quick toggles | Yes | Yes, plus Dock menu and Windows Jump List |
+| Admin console in the app | Web only | In the app, experimental |
+| MCP server for AI agents | No | Yes, optional, off by default |
+| Unsigned, young, alpha | No | **Yes** |
+
+The official client is the better choice if you want the whole computer on one tailnet with minimal fuss and a signed,
+mature app. TailSocks is for the case where you want several tailnets, or only some programs, without elevated rights.
+
+<details>
+<summary>More features (most are experimental and off by default)</summary>
+
+Turn them on in **Settings → Experimental**. The packaged alpha was not tested with them.
+
+- The [MCP server](docs/MCP.md) (in Russian): token only, four levels (read, ask about every change, ask about dangerous
+  ones, full access). It opens no port.
+- Admin console for Tailscale and Headscale, with a policy editor and templates. The token may be kept in the system
+  store (Keychain, Credential Manager, Secret Service) if you choose.
+- Managing phones and TVs, and (after pairing) this computer. Sign in a TV with a QR code.
+- TailCat (tunnels without an account), Serve and Funnel, Tailscale Services, WebDAV for other programs, offering an exit
+  node and subnets, Tailnet Lock, SSH.
+- Wake-on-LAN through a device of the tailnet, proxies in the local network, network maps, ping, network and DNS checks,
+  encrypted settings backups without node keys, `tailsocks://` links (not on Windows), a PAC file and trusted networks.
+- Confirming protection changes with Touch ID, Windows Hello or the system password.
+- ByeDPI: bundled in the macOS packages only. On Linux and Windows you bring your own program.
+- Languages: English, Russian, Japanese, Korean, Chinese (simplified and traditional).
+- The `tailsocks` command-line tool.
+</details>
+
+---
+
+## Running, stopping and where your data lives
+
+- **Accounts keep running after you close the window or quit.** To stop everything, choose "Stop all accounts and quit"
+  in the tray, or run `tailsocks shutdown --stop-accounts`. On macOS the command is in `TailSocks.app/Contents/MacOS`,
+  elsewhere in the program folder. The answer should be `TailSocks is off, and so are its accounts.`
+- **Start at login** is off by default.
+- **The system proxy** is changed only after you confirm. Quitting or uninstalling does **not** restore the old settings:
+  first press "Restore previous settings" on the Programs page.
+- **Data** (including node keys): macOS `~/Library/Application Support/TailSocks`, Windows `%APPDATA%\TailSocks`, Linux
+  `$XDG_CONFIG_HOME/TailSocks` (usually `~/.config/TailSocks`). Show it to nobody. Received files go to your downloads
+  folder, in `TailSocks/ACCOUNT`.
+
+## Updates
+
+The app only tells you about a new version; it does not install it. Alphas and betas are marked as pre-releases on
+GitHub. An alpha or beta looks for pre-releases by itself. A stable version finds them only if you turn on
+**Settings → Updates → Beta versions**.
+
+1. Restore the system proxy if you turned it on, and stop all accounts as above.
+2. Rename the old folder (on macOS, `TailSocks.app`) and put the new version in its place. Do not mix files from two
+   versions. Your data is stored separately and stays.
+3. On Linux, run `./menu.sh add` again. Open the new version and check that "Start at login" starts it. Then delete the old
+   copy.
+
+<details>
+<summary>Uninstall</summary>
+
+First, on **every** system: restore the system proxy, turn off "Start at login", and, if you are removing it for good,
+sign out of the accounts. **Then** stop them all. A device entry may remain in your tailnet's admin panel; delete it there.
+After that:
+
+- **macOS:** delete `TailSocks.app`.
+- **Windows:** delete the program folder. If it is busy, accounts are still running.
+- **Linux:** run `./menu.sh remove`, **then** delete the program folder.
+
+Data stays. To delete the keys and settings too, delete the data folder. This cannot be undone. Received files are
+deleted separately.
+</details>
+
+---
+
+## Building from source
+
+You need Rust, Go and a C toolchain. The short version:
+
+```sh
+scripts/check.sh        # lint and tests
+scripts/package.sh      # a package in build/package
+cargo run -p tailsocks-app -- --demo   # the window with invented accounts
+```
+
+Everything else, including packaging per system and the pinned Tailscale patches, is in
+[docs/BUILDING.md](docs/BUILDING.md) (in Russian). Release steps: [docs/RELEASE.md](docs/RELEASE.md). What is done:
+[docs/PARITY.md](docs/PARITY.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## Privacy and security
+
+**Who is trusted.** You, other programs running as you, and the admin who sets your control server. **Not trusted:** other
+users of the same computer, devices in your tailnet (their names too) and the internet.
+
+In plain words:
+
+- **Traffic never passes through the TailSocks window.** The `tailscaled` daemons carry it. They outlive the window, so a
+  crash of the app does not cut your connections.
+- **Keys are never stored, logged or shown.** Auth keys are not passed as a program's argument either. Node keys live in
+  the data folder; do not share it.
+- **No telemetry.** TailSocks sends no logs to Tailscale and has no statistics or crash reports. A side effect: tailnets
+  that *require* data plane audit logs will refuse to connect.
+- **What leaves your computer:** your login server (Tailscale or yours) gets what a node needs to work: keys, addresses,
+  device name, system, version and a TailSocks marker. Other devices of the tailnet see the name, system and addresses.
+  STUN and DERP servers from your network settings see your IP address. The app asks `api.github.com` about new versions
+  (can be turned off) and fetches policy templates from `bropines.github.io` only when you ask.
+- **Unknown is not "off".** The app shows the state that `tailscaled` reports, not what you last clicked, and shows errors
+  with their reason.
+- **Local ports of an account are closed to the tailnet,** and nothing that fails or is unknown opens a way around an exit
+  node you chose to protect.
+
+<details>
+<summary>The complete list: what is sent where</summary>
+
+- **Login server:** as above. If the address of the login server cannot be found, `tailscaled` may ask Tailscale's DERP
+  servers, also for Headscale; they see the server name and your IP address.
+- **DNS:** TailSocks sets no servers of its own by default. With the kill switch on and none set, the fallbacks are
+  `1.1.1.1` and `8.8.8.8`.
+- **Admin console** talks to `api.tailscale.com` or to your Headscale, and in the background if you enable background
+  checks. **TailCat and TV sign-in**, after your confirmation, may contact `tailcat.dev` and relays.
+- **Everything else stays on the computer:** the MCP server talks to its client over stdin and stdout and opens no port,
+  its token is stored as a hash, Wake-on-LAN goes through a device of your tailnet, and admin tokens and passwords are
+  kept in memory only by default.
+
+Sites and devices that you reach through the proxy, and your exit node, see those connections as usual.
+</details>
+
+---
+
+## Relation to TailSocks for Android
+
+[TailSocks for Android](https://github.com/bropines/tailsocks) and this app are two programs that share one **patched
+`tailscaled`** core: the same patches, the same protections against leaks. The Android repository is where core patches
+are made, and this repository pins the Android commit they come from (`patches/core.env`) and adds only what the desktop
+needs. Behaviour and tests are carried over, not Kotlin code. The versions of the two apps are independent; release
+notes here name the Android version of the patches. Where the two differ, and why, is tracked in
+[docs/PARITY.md](docs/PARITY.md).
+
+---
+
+## Credits and licence
+
+| | |
+|-|-|
+| **App and patches** | [Bropines](https://github.com/bropines) |
+| **Core engine** | [Tailscale Inc.](https://github.com/tailscale/tailscale), BSD-3-Clause |
+| **TUN engine (via hev)** | [heiher/hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel), MIT |
+| **DPI bypass** | [hufrea/byedpi](https://github.com/hufrea/byedpi) |
+| **Android networking patches that started it all** | [Asutorufa](https://github.com/Asutorufa/tailscale) |
+| **System logos** | [Simple Icons](https://simpleicons.org/), CC0 |
+| **Fonts** | Cantarell and Noto Emoji, SIL Open Font License |
+| **Disk mounting on Windows** | [WinFsp](https://winfsp.dev), installed by you and not bundled; loaded through cgofuse (MIT) |
+| **AI assistant** | [Claude](https://claude.com/claude-code) by Anthropic, in Claude Code |
+
+Licensed under the **BSD 3-Clause** License, see [LICENSE](LICENSE). The licences of third-party programs are in the
+package, in the `licenses` folder, and in the app.
+
+*Tailscale, Taildrop, Taildrive, MagicDNS and Funnel are trademarks of Tailscale Inc. This project is independent and is
+not affiliated with Tailscale Inc.*
