@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -174,6 +175,10 @@ func TestUsage(t *testing.T) {
 	}
 }
 
+// quoted is a path as Go's exec errors write it, inside quotes: on Windows its
+// backslashes are doubled.
+func quoted(path string) string { return strings.Trim(strconv.Quote(path), `"`) }
+
 func TestOff(t *testing.T) {
 	c := newCLI(t)
 	for _, args := range [][]string{
@@ -218,7 +223,7 @@ func TestOff(t *testing.T) {
 	c.o.Program = filepath.Join(c.o.Root, "none")
 	c.ok([]string{"status"}) // needs only the running layer
 	c.ok([]string{"shutdown"})
-	c.fails(exitFailed, []string{"start", "one"}, "cannot start", c.o.Program)
+	c.fails(exitFailed, []string{"start", "one"}, "cannot start", quoted(c.o.Program))
 }
 
 func TestVersion(t *testing.T) {
