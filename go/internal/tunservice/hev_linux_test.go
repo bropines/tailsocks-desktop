@@ -9,14 +9,15 @@ import (
 	"github.com/bropines/tailsocks-desktop/go/internal/hev"
 )
 
-// Guard does nothing that the service does too: the plan's steps are the
+// Guard does nothing that the service does too (its own part is the DNS
+// guard, see TestLinuxHevDNSGuard): the plan's steps are the
 // service's (VM run 03.12: done twice, "File exists" failed the guard).
 // Guarding still looks for them.
 func TestLinuxHevGuardRunsNoStep(t *testing.T) {
 	var ran []string
 	rules := "0:\tfrom all lookup local\n5195:\tfrom all lookup 8420\n32766:\tfrom all lookup main\n"
 	routes := "blackhole default metric 4096\n"
-	h := &linuxHev{HevBase: HevBase{Steps: hev.LinuxPlan(false), Run: func(c hev.Cmd) (string, error) {
+	h := &linuxHev{dns: &fakeDNS{}, HevBase: HevBase{Steps: hev.LinuxPlan(false), Run: func(c hev.Cmd) (string, error) {
 		ran = append(ran, c.String())
 		switch c.String() {
 		case "ip -4 rule show":
@@ -31,11 +32,12 @@ func TestLinuxHevGuardRunsNoStep(t *testing.T) {
 	if len(ran) != 0 {
 		t.Fatalf("Guard ran %q", ran)
 	}
-	if on, err := h.Guarding(HevGuard{}); err != nil || !on {
+	ok(t, h.Guard(HevGuard{Owner: "1000"}))
+	if on, err := h.Guarding(HevGuard{Owner: "1000"}); err != nil || !on {
 		t.Errorf("guarding %v %v", on, err)
 	}
 	routes = ""
-	if on, err := h.Guarding(HevGuard{}); err != nil || on {
+	if on, err := h.Guarding(HevGuard{Owner: "1000"}); err != nil || on {
 		t.Errorf("without the blackhole: guarding %v %v", on, err)
 	}
 	if strings.Contains(strings.Join(ran, ","), "add") {

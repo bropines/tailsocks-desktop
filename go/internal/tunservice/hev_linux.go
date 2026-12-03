@@ -11,11 +11,19 @@ import (
 	"github.com/bropines/tailsocks-desktop/go/internal/hev"
 )
 
-// linuxHev is TUN via hev on Linux: policy routing, see hev.LinuxPlan. Its
-// whole guard is in the plan's steps.
+// linuxHev is TUN via hev on Linux: policy routing, see hev.LinuxPlan, and
+// the DNS guard, see hev_dns_linux.go.
 type linuxHev struct {
 	HevBase
 	ipv6 bool
+	dns  hevDNSGuard
+}
+
+// hevDNSGuard is hevDNS; tests replace it.
+type hevDNSGuard interface {
+	Put(uid uint32) error
+	Remove() error
+	On(uid uint32) (bool, error)
 }
 
 // Hev is HevHost.
@@ -24,7 +32,7 @@ func (l *linux) Hev() HevSystem {
 	ipv6 := err == nil
 	program := filepath.Join(filepath.Dir(l.tailscaled), HevProgram)
 	wrap := hevScope(systemdRun())
-	return &linuxHev{ipv6: ipv6, HevBase: HevBase{
+	return &linuxHev{ipv6: ipv6, dns: hevDNS{}, HevBase: HevBase{
 		Program: program,
 		Wrap:    wrap,
 		Execd:   func(pid int) (bool, error) { return runs(pid, program) },
@@ -52,14 +60,31 @@ func (h *linuxHev) CheckGuard(HevGuard) error {
 	return hev.LinuxBindable(strings.TrimSpace(string(release)))
 }
 
-// Guard has nothing beside the plan's steps, which the service does and
-// puts back (VM run 03.12: doing them here too failed the guard with "File
-// exists"), and Unguard nothing beside their undo.
-func (h *linuxHev) Guard(HevGuard) error { return nil }
-func (h *linuxHev) Unguard() error       { return nil }
+// Guard sets up the DNS guard for the owner. The plan's steps are the
+// service's, which it does and puts back (VM run 03.12: doing them here too
+// failed the guard with "File exists"). The service records that the guard
+// may be there before it calls Guard, so a crash leaves nothing unknown.
+func (h *linuxHev) Guard(g HevGuard) error {
+	uid, err := hevUID(g)
+	if err != nil {
+		return err
+	}
+	return h.dns.Put(uid)
+}
 
-// Guarding looks for the rule and the blackhole of each family.
-func (h *linuxHev) Guarding(HevGuard) (bool, error) {
+// Unguard removes the DNS guard; the steps' undo is the service's.
+func (h *linuxHev) Unguard() error { return h.dns.Remove() }
+
+// Guarding looks for the DNS guard of this owner, and the rule and the
+// blackhole of each family.
+func (h *linuxHev) Guarding(g HevGuard) (bool, error) {
+	uid, err := hevUID(g)
+	if err != nil {
+		return false, err
+	}
+	if on, err := h.dns.On(uid); err != nil || !on {
+		return false, err
+	}
 	fs := []string{"-4"}
 	if h.ipv6 {
 		fs = append(fs, "-6")

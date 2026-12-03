@@ -183,7 +183,10 @@ func DarwinPlan() Plan {
 // interface sends the sockets that are bound to it to the main table, see
 // LinuxBypass. Everything else,
 // the local network too, goes through hev and so through tailscaled, which
-// decides like for any proxy client.
+// decides like for any proxy client. The rules for bound sockets would also
+// let out the DNS questions of systemd-resolved, which binds its socket for
+// each link: the system's guard (tunservice, hev_dns_linux.go) drops DNS past
+// the tunnel with nftables, as routing cannot hold a bound socket.
 
 const (
 	ip         = "ip"
