@@ -5,12 +5,20 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 )
 
 // The same with the real /proc: what Identify records, and what AliveAs finds
 // out about a record of an older layer.
 func TestLinuxBoot(t *testing.T) {
 	_, id := startChild(t)
+	// Right after the start the system can still show an empty command line
+	// (seen on a loaded CI runner). It is only the test that must wait for it.
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if _, err := arguments(id.PID); err == nil {
+			break
+		}
+	}
 	boot, err := BootID()
 	if err != nil || boot == "" || id.Boot != boot {
 		t.Fatalf("the boot is %q, %v, recorded in %+v", boot, err, id)

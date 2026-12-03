@@ -21,6 +21,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      fast:
+        description: Also run the fast job (a push has run it already)
+        type: boolean
+        default: false
   workflow_call:
   # The full suite every night, see the heavy job.
   schedule:
@@ -45,6 +50,7 @@ env:
 
 jobs:
   fast:
+    if: github.event_name != 'workflow_dispatch' || inputs.fast
     # Linux needs no system packages: X11 and Wayland are opened at run time.
     name: fast (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

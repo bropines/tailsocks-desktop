@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -102,7 +103,7 @@ func TestDownloadedTemplatesAreOnlyData(t *testing.T) {
 		}
 	}
 	// A new layer finds the kept set, checked again.
-	again := New(strings.TrimSuffix(c.dir, "/admin"), c.host, []string{})
+	again := New(filepath.Dir(c.dir), c.host, []string{})
 	again.templatesURL = publishedAt
 	kept, err := again.PolicyTemplates(protocol.AdminPolicyTemplatesParams{Profile: c.id})
 	if err != nil || kept.Remote == nil || kept.Remote.Used != 1 {
