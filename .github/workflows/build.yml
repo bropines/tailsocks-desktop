@@ -1,18 +1,35 @@
-# Portable packages for five systems from a tag v*. A tag also makes a DRAFT of
-# a pre-release (alphas and betas) or of a release, with the packages, their
-# .sha256 files, SHA256SUMS and the notes from CHANGELOG.md. Only a person
-# publishes the draft. A manual run only makes packages, as a build test: the
-# draft job is skipped unless the run is on a tag, so no release gets a made-up
-# tag.
+# GitHub only BUILDS here; the maintainers' own computers run and test (see
+# CONTRIBUTING.md and docs/RELEASE.md). It makes the portable packages for five
+# systems, each on its own system, and checks that every program in them starts
+# (scripts/smoke.sh: versions and help, no network, no account, no display).
+# It runs for
+#   - a tag v*: also a DRAFT of a pre-release (alphas and betas) or of a
+#     release, with the packages, their .sha256 files, SHA256SUMS and the notes
+#     from CHANGELOG.md. Only a person publishes the draft;
+#   - a pull request (also from a fork, with its read-only token and no
+#     secrets): the packages and the smoke check only;
+#   - a manual run: the same, a build test. The draft job is skipped unless the
+#     run is on a tag v*, so no release gets a made-up tag.
+# It does not run on a push to a branch and has no schedule. There is no test
+# gate here: no go test, cargo test, clippy or scripts/pre-push.sh. The gate is
+# scripts/pre-push.sh before a push and the full check on the release commit
+# (scripts/check.sh, scripts/vm-check.sh) on the maintainers' computers. The
+# full suites can be run on hosted systems by hand: deep.yml.
 #
-# There is NO test gate here. The gate is the full check on the release commit
-# on the maintainers' own computers before the tag: scripts/check.sh and
-# scripts/vm-check.sh (docs/RELEASE.md). Build tools: the hosted images have
-# cc, make, binutils (objdump), curl, tar and xz on Linux, Xcode on macOS and
-# Visual Studio with MSVC and Git Bash on Windows; nothing is installed here.
+# One file with its own three triggers, not a second workflow that calls this
+# one: the token rights of a called workflow are limited by its caller, and the
+# draft job needs contents: write on a tag.
+#
+# Build tools: the hosted images have cc, make, binutils (objdump), curl, tar
+# and xz on Linux, Xcode on macOS and Visual Studio with MSVC and Git Bash on
+# Windows; nothing is installed here.
 #
 # docs/RELEASE.md says how a release is made and checked. There are no secrets
 # here: macOS packages have only an ad hoc signature, the others none.
+#
+# The patches come from the public Android repository, at the commit in
+# patches/core.env. scripts/fetch-android.sh fails if that commit is not there,
+# and scripts/prepare-tree.sh if the stamp of the patches is another one.
 #
 # Parts that the matrix below turns off, and why:
 #   - ByeDPI (ciadpi): only macOS. It was never run on Linux or Windows.
@@ -22,33 +39,49 @@
 #   - widgets and Shortcuts actions: macOS only, they need Xcode.
 # The action versions below are commits of the releases that are named next to
 # them, taken from the repositories of those actions.
-name: release
+name: build
 
 on:
   push:
     tags: ['v*']
+  # Changes of only the texts do not start it. Those of the workflows do.
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/pull_request_template.md'
+      - '.github/FUNDING.yml'
+      - 'LICENSE*'
+      - '.editorconfig'
   workflow_dispatch:
 
 # Only the job that makes the draft may write. It builds nothing.
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its older run. A tag run is never cut.
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  RUSTUP_TOOLCHAIN: '1.99.1' # the same as in ci.yml
+  RUSTUP_TOOLCHAIN: '1.99.1' # the same as in deep.yml
 
 jobs:
   tag:
     name: Check the tag and the notes
+    # Only a tag v* has notes to check; pull requests and manual runs skip it.
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: github.ref_type == 'tag'
-        env:
+      - env:
           TAG: ${{ github.ref_name }}
         run: |
           scripts/release-notes.sh "$TAG" "$RUNNER_TEMP/notes.md"
@@ -57,6 +90,8 @@ jobs:
   package:
     name: Package (${{ matrix.target }})
     needs: tag
+    # A skipped tag job (no tag) must not stop the build.
+    if: ${{ !cancelled() && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -123,6 +158,13 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: scripts/package.sh "$TARGET"
+      # Does every program of the package start? Versions and help only.
+      - name: Smoke check
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          for d in build/package/TailSocks-*-"$TARGET"; do package="$d"; done
+          scripts/smoke.sh "$package"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-${{ matrix.target }}
@@ -136,7 +178,7 @@ jobs:
   draft:
     name: Draft of the release
     needs: package
-    if: github.ref_type == 'tag'
+    if: ${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

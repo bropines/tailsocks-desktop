@@ -3,8 +3,8 @@
 // program, many ports or long waits.
 //
 // Such a test calls Need first. go test -short (what scripts/pre-push.sh
-// runs, and the quick smoke run on hosted CI) skips it with a visible
-// reason; scripts/check.sh and scripts/vm-check.sh run everything.
+// runs) skips it with a visible reason; scripts/check.sh, scripts/vm-check.sh
+// and the manual deep workflow run everything.
 package integ
 
 import "testing"

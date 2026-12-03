@@ -130,8 +130,8 @@ else
 fi
 
 rustmin=""
-if [ -f .github/workflows/ci.yml ]; then
-  rustmin="$(sed -n "s/^ *RUSTUP_TOOLCHAIN: *'\{0,1\}\([0-9][0-9.]*\)'\{0,1\} *$/\1/p" .github/workflows/ci.yml | head -n 1)"
+if [ -f .github/workflows/build.yml ]; then
+  rustmin="$(sed -n "s/^ *RUSTUP_TOOLCHAIN: *'\{0,1\}\([0-9][0-9.]*\)'\{0,1\} *$/\1/p" .github/workflows/build.yml | head -n 1)"
 fi
 if ! have cargo || ! have rustc; then
   missing_rust=1

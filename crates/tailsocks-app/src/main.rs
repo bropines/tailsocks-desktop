@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! tailsocks-desktop [options]
+//!   --version          print the name and the version, and exit (nothing else starts)
 //!   --root DIR         the data folder (default: the user's own)
 //!   --layer FILE       tailsocksd (default: next to this program)
 //!   --lang LANGUAGE    en or ru (default: as in the settings)
@@ -96,6 +97,7 @@ mod windowing;
 
 use std::error::Error;
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -241,6 +243,13 @@ fn layer_program() -> std::io::Result<PathBuf> {
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // Before anything of the app starts: no window, no backend, no display. The
+    // build check of the packages uses it (scripts/smoke.sh). On Windows this
+    // program has no console, so there it may print nothing; the exit code stays 0.
+    if args.len() == 1 && args[0] == "--version" {
+        let _ = writeln!(std::io::stdout(), "tailsocks-desktop {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     if let Some(code) = scan::child::run(&args) {
         return code;
     }

@@ -1,56 +1,61 @@
-# The light check of pull requests, run on three systems: scripts/pre-push.sh
-# (formatting, lints, go vet, unit tests, Go tests with -short). It does not run
-# on a push: the maintainers run the same gate on their own computers first, and
-# the full check (scripts/check.sh, scripts/vm-check.sh) before a release.
-# A manual run is for testing a branch on the hosted systems.
+# The full test suites on the hosted systems: scripts/check.sh (everything,
+# also the tests with the real tailscaled) on Linux, macOS and Windows.
+#
+# It starts ONLY by hand (Actions, "deep", Run workflow) or by a tag named
+# deep-*; never on a push to a branch or a pull request, and it has no
+# schedule. Hosted runners are slow and shared, and timing-dependent tests may
+# be flaky there: a red run is a reason to read the log and reproduce the failure
+# on our own machines, which are the real test gate (scripts/pre-push.sh,
+# scripts/check.sh, scripts/vm-check.sh; see CONTRIBUTING.md).
 #
 # The patches come from the public Android repository, at the commit in
 # patches/core.env. scripts/fetch-android.sh fails if that commit is not there,
 # and scripts/prepare-tree.sh if the stamp of the patches is another one.
 #
 # It needs no secrets, and nothing here is signed or published.
-name: ci
+name: deep
 
 on:
-  # Changes of only the texts do not start it. Those of the workflows do.
-  pull_request:
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/pull_request_template.md'
-      - '.github/FUNDING.yml'
-      - 'LICENSE*'
-      - '.editorconfig'
+  push:
+    tags: ['deep-*']
   workflow_dispatch:
+    inputs:
+      system:
+        description: 'Which system to run on'
+        type: choice
+        default: all
+        options:
+          - all
+          - ubuntu-24.04
+          - macos-15
+          - windows-2025
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: deep-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # One named version, so a new release cannot turn a pull request red. The
-  # same as in release.yml.
+  # One named version, the same as in build.yml.
   RUSTUP_TOOLCHAIN: '1.99.1'
 
 jobs:
-  smoke:
+  deep:
     # Linux needs no system packages: X11 and Wayland are opened at run time.
-    name: smoke (${{ matrix.os }})
+    name: deep (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: ${{ fromJSON(inputs.system == 'all' && '["ubuntu-24.04","macos-15","windows-2025"]' || format('["{0}"]', inputs.system || 'ubuntu-24.04')) }}
     steps:
       # Otherwise Git on Windows changes the line ends of the patches.
       - name: Keep line ends
@@ -96,5 +101,7 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
           --target aarch64-apple-darwin,x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Pre-push checks
-        run: scripts/pre-push.sh
+      # Everything: formatting, lints for the three systems, all Go tests with
+      # the real tailscaled (with -race where check.sh uses it), the Rust tests.
+      - name: Full check
+        run: scripts/check.sh

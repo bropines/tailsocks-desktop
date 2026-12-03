@@ -3,7 +3,7 @@
 # three systems, go vet for the three systems, the Rust unit tests and the Go
 # tests with -short. Tests that need a real tailscaled, the network or long
 # timing call integ.Need(t) and are skipped here: scripts/check.sh runs them.
-# CI does not run on a push, so this is what keeps a pull request green.
+# GitHub only builds and runs no tests, so this is what keeps a pull request green.
 #
 #   scripts/pre-push.sh              run the gate
 #   scripts/pre-push.sh --no-cross   do not lint the other systems (listed as NOT CHECKED)
