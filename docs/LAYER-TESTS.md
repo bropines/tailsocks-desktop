@@ -10,7 +10,7 @@ Run from the repository root, one heavy job at a time. Run each deliberate break
    - `(cd go && GOFLAGS=-p=2 nice -n 10 go test -count=1 ./internal/protocol -update)`
    - `(cd go && GOFLAGS=-p=2 nice -n 10 go test -count=1 ./internal/protocol)`
    - `nice -n 10 cargo test -j 2 -p tailsocks-backend same_as_go`
-3. TUN: `(cd go && GOFLAGS=-p=2 nice -n 10 go test -race -count=1 ./internal/tunservice ./internal/tunmac ./internal/tunwin ./internal/wfpblock ./internal/vmonly)`. Then do the breaks in the TUN-TESTS.md table (section A.6).
+3. TUN: `(cd go && GOFLAGS=-p=2 nice -n 10 go test -race -count=1 ./internal/tunservice ./internal/tunmac ./internal/tunwin ./internal/wfpblock ./internal/vmonly)`. Then follow the mutation checks in [TUN-TESTS.md](TUN-TESTS.md).
 4. Layer:
    - `(cd go && GOFLAGS=-p=2 nice -n 10 go test -race -count=1 ./internal/account ./internal/supervisor)`
    - `(cd go && GOFLAGS=-p=2 nice -n 10 go test -count=1 -run 'RemovedPorts|Reach|Closing|FlowsOfAnother|LiveSettings|StopIsFinished|ProblemsAreVisible' ./internal/server)`
@@ -39,7 +39,7 @@ Run from the repository root, one heavy job at a time. Run each deliberate break
 8. Disposable VMs only:
    - **Linux:** TUN-TESTS.md steps, plus DNS with LAN access and a control run.
    - **Windows:** README steps 1–2, the new DNS case, the `admin` pipe, and no false warning while an exit node is in use.
-   - **macOS:** B1 (the anchor list) first, then B2–B3; **stop if any of them fails**. Then B4, B6a, **B6b (patch 88: no leak, but its control must show one)** and B8a–b.
+   - **macOS:** check the anchor list and interface rules first; **stop if they fail**. Then check permissions, DNS, patch 88 with a leaking control, and foreign rules.
    - A DNS result without a control that shows the leak is NOT CHECKED.
 
 ## Changing proxy ports
