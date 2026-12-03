@@ -89,11 +89,14 @@ jobs:
           key: daemon-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('patches/**', 'scripts/build-*.sh', 'scripts/prepare-tree.sh', 'scripts/fetch-android.sh', 'go/go.mod') }}
       - name: The pinned commit of the Android app
         if: steps.daemon.outputs.cache-hit != 'true'
-        run: scripts/fetch-android.sh
+        run: |
+          scripts/fetch-android.sh
+          echo "TAILSOCKS_ANDROID=$PWD/build/android" >> "$GITHUB_ENV"
       - name: The patched Tailscale
         if: steps.daemon.outputs.cache-hit != 'true'
         run: scripts/build-daemon.sh
       - name: Where the Android app is
+        if: steps.daemon.outputs.cache-hit == 'true'
         run: echo "TAILSOCKS_ANDROID=$PWD/build/android" >> "$GITHUB_ENV"
       - name: Rust
         run: >-
@@ -159,11 +162,14 @@ jobs:
           key: daemon-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('patches/**', 'scripts/build-*.sh', 'scripts/prepare-tree.sh', 'scripts/fetch-android.sh', 'go/go.mod') }}
       - name: The pinned commit of the Android app
         if: steps.daemon.outputs.cache-hit != 'true'
-        run: scripts/fetch-android.sh
+        run: |
+          scripts/fetch-android.sh
+          echo "TAILSOCKS_ANDROID=$PWD/build/android" >> "$GITHUB_ENV"
       - name: The patched Tailscale
         if: steps.daemon.outputs.cache-hit != 'true'
         run: scripts/build-daemon.sh
       - name: Where the Android app is
+        if: steps.daemon.outputs.cache-hit == 'true'
         run: echo "TAILSOCKS_ANDROID=$PWD/build/android" >> "$GITHUB_ENV"
       - name: Go tests of the package
         run: scripts/check.sh
