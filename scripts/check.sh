@@ -44,7 +44,8 @@ done
 
 step "gofmt"
 # go/third_party/wf stays as upstream wrote it, apart from its README's list.
-bad="$(gofmt -l go | grep -v '^go/third_party/wf/' || true)"
+# gofmt prints backslashes on Windows.
+bad="$(gofmt -l go | tr '\\' / | grep -v '^go/third_party/wf/' || true)"
 [ -z "$bad" ] || fail "Run gofmt -w on:
 $bad"
 for t in darwin windows linux; do

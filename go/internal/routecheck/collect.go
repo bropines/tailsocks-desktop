@@ -88,6 +88,7 @@ func systemEnv() env {
 		run:      runTool,
 		read:     os.ReadFile,
 		getenv:   os.Getenv,
+		lookPath: exec.LookPath,
 		ifaces:   systemInterfaces,
 		adapters: adaptersDNS,
 	}
