@@ -17,9 +17,26 @@
 name: ci
 
 on:
+  # Changes of only the texts do not start it. Those of the workflows do.
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/pull_request_template.md'
+      - '.github/FUNDING.yml'
+      - 'LICENSE*'
+      - '.editorconfig'
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/pull_request_template.md'
+      - '.github/FUNDING.yml'
+      - 'LICENSE*'
+      - '.editorconfig'
   workflow_dispatch:
     inputs:
       fast:
