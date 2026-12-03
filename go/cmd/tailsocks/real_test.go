@@ -22,6 +22,7 @@ import (
 	"github.com/bropines/tailsocks-desktop/go/internal/client"
 	"github.com/bropines/tailsocks-desktop/go/internal/ipc"
 	"github.com/bropines/tailsocks-desktop/go/internal/layertest"
+	"github.com/bropines/tailsocks-desktop/go/internal/lock"
 	"github.com/bropines/tailsocks-desktop/go/internal/protocol"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/tailcfg"
@@ -226,6 +227,26 @@ func TestOff(t *testing.T) {
 	c.ok([]string{"status"}) // needs only the running layer
 	c.ok([]string{"shutdown"})
 	c.fails(exitFailed, []string{"start", "one"}, "cannot start", quoted(c.o.Program))
+	// A layer of the two concurrent adds may still wait for the lock; it must
+	// see the user's stop and end before the temporary folder goes, or it
+	// would find no mark in an emptied folder.
+	waitLayersEnd(t, c.o.Root)
+}
+
+// waitLayersEnd waits until no layer holds the lock of root, longer than a
+// waiting layer polls for it.
+func waitLayersEnd(t *testing.T, root string) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		f, err := lock.Take(filepath.Join(root, "lock"))
+		if err == nil {
+			f.Close()
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("a layer still holds the lock of %s: %v", root, err)
+		}
+	}
 }
 
 func TestVersion(t *testing.T) {
