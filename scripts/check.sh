@@ -50,12 +50,20 @@ bad="$(gofmt -l go | tr '\\' / | grep -v '^go/third_party/wf/' || true)"
 $bad"
 for t in darwin windows linux; do
   step "go vet for $t"
-  (cd go && GOOS=$t go vet ./...)
+  # Without cgo, as the packages are built: on a Windows host cgofuse would
+  # need the headers of WinFsp.
+  (cd go && CGO_ENABLED=0 GOOS=$t go vet ./...)
 done
 step "go test"
 # Go's test cache does not see changes outside go/: of tailscaled and schema/.
 # With -race those with the real tailscaled take longer than Go's 10 minutes.
-(cd go && go test -race -count=1 -timeout 40m -parallel "${TEST_PARALLEL:-6}" ./...)
+# On Windows without cgo, as the packages are built (cgofuse would need the
+# headers of WinFsp), so without -race there: the race detector needs cgo.
+if [ "$os" = windows ]; then
+  (cd go && CGO_ENABLED=0 go test -count=1 -timeout 40m -parallel "${TEST_PARALLEL:-6}" ./...)
+else
+  (cd go && go test -race -count=1 -timeout 40m -parallel "${TEST_PARALLEL:-6}" ./...)
+fi
 # Our copy of wf is its own module, outside ./...; its Windows test is in the kit.
 (cd go && go test -count=1 github.com/tailscale/wf/internal/arenaalign)
 

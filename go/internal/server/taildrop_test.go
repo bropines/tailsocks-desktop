@@ -312,7 +312,7 @@ func TestTaildropBig(t *testing.T) {
 		}
 	}()
 	id := c.send(one, two, big)[0]
-	speed, incoming := int64(0), false
+	speed, incoming, looked := int64(0), false, false
 	// A transfer does not hold the account's lock: a rename must not wait.
 	c.underway(one, id)
 	began := time.Now()
@@ -321,6 +321,7 @@ func TestTaildropBig(t *testing.T) {
 		t.Errorf("the rename has waited for the transfer (%v): %+v", time.Since(began), s)
 	}
 	for sendOf(c.account(one.ID), id).State != protocol.SendDone {
+		looked = true
 		speed = max(speed, sendOf(c.account(one.ID), id).Speed)
 		for _, f := range c.account(two.ID).Taildrop.Incoming {
 			incoming = incoming || f.Name == "big.bin" && f.Received > 0 && f.From == one.Self.Name
@@ -341,7 +342,12 @@ func TestTaildropBig(t *testing.T) {
 		t.Errorf("the file has %s and %d bytes, want %s", got, f.Size, want)
 	}
 	wantFolder(t, two, "big.bin")
-	if speed == 0 || !incoming {
+	// On a fast computer (a hosted CI runner) 200 MB over the loopback can be
+	// done before the first look, and then there was nothing to see. That is
+	// not a failure of the transfer, but it is said, not hidden.
+	if !looked {
+		t.Logf("NOT CHECKED: the transfer was done before the first look, so its speed and incoming list were not seen")
+	} else if speed == 0 || !incoming {
 		t.Errorf("no progress was seen: speed %d, incoming %v", speed, incoming)
 	}
 	t.Logf("heap: %d KB before, %d KB at most; speed %d MB/s", base>>10, peak>>10, speed>>20)

@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"io/fs"
 	"os"
 	"slices"
 	"testing"
@@ -24,6 +25,25 @@ func TestLinuxBoot(t *testing.T) {
 		})
 		if want := map[bool]ID{true: id, false: old}[ours]; got != want || alive != ours || err != nil {
 			t.Errorf("ours %v: %+v, %v, %v, want %+v", ours, got, alive, err, want)
+		}
+	}
+}
+
+type entry string
+
+func (e entry) Name() string               { return string(e) }
+func (e entry) IsDir() bool                { return true }
+func (e entry) Type() fs.FileMode          { return fs.ModeDir }
+func (e entry) Info() (fs.FileInfo, error) { return nil, nil }
+
+// A zombie main thread with other threads left still holds the sockets.
+func TestOthersRun(t *testing.T) {
+	for _, c := range []struct {
+		tasks []fs.DirEntry
+		want  bool
+	}{{nil, false}, {[]fs.DirEntry{entry("42")}, false}, {[]fs.DirEntry{entry("42"), entry("43")}, true}} {
+		if got := othersRun(c.tasks, 42); got != c.want {
+			t.Errorf("%v: %v, want %v", c.tasks, got, c.want)
 		}
 	}
 }
